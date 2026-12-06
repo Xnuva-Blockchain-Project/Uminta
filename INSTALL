@@ -1,7 +1,7 @@
 Uminta Core — foundation development, NOT a production release.
 
 Active native application source: core/.
-Historical root src/ and donor scripts are archival, not Uminta build entry points.
+Historical donor material is under programme/legacy-evidence/donor-source/ and is not an Uminta build entry point.
 Use a new build directory and never reuse a legacy wallet or data directory.
 
 Standalone foundation arithmetic and identity qualification:

@@ -1,7 +1,3 @@
-src/*.exe
-src/taocoin
-src/taocoind
-src/test_taocoin
 .*.swp
 *.*~*
 *.bak
@@ -9,17 +5,13 @@ src/test_taocoin
 *.orig
 *.o
 *.patch
-.taocoin
 
 # Compilation and Qt preprocessor part
 *.qm
 Makefile
-taocoin-qt
-TaoCoin-Qt.app
 
 # Unit-tests
 Makefile.test
-taocoin-qt_test
 
 # Resources cpp
 qrc_*.cpp
@@ -31,4 +23,10 @@ qrc_*.cpp
 .DS_Store
 build
 
-!src/leveldb*/Makefile
+
+# Uminta build products and private local runtime data
+/build*/
+/core/build*/
+/.uminta/
+*.dat
+!core/src/test/data/*.dat

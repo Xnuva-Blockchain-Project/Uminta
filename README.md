@@ -30,7 +30,7 @@ Independent feature development of the six legacy currency clients has been froz
 
 ## Native source
 
-The active native source is [core/](core/). Inherited root source and historical donor scripts are evidence only. See [INSTALL](INSTALL) for development build entry points.
+The active native source is [core/](core/). Historical donor source and scripts are preserved under [programme/legacy-evidence/donor-source/](programme/legacy-evidence/donor-source/); they are not Uminta build entry points. See [INSTALL](INSTALL) for development build entry points.
 
 ## Development roadmap
 
