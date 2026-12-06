@@ -27,6 +27,16 @@ inline constexpr std::int64_t PUBLIC_SHARE_DENOMINATOR = 1000;
 static_assert(MINING_PUBLIC_SHARE_NUMERATOR + STAKING_PUBLIC_SHARE_NUMERATOR == PUBLIC_SHARE_DENOMINATOR);
 // Approved emission envelope, not a per-block subsidy implementation.
 inline constexpr std::int64_t TARGET_BLOCK_SECONDS = 180;
+// Adaptive proof production targets, not mandatory block slots or fork-choice weights.
+inline constexpr std::int64_t POW_TARGET_NUMERATOR = 618;
+inline constexpr std::int64_t POS_TARGET_NUMERATOR = 382;
+inline constexpr std::int64_t PROOF_TARGET_DENOMINATOR = 1000;
+static_assert(POW_TARGET_NUMERATOR + POS_TARGET_NUMERATOR == PROOF_TARGET_DENOMINATOR);
+inline constexpr std::int64_t MINING_MATURITY_BLOCKS = 256;
+inline constexpr std::int64_t STAKE_MATURITY_BLOCKS = 512;
+inline constexpr std::int64_t MINIMUM_STAKE_ATOMS = ATOMS_PER_UNIT;
+inline constexpr std::int64_t RANDOMX_SEED_EPOCH_BLOCKS = 2048;
+static_assert(STAKE_MATURITY_BLOCKS >= MINING_MATURITY_BLOCKS);
 inline constexpr std::int64_t EMISSION_EPOCH_BLOCKS = 7'475'200;
 inline constexpr std::array<std::int64_t, 6> EMISSION_EPOCH_WEIGHTS{1618, 1000, 618, 382, 236, 146};
 inline constexpr std::int64_t EMISSION_WEIGHT_DENOMINATOR = 4000;
