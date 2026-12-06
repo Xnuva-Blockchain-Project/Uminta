@@ -32,7 +32,7 @@ static constexpr auto OUTPUT_TYPES = std::array{
 
 // Wallet address generation must preserve Europa's
 // historical address families without enabling Taproot.
-constexpr bool IsAurzolaWalletOutputType(OutputType type)
+constexpr bool IsSupportedWalletOutputType(OutputType type)
 {
     return type == OutputType::LEGACY ||
            type == OutputType::P2SH_SEGWIT ||

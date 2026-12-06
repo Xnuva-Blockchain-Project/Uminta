@@ -2591,8 +2591,8 @@ util::Result<CTxDestination> CWallet::GetNewDestination(const OutputType type, c
 {
     LOCK(cs_wallet);
 
-    if (!IsAurzolaWalletOutputType(type)) {
-        return util::Error{Untranslated("Unsupported Aurzola wallet address type")};
+    if (!IsSupportedWalletOutputType(type)) {
+        return util::Error{Untranslated("Unsupported Uminta wallet address type")};
     }
 
     auto spk_man = GetScriptPubKeyMan(type, /*internal=*/false);
@@ -2612,8 +2612,8 @@ util::Result<CTxDestination> CWallet::GetNewChangeDestination(const OutputType t
 {
     LOCK(cs_wallet);
 
-    if (!IsAurzolaWalletOutputType(type)) {
-        return util::Error{Untranslated("Unsupported Aurzola wallet address type")};
+    if (!IsSupportedWalletOutputType(type)) {
+        return util::Error{Untranslated("Unsupported Uminta wallet address type")};
     }
 
 
@@ -2958,8 +2958,8 @@ bool CWallet::LoadWalletArgs(std::shared_ptr<CWallet> wallet, const WalletContex
             error = strprintf(_("Unknown address type '%s'"), args.GetArg("-addresstype", ""));
             return false;
         }
-        if (!IsAurzolaWalletOutputType(parsed.value())) {
-            error = Untranslated("Unsupported Aurzola wallet address type");
+        if (!IsSupportedWalletOutputType(parsed.value())) {
+            error = Untranslated("Unsupported Uminta wallet address type");
             return false;
         }
         wallet->m_default_address_type = parsed.value();
@@ -2971,8 +2971,8 @@ bool CWallet::LoadWalletArgs(std::shared_ptr<CWallet> wallet, const WalletContex
             error = strprintf(_("Unknown change type '%s'"), args.GetArg("-changetype", ""));
             return false;
         }
-        if (!IsAurzolaWalletOutputType(parsed.value())) {
-            error = Untranslated("Unsupported Aurzola wallet address type");
+        if (!IsSupportedWalletOutputType(parsed.value())) {
+            error = Untranslated("Unsupported Uminta wallet address type");
             return false;
         }
         wallet->m_default_change_type = parsed.value();
@@ -3603,7 +3603,7 @@ void CWallet::SetupDescriptorScriptPubKeyMans(WalletBatch& batch, const CExtKey&
     AssertLockHeld(cs_wallet);
     for (bool internal : {false, true}) {
         for (OutputType t : OUTPUT_TYPES) {
-            if (!IsAurzolaWalletOutputType(t)) continue;
+            if (!IsSupportedWalletOutputType(t)) continue;
             SetupDescriptorScriptPubKeyMan(batch, master_key, t, internal);
         }
     }

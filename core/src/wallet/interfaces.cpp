@@ -486,7 +486,7 @@ public:
     bool hasExternalSigner() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER); }
     bool privateKeysDisabled() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS); }
     bool taprootEnabled() override {
-        // Europa's historical wallet policy does not enable Taproot.
+        // Inherited wallet policy restricts Taproot pending native qualification.
         return false;
     }
     OutputType getDefaultAddressType() override { return m_wallet->m_default_address_type; }
