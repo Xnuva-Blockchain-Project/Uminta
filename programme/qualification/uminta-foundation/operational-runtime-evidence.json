@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-06",
+  "source": "operator terminal output supplied in conversation",
+  "source_commit": "f143abbc9cc63d4806339f36ce10be4cb136de47",
+  "previous_full_build": "443adbdb2d6ebbfa453ea65ab35a158a3b9a8081",
+  "result": "PASS",
+  "build": "incremental daemon build and link successful",
+  "output": "PASS: independent native daemon, RandomX block acceptance, wallet credit, indexed/direct UTXO commitment, reorganisation and restart",
+  "evidence_directory": "/home/lupus/uminta-operational-u06.X4zwoK",
+  "scope": "isolated explicit operational regtest; three mined blocks, immature wallet reward, direct/indexed MuHash comparison, invalidate/reconsider, orderly shutdown/restart",
+  "limits": [
+    "operator log summary; individual evidence JSON files not independently inspected",
+    "not mainnet or live peer-to-peer network qualification",
+    "not live staking, continuous native CPU mining session, production Quantum Shield or crash recovery",
+    "no T620 deployment or sustained-operation release approval"
+  ]
+}
