@@ -82,8 +82,9 @@ void RPCNestedTests::rpcNestedTests()
     QVERIFY(result == result2);
 
     RPCConsole::RPCExecuteCommandLine(m_node, result, "getblock(getbestblockhash())[tx][0]", &filtered);
-    // Europa historical genesis transaction (Aurzola continuity).
-    QVERIFY(result == "088e3e73609b492d5848cce9d2bc2eab6714fc7fd5c5580a4c40dd142cedb603");
+    // The test fixture must return the actual transaction identifier; the
+    // independent genesis is not a donor-chain transaction.
+    QVERIFY(result == "c9f72ebd8c0c10b4daa4500031861ba71082f6216f2fc4c747e5b398aee7ecf7");
     QVERIFY(filtered == "getblock(getbestblockhash())[tx][0]");
 
     RPCConsole::RPCParseCommandLine(nullptr, result, "createwallet test true", false, &filtered);

@@ -163,14 +163,14 @@ void OptionTests::miningHashrateFormatting()
     QCOMPARE(FormatMiningHashrate(std::numeric_limits<double>::quiet_NaN()), QStringLiteral("0.0 H/s"));
 }
 
-void OptionTests::princepsDenomination()
+void OptionTests::princeDenomination()
 {
-    QCOMPARE(BitcoinUnits::longName(BitcoinUnit::SAT), QStringLiteral("Princeps"));
+    QCOMPARE(BitcoinUnits::longName(BitcoinUnit::SAT), QStringLiteral("Prince"));
     QCOMPARE(BitcoinUnits::factor(BitcoinUnit::SAT), qint64{1});
     QCOMPARE(BitcoinUnits::factor(BitcoinUnit::BTC), qint64{100000000});
     QCOMPARE(BitcoinUnits::decimals(BitcoinUnit::SAT), 0);
     QCOMPARE(BitcoinUnits::decimals(BitcoinUnit::BTC), 8);
-    QCOMPARE(BitcoinUnits::formatWithUnit(BitcoinUnit::SAT, 1), QStringLiteral("1 Princeps"));
+    QCOMPARE(BitcoinUnits::formatWithUnit(BitcoinUnit::SAT, 1), QStringLiteral("1 Prince"));
     CAmount parsed{0};
     QVERIFY(BitcoinUnits::parse(BitcoinUnit::SAT, QStringLiteral("123"), &parsed));
     QCOMPARE(parsed, CAmount{123});

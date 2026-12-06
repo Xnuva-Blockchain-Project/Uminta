@@ -311,7 +311,7 @@ class Binaries:
 
             # Historical releases retain their original names.
             stem, suffix = os.path.splitext(filename)
-            legacy_names = {'aurzola': 'bitcoin', 'aurzolad': 'bitcoind', 'aurzola-cli': 'bitcoin-cli', 'aurzola-qt': 'bitcoin-qt', 'aurzola-wallet': 'bitcoin-wallet', 'aurzola-tx': 'bitcoin-tx', 'aurzola-util': 'bitcoin-util', 'aurzola-node': 'bitcoin-node', 'aurzola-gui': 'bitcoin-gui', 'aurzola-chainstate': 'bitcoin-chainstate'}
+            legacy_names = {'uminta': 'bitcoin', 'umintad': 'bitcoind', 'uminta-cli': 'bitcoin-cli', 'uminta-qt': 'bitcoin-qt', 'uminta-wallet': 'bitcoin-wallet', 'uminta-tx': 'bitcoin-tx', 'uminta-util': 'bitcoin-util', 'uminta-node': 'bitcoin-node', 'uminta-gui': 'bitcoin-gui', 'uminta-chainstate': 'bitcoin-chainstate'}
             legacy_filename = legacy_names.get(stem, stem) + suffix
             return [os.path.join(self.bin_dir, legacy_filename)]
         elif self.paths.bitcoin_cmd is not None or need_ipc:
@@ -328,14 +328,14 @@ def get_binary_paths(config):
 
     paths = types.SimpleNamespace()
     binaries = {
-        "aurzola": "BITCOIN_BIN",
-        "aurzolad": "BITCOIND",
+        "uminta": "BITCOIN_BIN",
+        "umintad": "BITCOIND",
         "bench_bitcoin": "BITCOIN_BENCH",
-        "aurzola-cli": "BITCOINCLI",
-        "aurzola-util": "BITCOINUTIL",
-        "aurzola-tx": "BITCOINTX",
-        "aurzola-chainstate": "BITCOINCHAINSTATE",
-        "aurzola-wallet": "BITCOINWALLET",
+        "uminta-cli": "BITCOINCLI",
+        "uminta-util": "BITCOINUTIL",
+        "uminta-tx": "BITCOINTX",
+        "uminta-chainstate": "BITCOINCHAINSTATE",
+        "uminta-wallet": "BITCOINWALLET",
     }
     # Set paths to bitcoin core binaries allowing overrides with environment
     # variables.
@@ -544,7 +544,7 @@ def initialize_datadir(dirname, n, chain, disable_autoconnect=True):
     datadir = get_datadir_path(dirname, n)
     if not os.path.isdir(datadir):
         os.makedirs(datadir)
-    write_config(os.path.join(datadir, "aurzola.conf"), n=n, chain=chain, disable_autoconnect=disable_autoconnect)
+    write_config(os.path.join(datadir, "uminta.conf"), n=n, chain=chain, disable_autoconnect=disable_autoconnect)
     os.makedirs(os.path.join(datadir, 'stderr'), exist_ok=True)
     os.makedirs(os.path.join(datadir, 'stdout'), exist_ok=True)
     return datadir
@@ -613,18 +613,18 @@ def get_temp_default_datadir(temp_dir: pathlib.Path) -> tuple[dict, pathlib.Path
     temp_dir, as well as the complete path it would return."""
     if platform.system() == "Windows":
         env = dict(APPDATA=str(temp_dir), LOCALAPPDATA=str(temp_dir))
-        datadir = temp_dir / "Aurzola"
+        datadir = temp_dir / "Uminta"
     else:
         env = dict(HOME=str(temp_dir))
         if platform.system() == "Darwin":
-            datadir = temp_dir / "Library/Application Support/Aurzola"
+            datadir = temp_dir / "Library/Application Support/Uminta"
         else:
-            datadir = temp_dir / ".aurzola"
+            datadir = temp_dir / ".uminta"
     return env, datadir
 
 
 def append_config(datadir, options):
-    with open(os.path.join(datadir, "aurzola.conf"), 'a') as f:
+    with open(os.path.join(datadir, "uminta.conf"), 'a') as f:
         for option in options:
             f.write(option + "\n")
 
@@ -632,8 +632,8 @@ def append_config(datadir, options):
 def get_auth_cookie(datadir, chain):
     user = None
     password = None
-    if os.path.isfile(os.path.join(datadir, "aurzola.conf")):
-        with open(os.path.join(datadir, "aurzola.conf"), 'r') as f:
+    if os.path.isfile(os.path.join(datadir, "uminta.conf")):
+        with open(os.path.join(datadir, "uminta.conf"), 'r') as f:
             for line in f:
                 if line.startswith("rpcuser="):
                     assert user is None  # Ensure that there is only one rpcuser line

@@ -137,11 +137,11 @@ BOOST_AUTO_TEST_CASE(ToStringTest)
 {
     CFeeRate feeRate;
     feeRate = CFeeRate(1);
-    BOOST_CHECK_EQUAL(feeRate.ToString(), "0.00000001 AUZV/kvB");
-    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::BTC_KVB), "0.00000001 AUZV/kvB");
-    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::SAT_VB), "0.001 Princeps/vB");
-    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::COIN_KVB), "0.00000001 AUZV/kvB");
-    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::ATOM_VB), "0.001 Princeps/vB");
+    BOOST_CHECK_EQUAL(feeRate.ToString(), "0.00000001 UMTA/kvB");
+    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::BTC_KVB), "0.00000001 UMTA/kvB");
+    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::SAT_VB), "0.001 Prince/vB");
+    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::COIN_KVB), "0.00000001 UMTA/kvB");
+    BOOST_CHECK_EQUAL(feeRate.ToString(FeeRateFormat::ATOM_VB), "0.001 Prince/vB");
     static_assert(FeeRateFormat::BTC_KVB == FeeRateFormat::COIN_KVB);
     static_assert(FeeRateFormat::SAT_VB == FeeRateFormat::ATOM_VB);
 }

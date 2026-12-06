@@ -173,7 +173,7 @@ void TestAddAddressesToSendBook(interfaces::Node& node)
     // Invalid addresses must still be rejected.
     EditAddressAndSubmit(
         &editAddressDialog, QString("invalid"), QString(""),
-        QString("The entered address \"\" is not a valid Aurzola address."));
+        QString("The entered address \"\" is not a valid Uminta address."));
     check_addbook_size(2);
     QCOMPARE(table_view->model()->rowCount(), 1);
 

@@ -24,7 +24,7 @@ private Q_SLOTS:
     void parametersInteraction();
     void extractFilter();
     void miningHashrateFormatting();
-    void princepsDenomination();
+    void princeDenomination();
 
 private:
     interfaces::Node& m_node;
