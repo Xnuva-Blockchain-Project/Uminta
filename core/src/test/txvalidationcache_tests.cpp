@@ -15,8 +15,8 @@
 
 #include <boost/test/unit_test.hpp>
 
-// Keep the original 100-block workload while using native
-// consensus. Individual script flags are supplied explicitly
+// Use the native maturity-length workload.
+// Individual script flags are supplied explicitly
 // to CheckInputScripts by the regression tests.
 struct Dersig100Setup : public TestChainExtended100Setup {
 };

@@ -155,7 +155,7 @@ struct CMutableTransaction;
 class CScript;
 
 /**
- * Testing fixture that pre-creates a 100-block REGTEST-mode block chain
+ * Testing fixture that pre-creates a maturity-length REGTEST-mode block chain
  */
 struct TestChain100Setup : public TestingSetup {
     TestChain100Setup(
@@ -257,11 +257,10 @@ struct TestChain100Setup : public TestingSetup {
 };
 
 /**
- * Extended native REGTEST fixture for tests requiring
- * exactly 100 initial blocks.
- *
- * The underlying maturity-based fixture and production
- * coinbase maturity remain unchanged.
+ * Extended native REGTEST fixture with at least 100 initial blocks,
+ * and never fewer than the consensus mining maturity.
+ * The inherited type name is retained for source compatibility.
+ * Snapshot-specific heights and hashes require separate native qualification.
  */
 struct TestChainExtended100Setup : public TestChain100Setup {
     explicit TestChainExtended100Setup(

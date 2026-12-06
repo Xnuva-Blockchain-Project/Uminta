@@ -101,13 +101,13 @@ BOOST_FIXTURE_TEST_CASE(get_prune_height, TestChainExtended100Setup)
     const auto& chain = m_node.chainman->ActiveChain();
     const auto& blockman = m_node.chainman->m_blockman;
 
-    // Fresh chain of 100 blocks without any pruned blocks, so std::nullopt should be returned
+    // Fresh chain without any pruned blocks, so std::nullopt should be returned
     BOOST_CHECK(!GetPruneHeight(blockman, chain).has_value());
 
     // Start pruning
     CheckGetPruneHeight(blockman, chain, 1);
-    CheckGetPruneHeight(blockman, chain, 99);
-    CheckGetPruneHeight(blockman, chain, 100);
+    CheckGetPruneHeight(blockman, chain, chain.Height() - 1);
+    CheckGetPruneHeight(blockman, chain, chain.Height());
 }
 
 BOOST_AUTO_TEST_CASE(num_chain_tx_max)

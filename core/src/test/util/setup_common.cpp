@@ -439,8 +439,8 @@ TestChain100Setup::TestChain100Setup(
     TestOpts opts)
     : TestingSetup{ChainType::REGTEST, opts}
 {
-    // Deterministic test clock after the pinned Aurzola regtest genesis.
-    SetMockTime(1763856000 + 60);
+    // Derive the deterministic test clock from the selected native genesis.
+    SetMockTime(Params().GenesisBlock().GetBlockTime() + 60);
     constexpr std::array<unsigned char, 32> vchKey = {
         {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}};
     coinbaseKey.Set(vchKey.begin(), vchKey.end(), true);
@@ -456,11 +456,11 @@ TestChain100Setup::TestChain100Setup(
         Assert(chain.Genesis()->GetBlockHash() ==
                m_node.chainman->GetConsensus().hashGenesisBlock);
 
-        // Aurzola deterministic tip reproduced in FOUNDATION-005B.
-        // Retain strict identity checks on every fixture construction.
-        Assert(chain.Tip()->GetBlockHash().ToString() ==
-               "75b043b13a87caf476575dcd80c210e9ebb24a3ab3d621c0e9675397e0b5d1be");
-        std::cerr << "AURZOLA_FIXTURE_TIP="
+        // A new deterministic reference must be independently generated after
+        // native regtest consensus is integrated. Never use a donor tip hash.
+        Assert(m_coinbase_txns.size() == COINBASE_MATURITY);
+        Assert(chain.Tip()->GetBlockHash() != chain.Genesis()->GetBlockHash());
+        std::cerr << "UMINTA_FIXTURE_TIP="
                   << chain.Tip()->GetBlockHash().ToString()
                   << std::endl;
     }
@@ -470,7 +470,8 @@ TestChainExtended100Setup::TestChainExtended100Setup(
     TestOpts opts)
     : TestChain100Setup{ChainType::REGTEST, opts}
 {
-    constexpr int extended_height{100};
+    // Preserve the inherited minimum workload without reducing maturity.
+    constexpr int extended_height{std::max(100, COINBASE_MATURITY)};
 
     static_assert(COINBASE_MATURITY <= extended_height);
 
@@ -613,7 +614,7 @@ CBlock TestChain100Setup::CreateBlock(
 
     if (!solved) {
         throw std::runtime_error(
-            "Denzuve test mining exhausted nonce attempts");
+            "Uminta test mining exhausted nonce attempts");
     }
 
     return block;
