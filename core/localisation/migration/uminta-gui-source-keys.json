@@ -57,7 +57,7 @@
     "file": "core/src/qt/forms/sendcoinsdialog.ui",
     "context": "SendCoinsDialog",
     "old": "Specify a custom fee per kB (1,000 bytes) of the transaction's virtual size.\n\nNote:  Since the fee is calculated on a per-byte basis, a fee rate of \"100 satoshis per kvB\" for a transaction size of 500 virtual bytes (half of 1 kvB) would ultimately yield a fee of only 50 satoshis.",
-    "new": "Specify a custom fee per kB (1,000 bytes) of the transaction's virtual size.\n\nNote:  Since the fee is calculated on a per-byte basis, a fee rate of \"100 Prince per kvB\" for a transaction size of 500 virtual bytes (half of 1 kvB) would ultimately yield a fee of only 50 Prince."
+    "new": "Specify a custom fee per kB (1,000 bytes) of the transaction's virtual size.\n\nNote:  Since the fee is calculated on a per-byte basis, a fee rate of \"100 Princes per kvB\" for a transaction size of 500 virtual bytes (half of 1 kvB) would ultimately yield a fee of only 50 Princes."
   },
   {
     "file": "core/src/qt/forms/sendcoinsdialog.ui",

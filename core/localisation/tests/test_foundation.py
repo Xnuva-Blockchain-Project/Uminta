@@ -77,6 +77,21 @@ class LocalisationFoundationTests(unittest.TestCase):
     def test_migration_inventory(self):
         self.assertEqual(len(self.mapping), 15)
 
+    def test_shared_template_source_inventory(self):
+        import xml.etree.ElementTree as ET
+        module = ROOT.parents[1] / "modules/localisation"
+        templates = json.loads((module / "migration/common-templates-v2.json").read_text())
+        values = dict(self.identity)
+        values.update({f"executable_{k}": v for k, v in self.identity["executables"].items()})
+        root = ET.parse(ROOT / "source-inventory.ts").getroot()
+        active = {(c.findtext("name"), msg.findtext("source"))
+                  for c in root.findall("context") for msg in c.findall("message")}
+        for item in templates:
+            with self.subTest(context=item["context"], source=item["old"]):
+                target = re.sub(r"\{\{([a-z_]+)\}\}", lambda m: values[m.group(1)], item["template"])
+                self.assertIn((item["context"], target), active)
+                self.assertNotIn((item["context"], item["old"]), active)
+
     def test_unique_migration_keys(self):
         keys = [
             (item["context"], item["old"])
