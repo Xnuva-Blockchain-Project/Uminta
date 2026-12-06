@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-06",
+  "source": "operator terminal log Pasted text(20261206-195804).txt",
+  "source_commit": "d3076ba7c172ac69f985229bd884b905601a0b4f",
+  "result": "PASS",
+  "target": "xnuva_founding_hybrid_delta",
+  "executable": "uminta-hybrid-delta",
+  "flags": {
+    "ENABLE_IPC": true,
+    "XNUVA_NATIVE_CPU_MINING": true,
+    "XNUVA_ENABLE_RANDOMX": true,
+    "XNUVA_ENABLE_QUANTUMSHIELD": true,
+    "ENABLE_WALLET": true,
+    "BUILD_GUI": true,
+    "BUILD_TESTS": true
+  },
+  "module_imports": 9,
+  "output": "PASS: branch proof history, separate adaptive targets, signed stake and contextual RandomX continuation, persistent proof metadata",
+  "database": "/home/lupus/uminta-hybrid-u05b.bwYQ0X/chainstate",
+  "warning": "existing nonfatal ignored-attributes warning in profundus_adapter.cpp",
+  "limits": [
+    "synthetic history prefix, not authenticated replay of entire chain",
+    "actual classical signed stake and contextual RandomX candidate checks, not native network ConnectBlock admission",
+    "manual fixture UTXO application, not full coinstake spend/maturity/undo/reorg",
+    "candidate work-first comparison, not production fork choice",
+    "no final wire format, Quantum Shield consensus, wallet producer or daemon runtime"
+  ]
+}
