@@ -1375,7 +1375,8 @@ static RPCHelpMan qualifycontinuousmining()
             auto& node=EnsureAnyNodeContext(request.context);
             if (!xnuva::founding::OperationalRegtestPolicy(EnsureChainman(node).GetConsensus()))
                 throw JSONRPCError(RPC_MISC_ERROR,"Qualification only");
-            const auto dest=DecodeDestination(self.Arg<std::string>("address"));
+            // Required string type already checked by RPC argument validation.
+            const auto dest=DecodeDestination(request.params[0].get_str());
             const int blocks=self.Arg<int>("blocks");
             if (!IsValidDestination(dest) || blocks<1 || blocks>4)
                 throw JSONRPCError(RPC_INVALID_PARAMETER,"Valid reward address and 1-4 blocks required");
