@@ -175,7 +175,7 @@ void CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashB
                 throw std::runtime_error("Conflicting Uminta issuance record at flush");
             if (record.height > 0) {
                 const auto parent = lookup(record.parent);
-                if (!parent || !record.Follows(*parent))
+                if (!parent || !record.StorageFollows(*parent))
                     throw std::runtime_error("Missing or inconsistent Uminta issuance parent");
             }
             batch.Write(std::make_pair(DB_ISSUANCE, id), record);

@@ -430,7 +430,7 @@ FetchContent_MakeAvailable(xnuva_shared_pos)
 if(NOT TARGET xnuva::pos)
   message(FATAL_ERROR "Pinned shared PoS engine missing")
 endif()
-target_sources(xnuva_core_node PRIVATE consensus/founding_stake.cpp)
+target_sources(xnuva_core_node PRIVATE consensus/founding_stake.cpp consensus/founding_hybrid.cpp)
 target_link_libraries(xnuva_core_node PRIVATE xnuva::pos)
 
 # Native CPU mining is opt-in at build time and regtest-only at runtime.
@@ -466,6 +466,9 @@ if(BUILD_TESTS)
   add_executable(xnuva_founding_stake_delta EXCLUDE_FROM_ALL test/founding_stake_delta.cpp)
   target_link_libraries(xnuva_founding_stake_delta PRIVATE core_interface xnuva_core_node xnuva_core_common xnuva_core_consensus xnuva_core_util xnuva::pos)
   set_target_properties(xnuva_founding_stake_delta PROPERTIES OUTPUT_NAME uminta-stake-delta)
+  add_executable(xnuva_founding_hybrid_delta EXCLUDE_FROM_ALL test/founding_hybrid_delta.cpp)
+  target_link_libraries(xnuva_founding_hybrid_delta PRIVATE core_interface xnuva_core_node xnuva_core_common xnuva_core_consensus xnuva_core_util xnuva::pos leveldb xnuva::randomx_adapter)
+  set_target_properties(xnuva_founding_hybrid_delta PROPERTIES OUTPUT_NAME uminta-hybrid-delta)
 endif()
 
 # Bitcoin wrapper executable that can call other executables.

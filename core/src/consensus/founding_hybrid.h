@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+// Branch-local hybrid candidate; no live proof admission or fork choice.
+#pragma once
+#include <consensus/founding_stake.h>
+#include <consensus/params.h>
+
+namespace xnuva::founding {
+struct HybridPolicy {
+    WorkRewardPolicy reward;
+    uint256 work_limit, stake_limit;
+    uint32_t stake_timestamp_mask{15};
+    // Candidate smoothing window, not an approved production constant.
+    uint32_t retarget_intervals{16};
+    bool Valid() const;
+};
+struct HybridCandidate {
+    HybridProof proof;
+    IssuanceRecord record;
+    size_t reward_tx_index;
+    std::vector<CAmount> eligibility;
+};
+// Called only after independent genesis authentication; genesis earns no credit.
+HybridHistory GenesisProofHistory(const uint256& genesis);
+std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,
+    const IssuanceRecord& parent, HybridProof proof);
+// Internal transition for a previously authenticated full proof. Never call
+// with a received header alone. Fixture callers must label synthetic history.
+std::optional<HybridHistory> DeriveVerifiedHistory(const HybridPolicy& policy,
+    const IssuanceRecord& parent, const CBlockHeader& header,
+    const std::optional<COutPoint>& stake_kernel);
+// Independent work score first; stake-only continuation of the same work
+// anchor can be compared by count. No final long-range/weak-subjectivity
+// policy or tie resolution between different work anchors is selected.
+std::optional<int> CompareHybridCandidates(const IssuanceRecord& a,
+    const IssuanceRecord& b);
+// Host must have already validated ordinary transaction/script rules and
+// constructed native undo; this validates actual proof, accounting and
+// authenticated parent history. Detached signature is candidate-only.
+std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
+    const Consensus::Params& params, const CBlockIndex& parent,
+    const CCoinsViewCache& parent_view, const CBlock& block,
+    const CBlockUndo& undo, std::span<const unsigned char> stake_signature)
+    EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+} // namespace xnuva::founding

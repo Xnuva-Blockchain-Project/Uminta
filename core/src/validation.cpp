@@ -4043,6 +4043,10 @@ void ChainstateManager::ReceivedBlockTransactions(const CBlock& block, CBlockInd
 
 static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, const Consensus::Params& consensusParams, bool fCheckPOW = true)
 {
+    // Hybrid stake headers cannot enter the inherited work-only block index.
+    // Full native proof authentication and hybrid fork choice are not active.
+    if (xnuva::founding::DeclaresStake(block.nVersion))
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "founding-stake-admission-held");
     // The selected PoW algorithm depends on block height and parent
     // ancestry. A context-free Scrypt check must not reject RandomX.
     //
@@ -4332,6 +4336,8 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     AssertLockHeld(::cs_main);
     assert(pindexPrev != nullptr);
     const int nHeight = pindexPrev->nHeight + 1;
+    if (xnuva::founding::DeclaresStake(block.nVersion))
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "founding-stake-admission-held");
 
     // Check proof of work
     const Consensus::Params& consensusParams = chainman.GetConsensus();

@@ -227,7 +227,7 @@ bool CCoinsViewCache::StageIssuance(const xnuva::founding::IssuanceRecord& recor
     if (const auto existing = GetIssuanceAt(record.block)) return *existing == record;
     if (record.height > 0) {
         const auto parent = GetIssuanceAt(record.parent);
-        if (!parent || !record.Follows(*parent)) return false;
+        if (!parent || !record.StorageFollows(*parent)) return false;
     }
     m_issuance_records.emplace(record.block, record);
     return true;

@@ -28,7 +28,7 @@ inline std::optional<WorkRewardResult> AccountWorkBlock(
     const CBlock& block, int height, const CBlockUndo& undo)
 {
     using namespace xnuva::amount;
-    if (!policy.Valid() || !parent.WellFormed() ||
+    if (DeclaresStake(block.nVersion) || !policy.Valid() || !parent.WellFormed() ||
         int64_t{height} != int64_t{parent.height} + 1 ||
         block.hashPrevBlock != parent.block || block.vtx.empty() ||
         !block.vtx[0]->IsCoinBase() || undo.vtxundo.size() != block.vtx.size() - 1) return {};
