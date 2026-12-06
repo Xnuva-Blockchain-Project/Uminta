@@ -18,6 +18,12 @@ DAEMON="$BUILD/bin/umintad"
 CLI="$BUILD/bin/uminta-cli"
 test -x "$DAEMON"
 test -x "$CLI"
+# Check argument registration independently before trying daemon startup.
+"$DAEMON" -help >"$ROOT/daemon-help.txt"
+"$DAEMON" -help -help-debug >"$ROOT/daemon-help-debug.txt"
+grep -q -- "-umintaqualification" "$ROOT/daemon-help-debug.txt"
+# Never permit a qualification failure to leave a large core dump.
+ulimit -c 0
 cat >"$DATA/uminta.conf" <<EOF
 chain=regtest
 umintaqualification=1

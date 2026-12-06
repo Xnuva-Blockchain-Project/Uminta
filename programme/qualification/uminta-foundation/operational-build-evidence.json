@@ -1,0 +1,11 @@
+{
+  "source_commit": "443adbdb2d6ebbfa453ea65ab35a158a3b9a8081",
+  "date": "2026-12-06",
+  "operator_log": "Pasted text(20261206-205644).txt",
+  "configuration": "PASS, nine pinned imports and seven mandatory feature flags ON",
+  "build": "PASS, native wallet and node libraries, umintad and uminta-cli linked",
+  "runtime": "FAIL before argument parsing: founding hold thrown from SetupServerArgs default mainnet construction",
+  "database": "/home/lupus/uminta-operational-u06.SGXLlF",
+  "diagnosis": "SetupServerArgs calls CreateChainParams(argsman, ChainType::MAIN) solely for help defaults; Main() intentionally throws.",
+  "scope": "No daemon startup, block acceptance, wallet credit, runtime recovery or index qualification yet."
+}
