@@ -2,6 +2,7 @@
 Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
 
 ## Binding founding decisions
+- Genesis message (exact ASCII text, including punctuation): `From the many, one.` Founding motto: *E pluribus unum*. Approved 2026-12-06; embed the message in the new genesis transaction during U02.
 - One independent new blockchain, one native client, one principal branch (main).
 - 100,000,000 UMTA maximum lifetime issuance, including all ordinary issuance and conditional claims; 100,000,000 Prince per UMTA.
 - Unclaimed swap and restitution allowances remain inactive indefinitely, never transferable, stakable, redistributed or available to developers. No unconditional reserve premine.
