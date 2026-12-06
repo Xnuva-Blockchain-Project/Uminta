@@ -3494,6 +3494,17 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
     AssertLockNotHeld(m_total_bytes_sent_mutex);
     Init(connOptions);
 
+    // Explicit isolated qualification uses only configured manual loopback
+    // peers. Do not reserve all four slots for unused automatic outbound
+    // connections. Keep the normal production allocation unchanged.
+    if (gArgs.GetBoolArg("-umintapeerqualification", false) &&
+        !m_use_addrman_outgoing) {
+        const int manual_outbound = static_cast<int>(connOptions.m_specified_outgoing.size());
+        m_max_inbound = std::max(0, m_max_automatic_connections - manual_outbound);
+        LogInfo("Uminta peer qualification: %i inbound slots, %i configured manual outbound peers\n",
+                m_max_inbound, manual_outbound);
+    }
+
     if (fListen && !InitBinds(connOptions)) {
         if (m_client_interface) {
             m_client_interface->ThreadSafeMessageBox(
