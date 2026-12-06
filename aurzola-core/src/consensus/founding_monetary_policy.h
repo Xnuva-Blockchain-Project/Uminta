@@ -2,6 +2,7 @@
 // Founding policy constants; not yet wired into native consensus.
 #ifndef XNUVA_CONSENSUS_FOUNDING_MONETARY_POLICY_H
 #define XNUVA_CONSENSUS_FOUNDING_MONETARY_POLICY_H
+#include <array>
 #include <cstdint>
 #include <limits>
 namespace xnuva::founding {
@@ -20,6 +21,14 @@ inline constexpr std::int64_t MINING_PUBLIC_SHARE_NUMERATOR = 618;
 inline constexpr std::int64_t STAKING_PUBLIC_SHARE_NUMERATOR = 382;
 inline constexpr std::int64_t PUBLIC_SHARE_DENOMINATOR = 1000;
 static_assert(MINING_PUBLIC_SHARE_NUMERATOR + STAKING_PUBLIC_SHARE_NUMERATOR == PUBLIC_SHARE_DENOMINATOR);
+// Approved emission envelope, not a per-block subsidy implementation.
+inline constexpr std::int64_t TARGET_BLOCK_SECONDS = 180;
+inline constexpr std::int64_t EMISSION_EPOCH_BLOCKS = 876'000;
+inline constexpr std::array<std::int64_t, 6> EMISSION_EPOCH_WEIGHTS{1618, 1000, 618, 382, 236, 146};
+inline constexpr std::int64_t EMISSION_WEIGHT_DENOMINATOR = 4000;
+inline constexpr std::int64_t EMISSION_TOTAL_BLOCKS = EMISSION_EPOCH_BLOCKS * EMISSION_EPOCH_WEIGHTS.size();
+static_assert(EMISSION_TOTAL_BLOCKS == 5'256'000);
+static_assert([] { std::int64_t sum = 0; for (auto w : EMISSION_EPOCH_WEIGHTS) sum += w; return sum; }() == EMISSION_WEIGHT_DENOMINATOR);
 inline constexpr bool UNCLAIMED_RESERVES_SPENDABLE = false;
 inline constexpr bool UNCLAIMED_RESERVES_STAKABLE = false;
 inline constexpr bool UNCLAIMED_RESERVES_REDISTRIBUTABLE = false;
