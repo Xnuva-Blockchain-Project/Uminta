@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-06",
+  "source_commit": "205778b9fc148b57c43b3abd34ba4f39abe04c28",
+  "source": "operator terminal log",
+  "result": "PASS",
+  "target": "xnuva_core_node",
+  "artifact": "lib/libxnuva_core_node.a",
+  "flags": {
+    "ENABLE_IPC": true,
+    "XNUVA_NATIVE_CPU_MINING": true,
+    "XNUVA_ENABLE_RANDOMX": true,
+    "XNUVA_ENABLE_QUANTUMSHIELD": true,
+    "ENABLE_WALLET": true,
+    "BUILD_GUI": true,
+    "BUILD_TESTS": true
+  },
+  "compiled": [
+    "validation.cpp",
+    "node/blockstorage.cpp",
+    "net_processing.cpp",
+    "headerssync.cpp",
+    "node/miner.cpp",
+    "rpc/mining.cpp",
+    "node/cpu_mining.cpp",
+    "node/profundus_adapter.cpp",
+    "wallet/init.cpp"
+  ],
+  "warning": "node/profundus_adapter.cpp:50:79: ignoring attributes on template argument void (*)(secp256k1_context*) [-Wignored-attributes]",
+  "output": "[100%] Built target xnuva_core_node\n=== U03c NATIVE NODE BUILD PASS ===",
+  "limits": [
+    "static library compilation/linkage only",
+    "no daemon executable linkage or startup",
+    "no actual block acceptance, wallet credit, hybrid consensus, supply accounting or Quantum Shield runtime qualification"
+  ]
+}
