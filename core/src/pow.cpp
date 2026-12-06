@@ -19,6 +19,11 @@ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHead
 {
     unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
 
+    // The explicit isolated operational profile holds work difficulty fixed,
+    // including immediately after a stake block with independent nBits.
+    if (params.founding_issuance_limits && params.fPowNoRetargeting)
+        return nProofOfWorkLimit;
+
     if (pindexLast == nullptr)
     {
         return nProofOfWorkLimit;

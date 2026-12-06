@@ -8,6 +8,7 @@
 #define BITCOIN_PRIMITIVES_BLOCK_H
 
 #include <primitives/transaction.h>
+#include <consensus/founding_proof_type.h>
 #include <serialize.h>
 #include <uint256.h>
 #include <util/time.h>
@@ -80,6 +81,9 @@ class CBlock : public CBlockHeader
 public:
     // network and disk
     std::vector<CTransactionRef> vtx;
+    // Qualification stake framing: bounded detached signature after transactions.
+    // Header and PoW block encoding remain byte-for-byte unchanged.
+    std::string stake_signature;
 
     // Memory-only flags for caching expensive checks
     mutable bool fChecked;                            // CheckBlock()
@@ -100,12 +104,20 @@ public:
     SERIALIZE_METHODS(CBlock, obj)
     {
         READWRITE(AsBase<CBlockHeader>(obj), obj.vtx);
+        if (xnuva::founding::DeclaresStake(obj.nVersion)) {
+            READWRITE(LIMITED_STRING(obj.stake_signature,72));
+            if (obj.stake_signature.size()>72)
+                throw std::ios_base::failure("invalid stake signature length");
+        } else {
+            SER_READ(obj, obj.stake_signature.clear());
+        }
     }
 
     void SetNull()
     {
         CBlockHeader::SetNull();
         vtx.clear();
+        stake_signature.clear();
         fChecked = false;
         m_checked_witness_commitment = false;
         m_checked_merkle_root = false;

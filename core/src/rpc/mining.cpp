@@ -12,6 +12,12 @@
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
 #include <consensus/merkle.h>
+#include <consensus/founding_producer.h>
+#include <key.h>
+#include <script/interpreter.h>
+#include <streams.h>
+#include <algorithm>
+#include <array>
 #include <consensus/params.h>
 #include <consensus/validation.h>
 #include <core_io.h>
@@ -1232,6 +1238,102 @@ static RPCHelpMan submitheader()
     };
 }
 
+// Deliberately public scalar-one fixture, restricted to isolated regtest.
+// Not a wallet API, production staking scheduler, or real asset key.
+static RPCHelpMan createqualificationstake()
+{
+    return RPCHelpMan{"createqualificationstake",
+        "Construct a signed isolated Uminta regtest stake block from a matured scalar-one P2PK mining output. Does not submit it.",
+        {{"kernel_height",RPCArg::Type::NUM,RPCArg::Optional::NO,"Height of fixture coinbase"}},
+        RPCResult{RPCResult::Type::OBJ,"","",{
+            {RPCResult::Type::STR_HEX,"hash","Candidate block identifier"},
+            {RPCResult::Type::STR_HEX,"header","Header-only encoding (not admissible)"},
+            {RPCResult::Type::STR_HEX,"hex","Full signed block encoding"},
+            {RPCResult::Type::STR_HEX,"kernel_txid","Consumed fixture coinbase transaction"},
+            {RPCResult::Type::STR_HEX,"stake_txid","Coinstake transaction"}
+        }},
+        RPCExamples{HelpExampleCli("createqualificationstake","1")},
+        [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto& chainman=EnsureAnyChainman(request.context);
+            LOCK(cs_main);
+            using namespace xnuva::founding;
+            const auto policy=OperationalRegtestPolicy(chainman.GetConsensus());
+            auto* parent=chainman.ActiveChain().Tip();
+            const int origin_height=self.Arg<int>("kernel_height");
+            if (!policy || !parent || origin_height<1 || origin_height>parent->nHeight ||
+                int64_t{parent->nHeight}+1-origin_height<STAKE_MATURITY_BLOCKS)
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Isolated mature staking fixture required");
+            const auto* origin=parent->GetAncestor(origin_height);
+            CBlock source;
+            if (!origin || !chainman.m_blockman.ReadBlock(source,*origin) || source.vtx.empty())
+                throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing fixture origin block");
+            const COutPoint kernel_out{source.vtx[0]->GetHash(),0};
+            auto& coins=chainman.ActiveChainstate().CoinsTip();
+            const auto principal=coins.GetCoin(kernel_out);
+            const auto issued=coins.GetIssuanceAt(parent->GetBlockHash());
+            std::array<unsigned char,32> scalar{};
+            scalar.back()=1;
+            CKey key;
+            key.Set(scalar.begin(),scalar.end(),true);
+            const auto pub=key.GetPubKey();
+            const CScript producer=CScript()<<std::vector<unsigned char>(pub.begin(),pub.end())<<OP_CHECKSIG;
+            if (!principal || !issued || principal->out.scriptPubKey!=producer ||
+                principal->stake_eligible<MINIMUM_STAKE_ATOMS)
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Fixture kernel missing or not eligible");
+            const auto bits=NextHybridBits(*policy,*issued,HybridProof::Stake);
+            if (!bits) throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing expected stake target");
+            auto bytes=[](const uint256& id) {
+                xnuva::pos::Hash result{};
+                std::copy(id.begin(),id.end(),result.begin());
+                return result;
+            };
+            CBlock block;
+            block.nVersion=static_cast<int32_t>(0x20000000U|STAKE_VERSION_BIT);
+            block.hashPrevBlock=parent->GetBlockHash();
+            block.nBits=*bits;
+            const int height=parent->nHeight+1;
+            const int64_t now=TicksSinceEpoch<std::chrono::seconds>(NodeClock::now());
+            int64_t time=(std::max(now,parent->GetMedianTimePast()+1)+15)&~int64_t{15};
+            bool found=false;
+            for (;time<=now+3600;time+=16) {
+                xnuva::pos::Kernel kernel{bytes(issued->hybrid.modifier),origin->nTime,
+                    bytes(kernel_out.hash.ToUint256()),kernel_out.n,static_cast<uint32_t>(time)};
+                if (StakeKernelMeetsTarget(kernel,*bits,policy->stake_limit,principal->stake_eligible)) {
+                    block.nTime=static_cast<uint32_t>(time);found=true;break;
+                }
+            }
+            if (!found) throw JSONRPCError(RPC_MISC_ERROR,"No eligible fixture kernel in bounded test window");
+            CMutableTransaction cb;
+            cb.vin.resize(1);cb.vin[0].prevout.SetNull();
+            cb.vin[0].scriptSig=CScript()<<height<<OP_0;
+            cb.vout.emplace_back(0,CScript()<<OP_RETURN);
+            block.vtx.push_back(MakeTransactionRef(cb));
+            auto tx=BuildStakeReward(policy->reward,*issued,block,height,0,kernel_out,*principal,producer);
+            if (!tx) throw JSONRPCError(RPC_INTERNAL_ERROR,"Stake reward plan failed");
+            std::vector<unsigned char> sig;
+            if (!key.Sign(SignatureHash(producer,*tx,0,SIGHASH_ALL,principal->out.nValue,SigVersion::BASE),sig))
+                throw JSONRPCError(RPC_INTERNAL_ERROR,"Fixture transaction signing failed");
+            sig.push_back(SIGHASH_ALL);
+            tx->vin[0].scriptSig=CScript()<<sig;
+            block.vtx.push_back(MakeTransactionRef(*tx));
+            block.hashMerkleRoot=BlockMerkleRoot(block);
+            sig.clear();
+            if (!key.Sign(block.GetHash(),sig))
+                throw JSONRPCError(RPC_INTERNAL_ERROR,"Fixture block signing failed");
+            block.stake_signature.assign(sig.begin(),sig.end());
+            DataStream header_stream,block_stream;
+            header_stream<<static_cast<const CBlockHeader&>(block);
+            block_stream<<TX_WITH_WITNESS(block);
+            UniValue result(UniValue::VOBJ);
+            result.pushKV("hash",block.GetHash().GetHex());
+            result.pushKV("header",HexStr(header_stream));
+            result.pushKV("hex",HexStr(block_stream));
+            result.pushKV("kernel_txid",kernel_out.hash.ToString());
+            result.pushKV("stake_txid",block.vtx[1]->GetHash().ToString());
+            return result;
+        }};
+}
+
 void RegisterMiningRPCCommands(CRPCTable& t)
 {
     static const CRPCCommand commands[]{
@@ -1243,6 +1345,7 @@ void RegisterMiningRPCCommands(CRPCTable& t)
         {"mining", &submitblock},
         {"mining", &submitheader},
 
+        {"hidden", &createqualificationstake},
         {"hidden", &generatetoaddress},
         {"hidden", &generatetodescriptor},
         {"hidden", &generateblock},

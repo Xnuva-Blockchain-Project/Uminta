@@ -7,6 +7,7 @@
 #include <arith_uint256.h>
 #include <chain.h>
 #include <consensus/params.h>
+#include <consensus/founding_hybrid.h>
 #include <crypto/hex_base.h>
 #include <dbwrapper.h>
 #include <flatfile.h>
@@ -179,6 +180,16 @@ bool CBlockIndexWorkComparator::operator()(const CBlockIndex* pa, const CBlockIn
     if (pa->nChainWork > pb->nChainWork) return false;
     if (pa->nChainWork < pb->nChainWork) return true;
 
+    // Isolated founding candidate: equal-work branches are grouped by their
+    // most recent work anchor, then by height within that anchor. A stable
+    // hash order resolves distinct anchors for this qualification only.
+    // No unknown stake header enters the index; never add stake chainwork.
+    const auto* a=pa; const auto* b=pb;
+    while (a->pprev && xnuva::founding::DeclaresStake(a->nVersion)) a=a->pprev;
+    while (b->pprev && xnuva::founding::DeclaresStake(b->nVersion)) b=b->pprev;
+    if (a->GetBlockHash()!=b->GetBlockHash()) return a->GetBlockHash()<b->GetBlockHash();
+    if (pa->nHeight!=pb->nHeight) return pa->nHeight<pb->nHeight;
+
     // ... then by earliest activatable time, ...
     if (pa->nSequenceId < pb->nSequenceId) return false;
     if (pa->nSequenceId > pb->nSequenceId) return true;
@@ -248,7 +259,7 @@ CBlockIndex* BlockManager::AddToBlockIndex(const CBlockHeader& block, CBlockInde
     pindexNew->nTimeMax = (pindexNew->pprev ? std::max(pindexNew->pprev->nTimeMax, pindexNew->nTime) : pindexNew->nTime);
     pindexNew->nChainWork = (pindexNew->pprev ? pindexNew->pprev->nChainWork : 0) + GetBlockProof(*pindexNew);
     pindexNew->RaiseValidity(BLOCK_VALID_TREE);
-    if (best_header == nullptr || best_header->nChainWork < pindexNew->nChainWork) {
+    if (best_header == nullptr || CBlockIndexWorkComparator()(best_header,pindexNew)) {
         best_header = pindexNew;
     }
 
@@ -491,6 +502,16 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             }
         }
 
+        if (xnuva::founding::DeclaresStake(header.nVersion)) {
+            // Index loading cannot reconstruct parent UTXOs. Require an already
+            // fully connected stake with durable block/undo and valid signature.
+            // Full replay below the chainstate is still a separate release gate.
+            CBlock stored;
+            if (!xnuva::founding::OperationalRegtestPolicy(GetConsensus()) || !parent ||
+                (pindex->nStatus & BLOCK_VALID_MASK)<BLOCK_VALID_SCRIPTS ||
+                !(pindex->nStatus & BLOCK_HAVE_UNDO) || !(pindex->nStatus & BLOCK_HAVE_DATA) ||
+                !ReadBlock(stored,*pindex)) return false;
+        } else {
         const auto algorithm = xnuva::consensus_pow::SelectPoWAlgorithm(
             pindex->nHeight, GetConsensus());
         if (!algorithm) return false;
@@ -519,6 +540,7 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             return false;
         }
 
+        }
         verified_indices.insert(pindex);
         previous_index = pindex;
         pindex->nChainWork = (pindex->pprev ? pindex->pprev->nChainWork : 0) + GetBlockProof(*pindex);
@@ -1110,6 +1132,14 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
 
     const auto block_hash{block.GetHash()};
 
+    if (xnuva::founding::DeclaresStake(block.nVersion)) {
+        LOCK(cs_main);
+        const auto* index=LookupBlockIndex(block_hash);
+        return xnuva::founding::OperationalRegtestPolicy(GetConsensus()).has_value() &&
+            index && index->pprev && index->nBits==block.nBits &&
+            (!expected_hash || *expected_hash==block_hash) &&
+            xnuva::founding::CheckStoredStakeSignature(block);
+    }
     // Check the header
     // XNUVA_CONTEXTUAL_DISK_READ
     // Known indexed blocks require the consensus-selected PoW.

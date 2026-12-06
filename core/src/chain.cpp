@@ -86,7 +86,10 @@ int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& fr
         r = from.nChainWork - to.nChainWork;
         sign = -1;
     }
-    r = r * arith_uint256(params.nPowTargetSpacing) / GetBlockProof(tip);
+    const CBlockIndex* work_tip=&tip;
+    while (work_tip && xnuva::founding::DeclaresStake(work_tip->nVersion)) work_tip=work_tip->pprev;
+    if (!work_tip || GetBlockProof(*work_tip)==0) return std::numeric_limits<int64_t>::max();
+    r = r * arith_uint256(params.nPowTargetSpacing) / GetBlockProof(*work_tip);
     if (r.bits() > 63) {
         return sign * std::numeric_limits<int64_t>::max();
     }

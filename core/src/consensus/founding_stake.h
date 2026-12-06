@@ -33,5 +33,9 @@ std::optional<StakeCandidate> CheckStakeCandidate(
     std::span<const unsigned char> block_signature);
 bool StakeKernelMeetsTarget(const xnuva::pos::Kernel& kernel,
     uint32_t bits, const uint256& target_limit, CAmount eligible);
+// Disk/framing check only: authenticates the header against its declared
+// principal key, not UTXO eligibility. Full parent-view check remains required.
+bool CheckStoredStakeSignature(const CBlock& block);
+std::span<const unsigned char> StoredStakeSignature(const CBlock& block);
 uint256 NextStakeModifier(const uint256& kernel, const uint256& previous);
 } // namespace xnuva::founding

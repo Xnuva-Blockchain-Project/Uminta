@@ -101,8 +101,12 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     if (parent.nHeight<0 || parent.nHeight==std::numeric_limits<int>::max() ||
         !parent.phashBlock || view.GetBestBlock()!=parent.GetBlockHash()) return {};
     const int height=parent.nHeight+1;
+    // Older scoped fixtures supplied a detached signature externally. Native
+    // framed blocks include it in serialized weight; do not count it twice.
+    if (!block.stake_signature.empty() && (signature.size()!=block.stake_signature.size() ||
+        !std::equal(signature.begin(),signature.end(),StoredStakeSignature(block).begin()))) return {};
     if (!Shape(block,height) || !NoRewardSpend(block) ||
-        signature.size()>72 || GetBlockWeight(block)+signature.size()>MAX_BLOCK_WEIGHT) return {};
+        signature.size()>72 || GetBlockWeight(block)+(block.stake_signature.empty()?signature.size():0)>MAX_BLOCK_WEIGHT) return {};
     CBlockIndex candidate(block);
     candidate.nHeight=height;
     candidate.pprev=&parent;

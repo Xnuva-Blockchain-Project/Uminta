@@ -2269,8 +2269,8 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
     }
 
     if (const auto policy=xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus()); policy && !interrupted_replay) {
-        if (!pindex->pprev || xnuva::founding::DeclaresStake(block.nVersion)) return DISCONNECT_FAILED;
-        return xnuva::founding::DisconnectHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,view,block,blockUndo,{})
+        if (!pindex->pprev) return DISCONNECT_FAILED;
+        return xnuva::founding::DisconnectHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,view,block,blockUndo,xnuva::founding::StoredStakeSignature(block))
             ? DISCONNECT_OK : DISCONNECT_FAILED;
     }
     if (blockUndo.vtxundo.size() + 1 != block.vtx.size()) {
@@ -2454,12 +2454,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     }
 
     if (const auto policy=xnuva::founding::OperationalRegtestPolicy(monetary_params)) {
-        if (!pindex->pprev || lab_check || xnuva::founding::DeclaresStake(block.nVersion))
+        if (!pindex->pprev || lab_check)
             return state.Error("Uminta operational regtest proof framing hold");
         CCoinsViewCache staged(&view);
         // Merkle root is constructed by BlockAssembler for the pre-solve path.
         auto undo=xnuva::founding::ConnectHybridCoins(*policy,monetary_params,*pindex->pprev,staged,
-            block,{},GetBlockScriptFlags(*pindex,m_chainman),fJustCheck);
+            block,xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(*pindex,m_chainman),
+            fJustCheck && !xnuva::founding::DeclaresStake(block.nVersion));
         if (!undo) return state.Error("Uminta native hybrid transition rejected or locally deferred");
         if (fJustCheck) return true; // disposable template check never writes undo or state
         if (!m_blockman.WriteBlockUndo(*undo,state,*pindex)) return false;
@@ -4070,10 +4071,14 @@ void ChainstateManager::ReceivedBlockTransactions(const CBlock& block, CBlockInd
 
 static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, const Consensus::Params& consensusParams, bool fCheckPOW = true)
 {
-    // Hybrid stake headers cannot enter the inherited work-only block index.
-    // Full native proof authentication and hybrid fork choice are not active.
-    if (xnuva::founding::DeclaresStake(block.nVersion))
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "founding-stake-admission-held");
+    // Structural stake-header check only. AcceptBlockHeader independently
+    // refuses previously unknown stake headers; full-block prevalidation is required.
+    if (xnuva::founding::DeclaresStake(block.nVersion)) {
+        const auto policy=xnuva::founding::OperationalRegtestPolicy(consensusParams);
+        const auto target=policy?DeriveTarget(block.nBits,policy->stake_limit):std::nullopt;
+        return (target && target->GetCompact()==block.nBits) ||
+            state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER,"founding-stake-admission-held");
+    }
     // The selected PoW algorithm depends on block height and parent
     // ancestry. A context-free Scrypt check must not reject RandomX.
     //
@@ -4197,6 +4202,13 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
 {
     // These are checks that are independent of context.
 
+    if (xnuva::founding::DeclaresStake(block.nVersion)) {
+        if (!xnuva::founding::OperationalRegtestPolicy(consensusParams) ||
+            !xnuva::founding::CheckStoredStakeSignature(block))
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"bad-stake-framing-signature");
+    } else if (!block.stake_signature.empty()) {
+        return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"unexpected-stake-signature");
+    }
     if (block.fChecked)
         return true;
 
@@ -4363,18 +4375,18 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     AssertLockHeld(::cs_main);
     assert(pindexPrev != nullptr);
     const int nHeight = pindexPrev->nHeight + 1;
-    if (xnuva::founding::DeclaresStake(block.nVersion))
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "founding-stake-admission-held");
-
-    // Check proof of work
+    const bool stake=xnuva::founding::DeclaresStake(block.nVersion);
     const Consensus::Params& consensusParams = chainman.GetConsensus();
-    if (block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams))
+    if (stake && !xnuva::founding::OperationalRegtestPolicy(consensusParams))
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER,"founding-stake-admission-held");
+    // Only the full parent-view validator determines stake difficulty.
+    if (!stake && block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
 
     // Contextual proof verification uses the selected algorithm and verified parent.
     // Independent RandomX-only founding policy and all remaining consumers
     // must be qualified before network startup. Real acceptance checks proof.
-    if (check_pow) {
+    if (check_pow && !stake) {
         const auto contextual_pow_hash =
             xnuva::consensus_pow::CalculateContextualPoWHash(
                 block, pindexPrev, consensusParams);
@@ -4530,6 +4542,9 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
             return true;
         }
 
+        // No unverified stake header may enter the block index or affect selection.
+        if (xnuva::founding::DeclaresStake(block.nVersion))
+            return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER,"stake-requires-full-block");
         if (!CheckBlockHeader(block, state, GetConsensus())) {
             LogDebug(BCLog::VALIDATION, "%s: Consensus::CheckBlockHeader: %s, %s\n", __func__, hash.ToString(), state.ToString());
             return false;
@@ -4633,7 +4648,29 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     CBlockIndex *pindexDummy = nullptr;
     CBlockIndex *&pindex = ppindex ? *ppindex : pindexDummy;
 
-    bool accepted_header{AcceptBlockHeader(block, state, &pindex, min_pow_checked)};
+    bool accepted_header=false;
+    if (xnuva::founding::DeclaresStake(block.nVersion) && !m_blockman.LookupBlockIndex(block.GetHash())) {
+        const auto policy=xnuva::founding::OperationalRegtestPolicy(GetConsensus());
+        auto* parent=ActiveChain().Tip();
+        // Initial operational qualification supports new stakes on the fully
+        // authenticated active parent only. No P2P side-branch stake admission.
+        if (!policy || !parent || parent->GetBlockHash()!=block.hashPrevBlock || dbp)
+            return state.Invalid(BlockValidationResult::BLOCK_INVALID_PREV,"stake-parent-not-active");
+        if (!CheckBlock(block,state,GetConsensus()) ||
+            !ContextualCheckBlockHeader(block,state,m_blockman,*this,parent) ||
+            !ContextualCheckBlock(block,state,*this,parent)) return false;
+        CBlockIndex candidate(block);
+        candidate.pprev=parent;
+        candidate.nHeight=parent->nHeight+1;
+        CCoinsViewCache precheck(&ActiveChainstate().CoinsTip());
+        if (!xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
+            xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this)))
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"stake-full-proof-rejected");
+        pindex=m_blockman.AddToBlockIndex(block,m_best_header);
+        accepted_header=true;
+    } else {
+        accepted_header=AcceptBlockHeader(block,state,&pindex,min_pow_checked);
+    }
     CheckBlockIndex();
 
     if (!accepted_header)
@@ -4686,7 +4723,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
 
     // Header is valid/has work, merkle tree and segwit merkle tree are good...RELAY NOW
     // (but if it does not build on our best tip, let the SendMessages loop relay it)
-    if (!IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
+    if (!xnuva::founding::DeclaresStake(block.nVersion) && !IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
         m_options.signals->NewPoWValidBlock(pindex, pblock);
     }
 
@@ -4886,6 +4923,28 @@ bool Chainstate::LoadChainTip()
     CBlockIndex* pindex = m_blockman.LookupBlockIndex(coins_cache.GetBestBlock());
     if (!pindex) {
         return false;
+    }
+    if (xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus())) {
+        // Validate immutable active-branch accounting and proof history on
+        // reopen. The disk index has already verified work and stake framing.
+        // This is continuity validation, not a fresh UTXO replay of history.
+        std::optional<xnuva::founding::IssuanceRecord> child;
+        const auto* genesis=pindex->GetAncestor(0);
+        if (!genesis) return false;
+        for (const CBlockIndex* entry=pindex;entry;entry=entry->pprev) {
+            const auto rec=coins_cache.GetIssuanceAt(entry->GetBlockHash());
+            if (!rec || !rec->hybrid.Tracked() || rec->height!=entry->nHeight ||
+                !rec->WellFormed() || (child && !child->StorageFollows(*rec)) ||
+                UintToArith256(rec->hybrid.proven_work)!=entry->nChainWork-genesis->nChainWork) return false;
+            if (entry->nHeight>0) {
+                const bool stake=xnuva::founding::DeclaresStake(entry->nVersion);
+                const auto& lane=stake?rec->hybrid.stake:rec->hybrid.work;
+                if (stake!=rec->hybrid.Is(xnuva::founding::HybridProof::Stake) ||
+                    lane.last_block!=entry->GetBlockHash() || lane.last_time!=entry->nTime ||
+                    lane.last_bits!=entry->nBits) return false;
+            }
+            child=rec;
+        }
     }
     m_chain.SetTip(*pindex);
     m_chainman.UpdateIBDStatus();
@@ -5094,8 +5153,8 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
         return false;
     }
     if (const auto policy=xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus()); policy && pindex->nHeight>0) {
-        if (!pindex->pprev || xnuva::founding::DeclaresStake(block.nVersion)) return false;
-        return xnuva::founding::ReplayHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,inputs,block,undo,{});
+        if (!pindex->pprev) return false;
+        return xnuva::founding::ReplayHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,inputs,block,undo,xnuva::founding::StoredStakeSignature(block));
     }
     std::optional<xnuva::founding::WorkRewardResult> reward;
     if (m_chainman.GetConsensus().founding_issuance_limits && pindex->nHeight > 0) {

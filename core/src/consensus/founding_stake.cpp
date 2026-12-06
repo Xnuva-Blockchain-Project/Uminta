@@ -40,6 +40,23 @@ std::optional<CPubKey> StakeKey(const CScript& script) {
 }
 }
 
+std::span<const unsigned char> StoredStakeSignature(const CBlock& block)
+{
+    return {reinterpret_cast<const unsigned char*>(block.stake_signature.data()),block.stake_signature.size()};
+}
+
+bool CheckStoredStakeSignature(const CBlock& block)
+{
+    if (!DeclaresStake(block.nVersion) || block.vtx.size()<2 || !block.vtx[1] ||
+        block.vtx[1]->vout.size()<3 || block.stake_signature.empty() || block.stake_signature.size()>72) return false;
+    for (const auto& tx:block.vtx) if (!tx) return false;
+    bool mutated=false;
+    if (BlockMerkleRoot(block,&mutated)!=block.hashMerkleRoot || mutated) return false;
+    const auto key=StakeKey(block.vtx[1]->vout[1].scriptPubKey);
+    const auto sig=StoredStakeSignature(block);
+    return key && key->Verify(block.GetHash(),std::vector<unsigned char>(sig.begin(),sig.end()));
+}
+
 CScript StakeMarker(const CBlockHeader& header, int height)
 {
     const std::vector<unsigned char> domain{'U','M','T','A','-','S','T','A','K','E','-','V','1'};
