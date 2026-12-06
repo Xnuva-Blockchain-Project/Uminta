@@ -57,25 +57,12 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
     // Coordinates are logical pixels, not device pixels.
-    const QRect canvas(QPoint(0, 0), logicalSize);
-
-    const QPixmap artwork(":/icons/aurzola_splash");
-
-    if (!artwork.isNull()) {
-        const QPixmap scaled = artwork.scaled(
-            pixelSize,
-            Qt::KeepAspectRatioByExpanding,
-            Qt::SmoothTransformation);
-
-        const QRect crop(
-            (scaled.width() - pixelSize.width()) / 2,
-            (scaled.height() - pixelSize.height()) / 2,
-            pixelSize.width(),
-            pixelSize.height());
-
-        painter.drawPixmap(canvas, scaled, crop);
-    } else {
-        // Readable fallback if artwork is unavailable.
+    const QPixmap mark(":/icons/currency");
+    if (!mark.isNull()) {
+        painter.drawPixmap(QRect(432, 26, 96, 96), mark);
+    }
+    {
+        // Brand title rendered from the active build identity.
         QFont titleFont = QApplication::font();
         titleFont.setPixelSize(54);
         titleFont.setBold(true);

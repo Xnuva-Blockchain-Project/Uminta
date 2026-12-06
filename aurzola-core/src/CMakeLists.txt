@@ -1,5 +1,5 @@
 # Copyright (c) 2023-present The Bitcoin Core developers
-# Aurzola Transition Release 2 development — not for production
+# Uminta foundation development — not for production
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or https://opensource.org/license/mit/.
 
@@ -99,7 +99,7 @@ target_link_libraries(xnuva_core_consensus
     secp256k1
 )
 
-# Aurzola hashing adapter: consumes the version-pinned shared
+# Shared hashing adapter: consumes the version-pinned shared
 # XNUVA RandomX foundation for consensus validation and mining.
 # Compiling RandomX support does not activate it on mainnet.
 # Reject obsolete cache keys; never translate or silently ignore them.
@@ -388,13 +388,13 @@ endif()
 # Phoenix R01: pinned header-only operational resilience policy.
 # No research Python, consensus alternatives or circuit breaker execution.
 include(FetchContent)
-FetchContent_Declare(aurzola_shared_resilience
+FetchContent_Declare(xnuva_shared_resilience
   GIT_REPOSITORY https://github.com/Xnuva-Blockchain-Project/Xnuva-Difficulty-Resilience.git
   GIT_TAG ${XNUVA_RESILIENCE_REVISION}
   GIT_SHALLOW FALSE
   SOURCE_SUBDIR phoenix-header-only)
-FetchContent_MakeAvailable(aurzola_shared_resilience)
-target_include_directories(xnuva_core_node PRIVATE "${aurzola_shared_resilience_SOURCE_DIR}/include")
+FetchContent_MakeAvailable(xnuva_shared_resilience)
+target_include_directories(xnuva_core_node PRIVATE "${xnuva_shared_resilience_SOURCE_DIR}/include")
 
 # RandomX must be linked into the actual node, not just
 # the standalone cryptographic self-test.
@@ -415,11 +415,11 @@ if(AURZOLA_NATIVE_CPU_MINING)
   set(XNUVA_MINING_TESTS OFF CACHE BOOL "" FORCE)
   set(XNUVA_MINING_STANDALONE OFF CACHE BOOL "" FORCE)
   set(XNUVA_MINING_RANDOMX_WORKER OFF CACHE BOOL "" FORCE)
-  FetchContent_Declare(aurzola_shared_mining
+  FetchContent_Declare(xnuva_shared_mining
     GIT_REPOSITORY https://github.com/Xnuva-Blockchain-Project/Xnuva-Mining-Module.git
     GIT_TAG ${XNUVA_MINING_REVISION}
     GIT_SHALLOW FALSE)
-  FetchContent_MakeAvailable(aurzola_shared_mining)
+  FetchContent_MakeAvailable(xnuva_shared_mining)
   target_sources(xnuva_core_node PRIVATE node/cpu_mining.cpp)
   target_link_libraries(xnuva_core_node PRIVATE xnuva::mining)
 endif()
