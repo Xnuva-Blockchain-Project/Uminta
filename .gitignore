@@ -28,5 +28,4 @@ build
 /build*/
 /core/build*/
 /.uminta/
-*.dat
-!core/src/test/data/*.dat
+wallet.dat

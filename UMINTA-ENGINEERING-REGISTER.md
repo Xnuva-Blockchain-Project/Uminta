@@ -95,5 +95,9 @@ Provisional budgets: ordinary swaps 50m, historical restitution 10m, total ordin
 - Historical donor root source, migration drafts, scripts, artwork, documentation and old project files relocated without blob changes under programme/legacy-evidence/donor-source (tree 1bbeb532e7faaeae0b6906da9c23be21002cacf6). Current native core and module pins retained. Historical content is not a supported Uminta build path.
 - Full-tree content review still required (including translations and fixtures). Obsolete configuration-key rejection and signed-message domain are compatibility/protocol items, not cosmetic edits; the independent signing domain must be qualified separately. No release or live-network changes.
 
+## U02l — additional active product strings
+- Corrected observed donor-facing Qt wallet and RPC help text, launch arguments, logs and currency-unit labels (9eba017f58d1b8a9a4cbc163995e67ef2357284f). Preserved uppercase feature macros and signed-message hash behavior.
+- Targeted source audit only, not exhaustive repository scan or compiled GUI/runtime test. Historical donor paths and copyright notices remain legitimate matches. The inherited signed-message domain and obsolete build-option rejection are intentionally retained pending protocol and compatibility qualification.
+
 ## Safety hold
 Imported source retains other legacy consensus consumers, tests and packaging. Native chain factories now fail closed and recognise no legacy network magic; do not run or publish it as Uminta. The hold is a development safety guard, not an acceptable production build. No genesis, production compilation, or successful Uminta runtime has been established. Inherited Actions were reportedly disabled during import; repository-level settings could not be independently read through the connector. Leave them disabled until the consolidated workflow is ready.

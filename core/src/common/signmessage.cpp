@@ -21,8 +21,8 @@
  * Text used to signify that a signed message follows and to prevent
  * inadvertently signing a transaction.
  */
-// Preserve the historical TaoCoin cryptographic domain.
-// Presentation rebranding must not invalidate historical signatures.
+// Inherited donor signed-message domain. Independent Uminta domain and
+// signature vectors require separate qualification; do not silently change it.
 const std::string MESSAGE_MAGIC = "Europa Signed Message:\n";
 
 MessageVerificationResult MessageVerify(
