@@ -5,7 +5,6 @@
 
 #include <bitcoin-build-config.h> // IWYU pragma: keep
 
-#include <aurzola/recovery.h>
 #include <chain.h>
 #include <chainparams.h>
 #include <chainparamsbase.h>
@@ -167,7 +166,7 @@ static bool GenerateBlock(ChainstateManager& chainman, CBlock&& block, uint64_t&
 
         if (!selected) {
             throw JSONRPCError(RPC_INTERNAL_ERROR,
-                               "Invalid Aurzola mining algorithm policy");
+                               "Invalid Uminta mining algorithm policy");
         }
         algorithm = *selected;
 
@@ -774,7 +773,7 @@ static RPCHelpMan getblocktemplate()
                 {
                     {RPCResult::Type::STR_HEX, "key", "values must be in the coinbase (keys may be ignored)"},
                 }},
-                {RPCResult::Type::NUM, "coinbasevalue", "Miner reward and transaction fees in Principes, excluding mandatory recovery_outputs"},
+                {RPCResult::Type::NUM, "coinbasevalue", "Miner reward and transaction fees in Prince"},
                 {RPCResult::Type::STR, "longpollid", "an id to include with a request to longpoll on an update to this template"},
                 {RPCResult::Type::STR, "target", "The hash target"},
                 {RPCResult::Type::NUM_TIME, "mintime", "The minimum timestamp appropriate for the next block time, expressed in " + UNIX_EPOCH_TIME + ". Adjusted for the proposed BIP94 timewarp rule."},
@@ -790,16 +789,6 @@ static RPCHelpMan getblocktemplate()
                 {RPCResult::Type::STR, "bits", "compressed target of next block"},
                 {RPCResult::Type::NUM, "height", "The height of the next block"},
                 {RPCResult::Type::STR_HEX, "signet_challenge", /*optional=*/true, "Only on signet"},
-                {RPCResult::Type::ARR, "recovery_outputs", /*optional=*/true,
-                    "Mandatory recovery outputs; values are atomic units in addition to coinbasevalue",
-                    {
-                        {RPCResult::Type::OBJ, "", "",
-                        {
-                            {RPCResult::Type::NUM, "index", "Required coinbase output index"},
-                            {RPCResult::Type::NUM, "value", "Output value in atomic units"},
-                            {RPCResult::Type::STR_HEX, "scriptPubKey", "Required locking script"},
-                        }},
-                    }},
                 {RPCResult::Type::STR_HEX, "default_witness_commitment", /*optional=*/true, "a valid witness commitment for the unmodified block template"},
             }},
         },
@@ -1052,18 +1041,6 @@ static RPCHelpMan getblocktemplate()
 
     UniValue aRules(UniValue::VARR);
     aRules.push_back("csv");
-    const bool recovery_activation =
-        aurzola::recovery::IsActivation(
-            pindexPrev->nHeight + 1, consensusParams);
-
-    if (recovery_activation) {
-        if (!setClientRules.contains("era-recovery")) {
-            throw JSONRPCError(
-                RPC_INVALID_PARAMETER,
-                "Recovery template requires explicit era-recovery support");
-        }
-        aRules.push_back("!era-recovery");
-    }
     if (!fPreSegWit) aRules.push_back("!segwit");
     if (consensusParams.signet_blocks) {
         // indicate to miner that they must understand signet rules
@@ -1132,25 +1109,6 @@ static RPCHelpMan getblocktemplate()
 
     if (consensusParams.signet_blocks) {
         result.pushKV("signet_challenge", HexStr(consensusParams.signet_challenge));
-    }
-
-    if (recovery_activation) {
-        UniValue outputs(UniValue::VARR);
-        const auto& vout = block.vtx[0]->vout;
-        CHECK_NONFATAL(vout.size() >= 1 + era_recovery::OUTPUT_COUNT);
-
-        for (std::size_t i = 0; i < era_recovery::OUTPUT_COUNT; ++i) {
-            const auto& output = vout.at(i + 1);
-            CHECK_NONFATAL(output == aurzola::recovery::ExpectedOutput(i));
-
-            UniValue entry(UniValue::VOBJ);
-            entry.pushKV("index", static_cast<int64_t>(i + 1));
-            entry.pushKV("value", output.nValue);
-            entry.pushKV("scriptPubKey", HexStr(output.scriptPubKey));
-            outputs.push_back(std::move(entry));
-        }
-
-        result.pushKV("recovery_outputs", std::move(outputs));
     }
 
     const int witness_index = GetWitnessCommitmentIndex(block);

@@ -44,8 +44,8 @@
 #include <policy/settings.h>
 #include <policy/truc_policy.h>
 #include <pow.h>
-#include <aurzola/subsidy.h>
-#include <aurzola/recovery.h>
+#include <consensus/founding_emission.h>
+#include <stdexcept>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <random.h>
@@ -1912,7 +1912,12 @@ PackageMempoolAcceptResult ProcessNewPackage(Chainstate& active_chainstate, CTxM
 
 CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams)
 {
-    return aurzola::monetary::GetBlockSubsidy(nHeight, consensusParams);
+    // Founding subsidy arithmetic is implemented but proof-specific issuance,
+    // recipient and rollback integration have not been qualified. Refuse to
+    // expose an inherited subsidy or mistake the gross envelope for a reward.
+    (void)consensusParams;
+    if (nHeight == 0) return 0;
+    throw std::runtime_error("Uminta founding hold: native reward authorisation incomplete");
 }
 
 CoinsViews::CoinsViews(DBParams db_params, CoinsViewOptions options)
@@ -2719,48 +2724,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
              Ticks<SecondsDouble>(m_chainman.time_connect),
              Ticks<MillisecondsDouble>(m_chainman.time_connect) / m_chainman.num_blocks_total);
 
-    const bool recovery_activation =
-        aurzola::recovery::IsActivation(
-            pindex->nHeight, params.GetConsensus());
-
-    if (recovery_activation && state.IsValid()) {
-        const auto& outputs = block.vtx[0]->vout;
-
-        if (outputs.size() <
-            1 + era_recovery::OUTPUT_COUNT) {
-
-            state.Invalid(
-                BlockValidationResult::BLOCK_CONSENSUS,
-                "bad-era-recovery-count");
-
-        } else {
-            for (std::size_t i = 0;
-                 i < era_recovery::OUTPUT_COUNT; ++i) {
-
-                const auto expected =
-                    aurzola::recovery::ExpectedOutput(i);
-
-                const auto& actual = outputs[i + 1];
-
-                if (actual.nValue != expected.nValue ||
-                    actual.scriptPubKey != expected.scriptPubKey) {
-
-                    state.Invalid(
-                        BlockValidationResult::BLOCK_CONSENSUS,
-                        "bad-era-recovery-output");
-                    break;
-                }
-            }
-        }
-    }
-
-    CAmount blockReward =
-        nFees + GetBlockSubsidy(
-            pindex->nHeight, params.GetConsensus());
-
-    if (recovery_activation) {
-        blockReward += era_recovery::TOTAL_VALUE;
-    }
+    const CAmount blockReward =
+        nFees + GetBlockSubsidy(pindex->nHeight, params.GetConsensus());
     if (block.vtx[0]->GetValueOut() > blockReward && state.IsValid()) {
         state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount",
                       strprintf("coinbase pays too much (actual=%d vs limit=%d)", block.vtx[0]->GetValueOut(), blockReward));
@@ -4329,27 +4294,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
         }
     }
 
-    // Preserve Europa's authoritative historical chain identity.
-    // This development baseline enforces the recorded checkpoint hashes.
-    if (chainman.GetParams().GetChainType() == ChainType::MAIN) {
-
-        if (nHeight == 1 &&
-            block.GetHash() != uint256{"b4bfd0c47191b145e6a74fedc9398cf3b08102418fc23639cca263bb533104e7"}) {
-            return state.Invalid(
-                BlockValidationResult::BLOCK_INVALID_HEADER,
-                "checkpoint-mismatch",
-                "Europa historical height-1 checkpoint mismatch");
-        }
-
-        if (nHeight == 12000 &&
-            block.GetHash() != uint256{"dd212cbd9315c45328e903bfa89e014878b09b2f6f16cff2cb3e9a24612715f1"}) {
-            return state.Invalid(
-                BlockValidationResult::BLOCK_INVALID_HEADER,
-                "checkpoint-mismatch",
-                "Europa historical height-12000 checkpoint mismatch");
-        }
-    }
-
+    // No donor-chain checkpoints apply to independent Uminta.
     // Check timestamp against prev
     if (block.GetBlockTime() <= pindexPrev->GetMedianTimePast())
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "time-too-old", "block's timestamp is too early");

@@ -1,17 +1,13 @@
-// Aurzola chain-specific subsidy adapter.
-
+// SPDX-License-Identifier: MIT
+// Retained compatibility entry point for inherited donor callers.
+// No legacy monetary policy may authorise issuance in Uminta.
 #include <aurzola/subsidy.h>
-#include <aurzola/monetary_policy.h>
-#include <consensus/params.h>
+#include <stdexcept>
 
 namespace aurzola::monetary {
-
-CAmount GetBlockSubsidy(const int height, const Consensus::Params& params)
+CAmount GetBlockSubsidy(int height, const Consensus::Params&)
 {
-    return aurzola::monetary::BlockSubsidy(
-        height,
-        params.nSubsidyHalvingInterval,
-        params.nRecoveryActivationHeight);
+    if (height == 0) return 0;
+    throw std::runtime_error("Uminta founding hold: native reward authorisation incomplete");
 }
-
-} // namespace aurzola::monetary
+}

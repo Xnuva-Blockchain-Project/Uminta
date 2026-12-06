@@ -7,7 +7,6 @@
 #ifdef AURZOLA_ENABLE_QUANTUMSHIELD
 #include <node/profundus_adapter.h>
 #endif
-#include <aurzola/recovery.h>
 #include <chain_identity_security.h>
 
 #include <chain.h>
@@ -158,15 +157,11 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
             m_options.allow_stale_tip_recovery, GetTime());
         if (chainparams.GetChainType() != ChainType::MAIN ||
             (!normal_ready && !recovery_ready)) {
-            throw std::runtime_error("Aurzola: block production disabled pending canonical chain verification");
+            throw std::runtime_error("Uminta: block production requires independent chain verification");
         }
     }
     assert(pindexPrev != nullptr);
     nHeight = pindexPrev->nHeight + 1;
-
-    const bool recovery_activation =
-        aurzola::recovery::IsActivation(
-            nHeight, chainparams.GetConsensus());
 
     pblock->nVersion = m_chainstate.m_chainman.m_versionbitscache.ComputeBlockVersion(pindexPrev, chainparams.GetConsensus());
     // -regtest only: allow overriding block.nVersion with
@@ -178,8 +173,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     pblock->nTime = TicksSinceEpoch<std::chrono::seconds>(NodeClock::now());
     m_lock_time_cutoff = pindexPrev->GetMedianTimePast();
 
-    // Preserve Europa's reserved recovery template.
-    if (m_mempool && !recovery_activation) {
+    if (m_mempool) {
         LOCK(m_mempool->cs);
         m_mempool->StartBlockBuilding();
         addChunks();
@@ -210,18 +204,6 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     const CAmount block_reward{nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus())};
     coinbaseTx.vout[0].nValue = block_reward;
     coinbase_tx.block_reward_remaining = block_reward;
-
-    if (recovery_activation) {
-        for (std::size_t i = 0;
-             i < era_recovery::OUTPUT_COUNT; ++i) {
-
-            const auto output =
-                aurzola::recovery::ExpectedOutput(i);
-
-            coinbaseTx.vout.push_back(output);
-            coinbase_tx.required_outputs.push_back(output);
-        }
-    }
 
     // Start the coinbase scriptSig with the block height as required by BIP34.
     // Mining clients are expected to append extra data to this prefix, so
