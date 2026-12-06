@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Native zero-value genesis construction. Proof and final identities not pinned.
+// Native zero-value genesis construction. Independent regtest vector pinned separately; mainnet identity not selected.
 #pragma once
 #include <consensus/merkle.h>
 #include <primitives/block.h>

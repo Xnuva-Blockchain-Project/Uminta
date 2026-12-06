@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "scope": "regtest-development-only",
+  "source_commit": "7370e3d8afc09b84d123786061993ab4a4363c0c",
+  "randomx_engine_revision": "908a466710c252cc7f19563018d0924f24658d5c",
+  "randomx_vendor_revision": "853a3171ece198f60b5125a16dca83d68a8f53c3",
+  "time": 1796515200,
+  "bits": "207fffff",
+  "nonce": 0,
+  "genesis_message": "E pluribus unum",
+  "genesis_value_atoms": 0,
+  "merkle": "c9f72ebd8c0c10b4daa4500031861ba71082f6216f2fc4c747e5b398aee7ecf7",
+  "block_id": "f6a04b942988f723eb75d4d39e32220b33401ffcf48594773460dc19f6aa7d2f",
+  "randomx_proof": "28589babb068a99a8bd03d22aaecc5295e6d876ae937178d93a3cd402284ef8e",
+  "seed_display": "2f9475f4543ada6e5bb92a9d9d914de0f57d58a387907bec6c5c0b3e753cca3a",
+  "seed_domain": "Uminta/Profundus/regtest/genesis/RandomX-v2",
+  "evidence": "Operator-supplied successful isolated build and execution; GNU 11.4.0, OpenSSL 3.0.2 (SHA256 only); cached and independent light instances agreed. Native constructor and production consensus not yet qualified."
+}

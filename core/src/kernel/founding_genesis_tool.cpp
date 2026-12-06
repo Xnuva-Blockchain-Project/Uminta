@@ -1,56 +1,42 @@
 // SPDX-License-Identifier: MIT
-// Offline development genesis candidate solver, not a network activation.
-#include <kernel/founding_genesis.h>
-#include <arith_uint256.h>
-#include <crypto/pow/randomx.h>
-#include <uint256.h>
-#include <cstdint>
+// Native constructor parity test against the independently solved regtest vector.
+#include <kernel/founding_genesis_proof.h>
+#include <consensus/merkle.h>
+#include <script/script.h>
 #include <iostream>
-#include <limits>
 #include <stdexcept>
+#include <vector>
 
 int main()
 {
+    using namespace xnuva::founding;
     try {
-        // Fixed isolated fixture time; not a mainnet launch timestamp.
-        constexpr std::uint32_t timestamp = 1796515200;
-        constexpr std::uint32_t bits = 0x207fffff;
-        // SHA256 of ASCII "Uminta/Profundus/regtest/genesis/RandomX-v2".
-        // Display hex is reversed relative to raw key bytes, as uint256 requires.
-        const uint256 seed{"2f9475f4543ada6e5bb92a9d9d914de0f57d58a387907bec6c5c0b3e753cca3a"};
-        auto block = xnuva::founding::ConstructGenesis(timestamp, bits, 0);
-        if (block.hashMerkleRoot != uint256{"c9f72ebd8c0c10b4daa4500031861ba71082f6216f2fc4c747e5b398aee7ecf7"} ||
-            block.GetHash() != uint256{"f6a04b942988f723eb75d4d39e32220b33401ffcf48594773460dc19f6aa7d2f"}) {
-            throw std::runtime_error("Independent serialization reference mismatch");
+        const auto block = ConstructGenesis(regtest::TIME, regtest::BITS, regtest::NONCE);
+        if (block.vtx.size() != 1 || !block.vtx[0]->IsCoinBase() ||
+            block.vtx[0]->vin.size() != 1 || block.vtx[0]->vout.size() != 1 ||
+            block.vtx[0]->vout[0].nValue != 0 ||
+            block.vtx[0]->vout[0].scriptPubKey != (CScript() << OP_RETURN) ||
+            block.vtx[0]->vin[0].scriptSig != (CScript() << std::vector<unsigned char>(GENESIS_MESSAGE.begin(), GENESIS_MESSAGE.end())) ||
+            BlockMerkleRoot(block) != block.hashMerkleRoot ||
+            !VerifyRegtestGenesisProof(block)) {
+            throw std::runtime_error("Native genesis mismatch");
         }
-        arith_uint256 target;
-        bool negative=false, overflow=false;
-        target.SetCompact(bits, &negative, &overflow);
-        if (negative || overflow || target == arith_uint256{}) {
-            throw std::runtime_error("Invalid development target");
-        }
-        // Bound the diagnostic search. Never silently change time or target.
-        for (std::uint32_t nonce = 0; nonce < 65536; ++nonce) {
-            block.nNonce = nonce;
-            const auto digest = xnuva::pow::RandomXHeaderHashV2(block, seed);
-            if (UintToArith256(digest) > target) continue;
-            // Recompute using a new independent light-hasher instance.
-            const std::span<const unsigned char> bytes{seed.data(), seed.size()};
-            xnuva::pow::RandomXLightHasher reference{std::as_bytes(bytes)};
-            if (reference.HashHeader(block) != digest) {
-                throw std::runtime_error("Cached/uncached proof mismatch");
-            }
-            std::cout << "DEVELOPMENT REGTEST CANDIDATE ONLY\n"
-                      << "time=" << timestamp << "\n"
-                      << "bits=207fffff\n"
-                      << "nonce=" << nonce << "\n"
-                      << "merkle=" << block.hashMerkleRoot.GetHex() << "\n"
-                      << "block_id=" << block.GetHash().GetHex() << "\n"
-                      << "randomx_proof=" << digest.GetHex() << "\n"
-                      << "seed_display=" << seed.GetHex() << "\n";
-            return 0;
-        }
-        throw std::runtime_error("Development genesis search exhausted");
+        // The native verifier must reject altered identity/target fields.
+        CBlockHeader changed = block;
+        ++changed.nNonce;
+        if (VerifyRegtestGenesisProof(changed)) throw std::runtime_error("Changed nonce accepted");
+        changed = block; ++changed.nTime;
+        if (VerifyRegtestGenesisProof(changed)) throw std::runtime_error("Changed time accepted");
+        changed = block; changed.nBits = 0x2100ffff;
+        if (VerifyRegtestGenesisProof(changed)) throw std::runtime_error("Changed target accepted");
+        changed = block; changed.hashMerkleRoot.SetNull();
+        if (VerifyRegtestGenesisProof(changed)) throw std::runtime_error("Changed merkle accepted");
+        changed = block; changed.hashPrevBlock = uint256{regtest::BLOCK_ID};
+        if (VerifyRegtestGenesisProof(changed)) throw std::runtime_error("Changed predecessor accepted");
+        std::cout << "PASS: native regtest genesis identity, RandomX proof and mutation rejection\n"
+                  << "block_id=" << block.GetHash().GetHex() << "\n"
+                  << "randomx_proof=" << regtest::PROOF << "\n";
+        return 0;
     } catch (const std::exception& e) {
         std::cerr << "FAIL: " << e.what() << '\n';
         return 1;
