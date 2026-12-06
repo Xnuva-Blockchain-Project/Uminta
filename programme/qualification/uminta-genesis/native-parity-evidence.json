@@ -1,0 +1,23 @@
+{
+  "source_commit": "7efcb086beafc2ad1badc2aab5bcffa8df1f24c3",
+  "date": "2026-12-06",
+  "qualification": "native offline development regtest constructor parity",
+  "evidence_source": "operator terminal output",
+  "target": "xnuva_founding_genesis",
+  "executable": "uminta-genesis-candidate",
+  "result": "PASS",
+  "block_id": "f6a04b942988f723eb75d4d39e32220b33401ffcf48594773460dc19f6aa7d2f",
+  "randomx_proof": "28589babb068a99a8bd03d22aaecc5295e6d876ae937178d93a3cd402284ef8e",
+  "observed": [
+    "randomx target built",
+    "xnuva_core_consensus target built",
+    "xnuva_founding_genesis target built",
+    "native regtest genesis identity, RandomX proof and mutation rejection passed"
+  ],
+  "limitations": [
+    "not a full client build",
+    "not chainstate acceptance",
+    "no mainnet genesis selected",
+    "actual cache flags and installed Cap'n Proto version not supplied in passing excerpt"
+  ]
+}
