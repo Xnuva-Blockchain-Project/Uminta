@@ -10,7 +10,7 @@ class LocalisationFoundationTests(unittest.TestCase):
 
     def setUp(self):
         self.identity = json.loads(
-            (ROOT / "identity/denzuve.json").read_text()
+            (ROOT / "identity/uminta.json").read_text()
         )
 
         self.schema = json.loads(
@@ -20,7 +20,7 @@ class LocalisationFoundationTests(unittest.TestCase):
         self.mapping = json.loads(
             (
                 ROOT / "migration/"
-                "denzuve-gui-source-keys.json"
+                "uminta-gui-source-keys.json"
             ).read_text()
         )
 
@@ -37,20 +37,20 @@ class LocalisationFoundationTests(unittest.TestCase):
 
     def test_coin_identity(self):
         self.assertEqual(
-            self.identity["project_name"], "Denzuve"
+            self.identity["project_name"], "Uminta"
         )
         self.assertEqual(
-            self.identity["ticker"], "DZUV"
+            self.identity["ticker"], "UMTA"
         )
 
     def test_denomination_labels(self):
         self.assertEqual(
             self.identity["base_unit_singular"],
-            "Princeps"
+            "Prince"
         )
         self.assertEqual(
             self.identity["base_unit_plural"],
-            "Principes"
+            "Princes"
         )
 
     def test_english_fallback(self):
@@ -60,13 +60,13 @@ class LocalisationFoundationTests(unittest.TestCase):
 
     def test_executable_inventory(self):
         expected = {
-            "denzuve",
-            "denzuved",
-            "denzuve-cli",
-            "denzuve-qt",
-            "denzuve-wallet",
-            "denzuve-tx",
-            "denzuve-util"
+            "uminta",
+            "umintad",
+            "uminta-cli",
+            "uminta-qt",
+            "uminta-wallet",
+            "uminta-tx",
+            "uminta-util"
         }
 
         self.assertEqual(

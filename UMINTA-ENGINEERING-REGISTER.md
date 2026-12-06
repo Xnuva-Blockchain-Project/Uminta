@@ -109,5 +109,10 @@ Provisional budgets: ordinary swaps 50m, historical restitution 10m, total ordin
 - Moved three donor deployment entries intact to programme/legacy-evidence/donor-deployment; no new live services authorised. Inherited generic upstream templates remain technical references.
 - Remaining donor identifiers in consensus compatibility, localised inventories and unused graphical/test resources must be reviewed against all consumers before relocation or regeneration. Full source-content and native build qualification outstanding; no mining configuration or consensus rules changed.
 
+## U02r/U02s — wallet strings and systematic branding inventory
+- Corrected seven additional active Qt source files (c0b0350b4e4f017373809f72d1393e8af71f41ab), including address book, invalid-address prompts, setup instructions and About/help source URL.
+- Localisation identity test now targets Uminta, with an adapted source-key mapping requiring review against current source. Prior identity manifests, test and mapping preserved under programme/legacy-evidence/donor-localisation. Inherited source-inventory.ts and language catalogues remain until regenerated/qualified; do not claim translation qualification.
+- Added read-only tracked-file audit at programme/qualification/uminta-branding/audit.py, scanning all active core paths and text lines, reporting locations rather than contents. Execute on a real checkout before retiring remaining donor assets, compatibility symbols and test fixtures. This is a triage inventory, not a proof of complete branding clearance or a native build.
+
 ## Safety hold
 Imported source retains other legacy consensus consumers, tests and packaging. Native chain factories now fail closed and recognise no legacy network magic; do not run or publish it as Uminta. The hold is a development safety guard, not an acceptable production build. No genesis, production compilation, or successful Uminta runtime has been established. Inherited Actions were reportedly disabled during import; repository-level settings could not be independently read through the connector. Leave them disabled until the consolidated workflow is ready.
