@@ -25,6 +25,7 @@
 #include <flatfile.h>
 #include <hash.h>
 #include <kernel/chainparams.h>
+#include <kernel/founding_genesis_proof.h>
 #include <kernel/coinstats.h>
 #include <kernel/disconnected_transactions.h>
 #include <kernel/mempool_entry.h>
@@ -3997,6 +3998,14 @@ static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& st
     // a RandomX transition. Transition-enabled networks perform
     // algorithm-specific verification in ContextualCheckBlockHeader.
     if (fCheckPOW) {
+        if (block.GetHash() == consensusParams.hashGenesisBlock &&
+            consensusParams.randomx_activation_height != -1) {
+            if (!xnuva::founding::VerifyRegtestGenesisProof(block) ||
+                !CheckProofOfWork(uint256{xnuva::founding::regtest::PROOF}, block.nBits, consensusParams)) {
+                return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-founding-genesis-proof");
+            }
+            return true;
+        }
         if (consensusParams.randomx_activation_height == -1) {
             const auto pow_hash = xnuva::consensus_pow::CalculatePoWHash(
                 block, xnuva::consensus_pow::PoWAlgorithm::Scrypt,
@@ -4206,6 +4215,9 @@ void ChainstateManager::GenerateCoinbaseCommitment(CBlock& block, const CBlockIn
 
 bool HasValidProofOfWork(std::span<const CBlockHeader> headers, const Consensus::Params& consensusParams)
 {
+    // This context-free interface cannot authenticate positive-height RandomX.
+    // Never credit work based on a Scrypt hash or a target-only check.
+    if (consensusParams.randomx_activation_height != -1) return false;
     return std::ranges::all_of(headers,
                                [&](const auto& header) { return CheckProofOfWork(header.GetPoWHash(), header.nBits, consensusParams); });
 }
@@ -4455,6 +4467,8 @@ bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValida
             return false;
         }
     }
+    if (hash == GetConsensus().hashGenesisBlock &&
+        !CheckBlockHeader(block, state, GetConsensus())) return false;
     if (!min_pow_checked) {
         LogDebug(BCLog::VALIDATION, "%s: not adding new block header %s, missing anti-dos proof-of-work validation\n", __func__, hash.ToString());
         return state.Invalid(BlockValidationResult::BLOCK_HEADER_LOW_WORK, "too-little-chainwork");
@@ -5157,6 +5171,11 @@ bool Chainstate::LoadGenesisBlock()
     LOCK(cs_main);
 
     const CChainParams& params{m_chainman.GetParams()};
+    BlockValidationState genesis_state;
+    if (!CheckBlock(params.GenesisBlock(), genesis_state, params.GetConsensus())) {
+        LogError("%s: configured genesis failed verification: %s", __func__, genesis_state.ToString());
+        return false;
+    }
 
     // Check whether we're already initialized by checking for genesis in
     // m_blockman.m_block_index. Note that we can't use m_chain here, since it is

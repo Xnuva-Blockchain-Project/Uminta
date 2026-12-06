@@ -3,6 +3,11 @@
 // Distributed under the MIT software license, see COPYING.
 // Founding isolation hold: no legacy network can be constructed by Uminta.
 #include <kernel/chainparams.h>
+#include <kernel/founding_genesis.h>
+#include <kernel/regtest_genesis_vector.h>
+#include <consensus/founding_monetary_policy.h>
+#include <arith_uint256.h>
+#include <limits>
 #include <stdexcept>
 
 namespace {
@@ -17,6 +22,67 @@ std::unique_ptr<const CChainParams> CChainParams::TestNet() { FoundingHold(); }
 std::unique_ptr<const CChainParams> CChainParams::TestNet4() { FoundingHold(); }
 std::unique_ptr<const CChainParams> CChainParams::SigNet(const SigNetOptions&) { FoundingHold(); }
 std::unique_ptr<const CChainParams> CChainParams::RegTest(const RegTestOptions&) { FoundingHold(); }
+
+// Candidate identity for an isolated development fixture; not a production network.
+std::unique_ptr<const CChainParams> CChainParams::RegTestForQualification()
+{
+    using namespace xnuva::founding;
+    std::unique_ptr<CChainParams> p(new CChainParams());
+    p->consensus = Consensus::Params{};
+    p->m_chain_type = ChainType::REGTEST;
+    p->genesis = ConstructGenesis(regtest::TIME, regtest::BITS, regtest::NONCE);
+    if (p->genesis.GetHash() != uint256{regtest::BLOCK_ID} ||
+        p->genesis.hashMerkleRoot != uint256{regtest::MERKLE}) {
+        throw std::runtime_error("Uminta qualification genesis identity mismatch");
+    }
+    auto& c = p->consensus;
+    c.hashGenesisBlock = p->genesis.GetHash();
+    // Inherited halving field is not an authorisation for ordinary issuance.
+    c.nSubsidyHalvingInterval = std::numeric_limits<int>::max();
+    c.nRecoveryActivationHeight = -1;
+    c.BIP34Height = 1;
+    c.BIP65Height = 1;
+    c.BIP66Height = 1;
+    c.CSVHeight = 1;
+    c.SegwitHeight = 1;
+    c.MinBIP9WarningHeight = 1;
+    // Deployment behaviour and witness/address policy require separate qualification.
+    c.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit = 28;
+    c.vDeployments[Consensus::DEPLOYMENT_TAPROOT].bit = 2;
+    // Height zero has its independently pinned, non-circular RandomX seed.
+    // The existing shared module selects contextual RandomX at every height >= 1.
+    c.randomx_activation_height = 1;
+    c.randomx_seed_epoch_length = RANDOMX_SEED_EPOCH_BLOCKS;
+    arith_uint256 target;
+    target.SetCompact(regtest::BITS);
+    c.powLimit = ArithToUint256(target);
+    c.fPowAllowMinDifficultyBlocks = false;
+    c.fPowNoRetargeting = true; // isolated deterministic regtest only
+    c.enforce_BIP94 = false;
+    c.nPowTargetSpacing = TARGET_BLOCK_SECONDS;
+    c.nPowTargetTimespan = TARGET_BLOCK_SECONDS * RANDOMX_SEED_EPOCH_BLOCKS;
+    // No inherited chainwork, assumed-valid anchors, snapshots, or seeds.
+    c.nMinimumChainWork.SetNull();
+    c.defaultAssumeValid.SetNull();
+    // First four bytes of SHA256("Uminta/Profundus/regtest/network-magic/v1").
+    p->pchMessageStart = {0x38, 0xc5, 0xbf, 0x00};
+    p->nDefaultPort = 28344; // regtest RPC already reserved at 28343
+    p->nPruneAfterHeight = 1000;
+    p->m_assumed_blockchain_size = 0;
+    p->m_assumed_chain_state_size = 0;
+    p->base58Prefixes[PUBKEY_ADDRESS] = {67};
+    p->base58Prefixes[SCRIPT_ADDRESS] = {125};
+    p->base58Prefixes[SCRIPT_ADDRESS2] = {125}; // one canonical script prefix
+    p->base58Prefixes[SECRET_KEY] = {193};
+    p->base58Prefixes[EXT_PUBLIC_KEY] = {0x38, 0xc5, 0xbf, 0x01};
+    p->base58Prefixes[EXT_SECRET_KEY] = {0x38, 0xc5, 0xbf, 0x02};
+    p->bech32_hrp = "umrt";
+    p->fDefaultConsistencyChecks = true;
+    p->m_is_mockable_chain = true;
+    p->chainTxData = {regtest::TIME, 1, 0.0};
+    p->m_headers_sync_params = {32, 256};
+    return p;
+}
 
 std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
 {

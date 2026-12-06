@@ -162,6 +162,10 @@ if(XNUVA_ENABLE_RANDOMX)
   add_executable(xnuva_founding_genesis EXCLUDE_FROM_ALL kernel/founding_genesis_tool.cpp)
   target_link_libraries(xnuva_founding_genesis PRIVATE core_interface xnuva_core_consensus xnuva_randomx_adapter xnuva::randomx_foundation)
   set_target_properties(xnuva_founding_genesis PROPERTIES OUTPUT_NAME uminta-genesis-candidate)
+  # Separate delta test: candidate parameters, not a node or the completed solver.
+  add_executable(xnuva_founding_regtest_params EXCLUDE_FROM_ALL kernel/founding_regtest_params_tool.cpp kernel/chainparams.cpp)
+  target_link_libraries(xnuva_founding_regtest_params PRIVATE core_interface xnuva_core_consensus xnuva_randomx_adapter xnuva::randomx_foundation)
+  set_target_properties(xnuva_founding_regtest_params PROPERTIES OUTPUT_NAME uminta-regtest-params-candidate)
   # Hash vectors only. No node, mining RPC, wallet or production PoW path.
 endif()
 

@@ -13,6 +13,7 @@
 #include <hash.h>
 #include <kernel/blockmanager_opts.h>
 #include <kernel/chainparams.h>
+#include <kernel/founding_genesis_proof.h>
 #include <kernel/messagestartchars.h>
 #include <kernel/notifications_interface.h>
 #include <kernel/types.h>
@@ -1130,15 +1131,21 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
                     LogError("Uminta disk read: invalid genesis");
                     return false;
                 }
-                pow_hash = block.GetPoWHash();
+                if (GetConsensus().randomx_activation_height != -1) {
+                    if (!xnuva::founding::VerifyRegtestGenesisProof(block)) return false;
+                    pow_hash = uint256{xnuva::founding::regtest::PROOF};
+                } else {
+                    pow_hash = block.GetPoWHash();
+                }
             } else {
                 pow_hash = xnuva::consensus_pow::CalculateContextualPoWHash(
                     block, index->pprev, GetConsensus());
             }
-        } else if (GetConsensus().randomx_activation_height == -1 ||
-                   block_hash == GetConsensus().hashGenesisBlock) {
-            // Preserve historical Scrypt-only network reads.
+        } else if (GetConsensus().randomx_activation_height == -1) {
             pow_hash = block.GetPoWHash();
+        } else if (block_hash == GetConsensus().hashGenesisBlock) {
+            if (!xnuva::founding::VerifyRegtestGenesisProof(block)) return false;
+            pow_hash = uint256{xnuva::founding::regtest::PROOF};
         } else {
             // XNUVA_RAW_PARENT_CONTEXT_REPAIR
             // Out-of-order import: the block may not yet be indexed,

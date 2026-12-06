@@ -156,6 +156,8 @@ public:
         bool enforce_bip94{false};
     };
 
+    // Offline qualification only. Ordinary network factories remain held.
+    static std::unique_ptr<const CChainParams> RegTestForQualification();
     static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
     static std::unique_ptr<const CChainParams> SigNet(const SigNetOptions& options);
     static std::unique_ptr<const CChainParams> Main();
