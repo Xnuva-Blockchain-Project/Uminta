@@ -26,7 +26,7 @@ get_directory_property(precious_variables CACHE_VARIABLES)
 #=============================
 # Project / Package metadata
 #=============================
-set(XNUVA_IDENTITY_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/localisation/identity/aurzola.json")
+set(XNUVA_IDENTITY_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/localisation/identity/uminta.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${XNUVA_IDENTITY_MANIFEST}")
 include(cmake/XnuvaIdentity.cmake)
 xnuva_read_identity("${XNUVA_IDENTITY_MANIFEST}")
@@ -61,8 +61,8 @@ set(CMAKE_TRY_COMPILE_PLATFORM_VARIABLES
 
 project(BitcoinCore
   VERSION ${CLIENT_VERSION_MAJOR}.${CLIENT_VERSION_MINOR}.${CLIENT_VERSION_BUILD}
-  DESCRIPTION "Aurzola cryptocurrency client software"
-  HOMEPAGE_URL "https://github.com/Xnuva-Blockchain-Project/Aurzola"
+  DESCRIPTION "Uminta cryptocurrency client software"
+  HOMEPAGE_URL "https://github.com/Xnuva-Blockchain-Project/Uminta"
   LANGUAGES NONE
 )
 
@@ -73,7 +73,7 @@ endif()
 
 set(COPYRIGHT_HOLDERS "The %s developers")
 set(COPYRIGHT_HOLDERS_FINAL "The Bitcoin Core developers")
-set(CLIENT_BUGREPORT "https://github.com/Xnuva-Blockchain-Project/Aurzola/issues")
+set(CLIENT_BUGREPORT "https://github.com/Xnuva-Blockchain-Project/Uminta/issues")
 
 #=============================
 # Language setup
@@ -110,7 +110,7 @@ include(CMakeDependentOption)
 # When adding a new option, end the <help_text> with a full stop for consistency.
 option(BUILD_BITCOIN_BIN "Build aurzola executable." ON)
 option(BUILD_DAEMON "Build aurzolad executable." ON)
-option(BUILD_GUI "Build aurzola-qt executable." OFF)
+option(BUILD_GUI "Build uminta-qt executable." ON)
 option(BUILD_CLI "Build aurzola-cli executable." ON)
 
 option(XNUVA_LEGACY_ARCHIVE_NAMES "Use historical private static library filenames for external tooling." OFF)
@@ -122,7 +122,11 @@ option(BUILD_UTIL_CHAINSTATE "Build experimental aurzola-chainstate executable."
 option(BUILD_KERNEL_LIB "Build experimental bitcoinkernel library." ${BUILD_UTIL_CHAINSTATE})
 cmake_dependent_option(BUILD_KERNEL_TEST "Build tests for the experimental bitcoinkernel library." ON "BUILD_KERNEL_LIB" OFF)
 
-option(AURZOLA_ENABLE_QUANTUMSHIELD "Build Profundus candidate modules (no consensus activation)" OFF)
+option(AURZOLA_ENABLE_QUANTUMSHIELD "Build Profundus candidate modules (no consensus activation yet)." ON)
+option(UMINTA_PRODUCTION_CANDIDATE "Declare a production candidate after native qualification." OFF)
+if(UMINTA_PRODUCTION_CANDIDATE)
+  message(FATAL_ERROR "Uminta production hold: independent genesis, hybrid consensus, issuance and Quantum Shield enforcement not qualified.")
+endif()
 option(ENABLE_WALLET "Enable wallet." ON)
 if(ENABLE_WALLET)
   if(VCPKG_TARGET_TRIPLET)

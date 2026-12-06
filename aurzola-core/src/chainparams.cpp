@@ -23,7 +23,7 @@ std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager&, const 
     if (chain == ChainType::MAIN) return CChainParams::Main();
     if (chain == ChainType::REGTEST) return CChainParams::RegTest({});
     throw std::runtime_error(
-        "TAO Revival migration draft: only authoritative mainnet is enabled");
+        "Uminta founding stage: network unavailable until independent genesis and consensus are qualified");
 }
 
 void SelectParams(const ChainType chain)

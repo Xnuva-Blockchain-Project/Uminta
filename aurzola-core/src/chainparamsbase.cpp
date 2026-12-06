@@ -12,7 +12,7 @@
 void SetupChainParamsBaseOptions(ArgsManager& argsman)
 {
     argsman.AddArg("-chain=<chain>",
-                   "Select Denzuve main or isolated regtest chain.",
+                   "Select Uminta main or isolated regtest chain (founding startup hold).",
                    ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
 }
 
@@ -27,12 +27,12 @@ const CBaseChainParams& BaseParams()
 std::unique_ptr<CBaseChainParams> CreateBaseChainParams(const ChainType chain)
 {
     if (chain == ChainType::MAIN) {
-        return std::make_unique<CBaseChainParams>("", 11341);
+        return std::make_unique<CBaseChainParams>("", 28341);
     }
     if (chain == ChainType::REGTEST) {
-        return std::make_unique<CBaseChainParams>("regtest", 32338);
+        return std::make_unique<CBaseChainParams>("regtest", 28343);
     }
-    throw std::runtime_error("Unsupported Denzuve network");
+    throw std::runtime_error("Unsupported Uminta network");
 }
 
 void SelectBaseParams(const ChainType chain)
