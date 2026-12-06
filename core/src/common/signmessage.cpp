@@ -21,9 +21,9 @@
  * Text used to signify that a signed message follows and to prevent
  * inadvertently signing a transaction.
  */
-// Inherited donor signed-message domain. Independent Uminta domain and
-// signature vectors require separate qualification; do not silently change it.
-const std::string MESSAGE_MAGIC = "Europa Signed Message:\n";
+// Independent Uminta message-signing domain. Historical signatures are not
+// accepted as Uminta authorisation; migration proofs are a separate protocol.
+const std::string MESSAGE_MAGIC = "Uminta Signed Message:\n";
 
 MessageVerificationResult MessageVerify(
     const std::string& address,

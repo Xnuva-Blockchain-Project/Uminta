@@ -6,6 +6,7 @@
 #include <common/signmessage.h>
 #include <hash.h>
 #include <key.h>
+#include <key_io.h>
 #include <script/parsing.h>
 #include <span.h>
 #include <sync.h>
@@ -1514,120 +1515,81 @@ BOOST_AUTO_TEST_CASE(test_tracked_vector)
     BOOST_CHECK_EQUAL(v8[2].copies, 0);
 }
 
-BOOST_AUTO_TEST_CASE(message_sign)
+namespace {
+// Fixed synthetic test key, not an operational wallet key.
+CKey MessageSigningTestKey()
 {
-    const std::array<unsigned char, 32> privkey_bytes = {
-        // just some random data
-        // derived address from this private key: EkgwRwmmZx2M9EtsxZ78Qktf89PQHb8cbY
+    const std::array<unsigned char, 32> bytes{
         0xD9, 0x7F, 0x51, 0x08, 0xF1, 0x1C, 0xDA, 0x6E,
         0xEE, 0xBA, 0xAA, 0x42, 0x0F, 0xEF, 0x07, 0x26,
         0xB1, 0xF8, 0x98, 0x06, 0x0B, 0x98, 0x48, 0x9F,
         0xA3, 0x09, 0x84, 0x63, 0xC0, 0x03, 0x28, 0x66
     };
+    CKey key;
+    key.Set(bytes.begin(), bytes.end(), true);
+    return key;
+}
+} // namespace
 
-    const std::string message = "Trust no one";
+BOOST_AUTO_TEST_CASE(message_sign)
+{
+    const std::string message{"Trust no one"};
+    CKey invalid;
+    std::string signature;
+    BOOST_CHECK(!MessageSign(invalid, message, signature));
+    const CKey key = MessageSigningTestKey();
+    BOOST_REQUIRE(key.IsValid());
+    BOOST_REQUIRE(MessageSign(key, message, signature));
 
-    const std::string expected_signature =
-        "H7pEojkv1KS5p/ks7NVGusECARR4lmtpqYeWjOTyOeevejKJAltHf7vbhFdQVA/wmY82eFghn/sm4Ky++gMjzSM=";
-
-    CKey privkey;
-    std::string generated_signature;
-
-    BOOST_REQUIRE_MESSAGE(!privkey.IsValid(),
-        "Confirm the private key is invalid");
-
-    BOOST_CHECK_MESSAGE(!MessageSign(privkey, message, generated_signature),
-        "Sign with an invalid private key");
-
-    privkey.Set(privkey_bytes.begin(), privkey_bytes.end(), true);
-
-    BOOST_REQUIRE_MESSAGE(privkey.IsValid(),
-        "Confirm the private key is valid");
-
-    BOOST_CHECK_MESSAGE(MessageSign(privkey, message, generated_signature),
-        "Sign with a valid private key");
-
-    BOOST_CHECK_EQUAL(expected_signature, generated_signature);
+    // Independent SHA256d of compact-size-prefixed domain and message.
+    BOOST_CHECK_EQUAL(MESSAGE_MAGIC, "Uminta Signed Message:\n");
+    BOOST_CHECK_EQUAL(MessageHash(message).GetHex(),
+                      "e9d45214f7bbeda4e62b4acad349c13b91c939b2e950e35179b27ce8f5c9b23a");
+    const auto bytes = DecodeBase64(signature);
+    BOOST_REQUIRE(bytes.has_value());
+    CPubKey recovered;
+    BOOST_REQUIRE(recovered.RecoverCompact(MessageHash(message), *bytes));
+    BOOST_CHECK(recovered == key.GetPubKey());
 }
 
 BOOST_AUTO_TEST_CASE(message_verify)
 {
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "invalid address",
-            "signature should be irrelevant",
-            "message too"),
-        MessageVerificationResult::ERR_INVALID_ADDRESS);
+    const CKey key = MessageSigningTestKey();
+    BOOST_REQUIRE(key.IsValid());
+    const std::string address = EncodeDestination(PKHash(key.GetPubKey()));
+    const std::string script_address = EncodeDestination(ScriptHash(uint160{}));
+    BOOST_REQUIRE(!address.empty());
+    BOOST_REQUIRE(!script_address.empty());
 
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "3B5fQsEXEaV8v6U3ejYc8XaKXAkyQj2MjV",
-            "signature should be irrelevant",
-            "message too"),
-        MessageVerificationResult::ERR_ADDRESS_NO_KEY);
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "F1L6fWUmDNvDaC89tktchV5J8uEzvhJJPN",
-            "invalid signature, not in base64 encoding",
-            "message should be irrelevant"),
-        MessageVerificationResult::ERR_MALFORMED_SIGNATURE);
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "F1L6fWUmDNvDaC89tktchV5J8uEzvhJJPN",
-            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-            "message should be irrelevant"),
-        MessageVerificationResult::ERR_PUBKEY_NOT_RECOVERED);
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "EkgwRwmmZx2M9EtsxZ78Qktf89PQHb8cbY",
-            "H7pEojkv1KS5p/ks7NVGusECARR4lmtpqYeWjOTyOeevejKJAltHf7vbhFdQVA/wmY82eFghn/sm4Ky++gMjzSM=",
-            "I never signed this"),
-        MessageVerificationResult::ERR_NOT_SIGNED);
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "EkgwRwmmZx2M9EtsxZ78Qktf89PQHb8cbY",
-            "H7pEojkv1KS5p/ks7NVGusECARR4lmtpqYeWjOTyOeevejKJAltHf7vbhFdQVA/wmY82eFghn/sm4Ky++gMjzSM=",
-            "Trust no one"),
-        MessageVerificationResult::OK);
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "EgW84V3VxHGpBYMt36Sns7fHrvEknFqiK2",
-            "IIcaIENoYW5jZWxsb3Igb24gYnJpbmsgb2Ygc2Vjb25kIGJhaWxvdXQgZm9yIGJhbmtzIAaHRtbCeDZINyavx14=",
-            "Trust me"),
-        MessageVerificationResult::ERR_NOT_SIGNED);
+    std::string signature;
+    BOOST_REQUIRE(MessageSign(key, "Trust no one", signature));
+    BOOST_CHECK_EQUAL(MessageVerify("invalid address", signature, "Trust no one"),
+                      MessageVerificationResult::ERR_INVALID_ADDRESS);
+    BOOST_CHECK_EQUAL(MessageVerify(script_address, signature, "Trust no one"),
+                      MessageVerificationResult::ERR_ADDRESS_NO_KEY);
+    BOOST_CHECK_EQUAL(MessageVerify(address, "invalid signature, not in base64 encoding", "Trust no one"),
+                      MessageVerificationResult::ERR_MALFORMED_SIGNATURE);
+    BOOST_CHECK_EQUAL(MessageVerify(address,
+                      "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+                      "Trust no one"), MessageVerificationResult::ERR_PUBKEY_NOT_RECOVERED);
+    BOOST_CHECK_EQUAL(MessageVerify(address, signature, "I never signed this"),
+                      MessageVerificationResult::ERR_NOT_SIGNED);
+    BOOST_CHECK_EQUAL(MessageVerify(address, signature, "Trust no one"),
+                      MessageVerificationResult::OK);
 }
 
-BOOST_AUTO_TEST_CASE(denzuve_historical_message_domain)
+BOOST_AUTO_TEST_CASE(independent_message_domain_rejects_donor_signature)
 {
-    BOOST_CHECK_EQUAL(
-        MESSAGE_MAGIC,
-        "Europa Signed Message:\n");
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "EkgwRwmmZx2M9EtsxZ78Qktf89PQHb8cbY",
-            "H7pEojkv1KS5p/ks7NVGusECARR4lmtpqYeWjOTyOeevejKJAltHf7vbhFdQVA/wmY82eFghn/sm4Ky++gMjzSM=",
-            "Trust no one"),
-        MessageVerificationResult::OK);
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "EkgwRwmmZx2M9EtsxZ78Qktf89PQHb8cbY",
-            "IPojfrX2dfPnH26UegfbGQQLrdK844DlHq5157/P6h57WyuS/Qsl+h/WSVGDF4MUi4rWSswW38oimDYfNNUBUOk=",
-            "Trust no one"),
-        MessageVerificationResult::ERR_NOT_SIGNED);
-
-    BOOST_CHECK_EQUAL(
-        MessageVerify(
-            "15CRxFdyRpGZLW9w8HnHvVduizdL5jKNbs",
-            "H7pEojkv1KS5p/ks7NVGusECARR4lmtpqYeWjOTyOeevejKJAltHf7vbhFdQVA/wmY82eFghn/sm4Ky++gMjzSM=",
-            "Trust no one"),
-        MessageVerificationResult::ERR_INVALID_ADDRESS);
+    const CKey key = MessageSigningTestKey();
+    BOOST_REQUIRE(key.IsValid());
+    const std::string address = EncodeDestination(PKHash(key.GetPubKey()));
+    BOOST_REQUIRE(!address.empty());
+    // Original compact signature for the same key and message, but the Europa
+    // domain. Retained unchanged as an explicit cross-domain rejection vector.
+    const std::string foreign_signature{
+        "H7pEojkv1KS5p/ks7NVGusECARR4lmtpqYeWjOTyOeevejKJAltHf7vbhFdQVA/wmY82eFghn/sm4Ky++gMjzSM="};
+    BOOST_CHECK_EQUAL(MessageVerify(address, foreign_signature, "Trust no one"),
+                      MessageVerificationResult::ERR_NOT_SIGNED);
 }
 
 BOOST_AUTO_TEST_CASE(message_hash)
