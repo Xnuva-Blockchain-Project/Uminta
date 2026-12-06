@@ -51,5 +51,12 @@ Provisional budgets: ordinary swaps 50m, historical restitution 10m, total ordin
 - U06 focused native and multi-node qualification, T620 test candidate. No mainnet deployment until Golden Standard.
 - U07 swap service separately: audit liabilities, scarcity conversion, surrender and claim proof, regulatory and security clearance.
 
+## U02a/U04a focused qualification evidence
+- Source commit: 42c0bd5840b4a0d0f3497044d6ce87d2d82104c3.
+- Local standalone GCC 14.2.0 C++20 build, -O2 -Wall -Wextra -Werror: PASS. Compiled the exact monetary policy header (blob e1d60e0996df90d454c5738e9770d89b752af3e3), emission header (0e6015c9705f1751e00b1add67fc665de6ea55e2) and test source (f47993a1a04bd0f04151e3e2b1a0908710b46e51); local Git object hashes matched repository blobs.
+- Executed all 44,851,200 scheduled heights, six budget boundaries, 1,536 descending rate steps, category caps and fee bounds at the provisional 40m ordinary budget. Result: PASS. This is isolated monetary arithmetic evidence, not a full-client build or lifetime issuance enforcement test.
+- Selected smoothing uses 256 deterministic rate steps per epoch (each 29,200 blocks), with extra terminal taper. Proof-specific claim allocation, actual issuance, custody and reorg accounting remain unqualified.
+- Full native checkout/build unavailable in the current execution environment (GitHub DNS/network unavailable; repository connector supports source editing but not compilation). Inherited integration suites intentionally not run while chain factories are on hold. No GitHub Actions enabled, legacy services touched, or production binaries created by this batch.
+
 ## Safety hold
 Imported source retains other legacy consensus consumers, tests and packaging. Native chain factories now fail closed and recognise no legacy network magic; do not run or publish it as Uminta. The hold is a development safety guard, not an acceptable production build. No genesis, production compilation, or successful Uminta runtime has been established. Inherited Actions were reportedly disabled during import; repository-level settings could not be independently read through the connector. Leave them disabled until the consolidated workflow is ready.
