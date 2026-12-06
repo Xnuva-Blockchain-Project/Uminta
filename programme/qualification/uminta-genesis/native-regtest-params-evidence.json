@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-06",
+  "source_commit": "49666c79c923ef69de652296f3f805f722d828af",
+  "source": "operator terminal log",
+  "result": "PASS",
+  "target": "xnuva_founding_regtest_params",
+  "executable": "uminta-regtest-params-candidate",
+  "configuration": "Release; GNU 11.4.0; IPC and all mandated feature flags ON; existing build reused",
+  "flags": {
+    "ENABLE_IPC": true,
+    "XNUVA_NATIVE_CPU_MINING": true,
+    "XNUVA_ENABLE_RANDOMX": true,
+    "XNUVA_ENABLE_QUANTUMSHIELD": true,
+    "ENABLE_WALLET": true,
+    "BUILD_GUI": true,
+    "BUILD_TESTS": true
+  },
+  "module_imports": 9,
+  "output": "PASS: independent native regtest candidate parameters, RandomX seed boundaries and startup holds",
+  "limits": [
+    "offline parameter target only",
+    "validation.cpp and blockstorage.cpp not compiled by this target",
+    "not node startup, chain acceptance, cap enforcement or Quantum Shield runtime"
+  ]
+}
