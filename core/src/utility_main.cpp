@@ -52,16 +52,16 @@ static int AppInitUtil(ArgsManager& args, int argc, char* argv[])
 
     if (HelpRequested(args) || args.GetBoolArg("-version", false)) {
         // First part of help message is specific to this utility
-        std::string strUsage = CLIENT_NAME " aurzola-util utility version " + FormatFullVersion() + "\n";
+        std::string strUsage = CLIENT_NAME " uminta-util utility version " + FormatFullVersion() + "\n";
 
         if (args.GetBoolArg("-version", false)) {
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "The aurzola-util tool provides Aurzola related functionality that does not rely on the ability to access a running node. Available [commands] are listed below.\n"
+                "The uminta-util tool provides Uminta related functionality that does not rely on the ability to access a running node. Available [commands] are listed below.\n"
                 "\n"
-                "Usage:  aurzola-util [options] [command]\n"
-                "or:     aurzola-util [options] grind <hex-block-header>\n";
+                "Usage:  uminta-util [options] [command]\n"
+                "or:     uminta-util [options] grind <hex-block-header>\n";
             strUsage += "\n" + args.GetHelpMessage();
         }
 

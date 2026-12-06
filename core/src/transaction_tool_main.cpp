@@ -107,17 +107,17 @@ static int AppInitRawTx(int argc, char* argv[])
 
     if (argc < 2 || HelpRequested(gArgs) || gArgs.GetBoolArg("-version", false)) {
         // First part of help message is specific to this utility
-        std::string strUsage = CLIENT_NAME " aurzola-tx utility version " + FormatFullVersion() + "\n";
+        std::string strUsage = CLIENT_NAME " uminta-tx utility version " + FormatFullVersion() + "\n";
 
         if (gArgs.GetBoolArg("-version", false)) {
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "The aurzola-tx tool is used for creating and modifying Aurzola transactions.\n\n"
-                "aurzola-tx can be used with \"<hex-tx> [commands]\" to update a hex-encoded Aurzola transaction, or with \"-create [commands]\" to create a hex-encoded Aurzola transaction.\n"
+                "The uminta-tx tool is used for creating and modifying Uminta transactions.\n\n"
+                "uminta-tx can be used with \"<hex-tx> [commands]\" to update a hex-encoded Uminta transaction, or with \"-create [commands]\" to create a hex-encoded Uminta transaction.\n"
                 "\n"
-                "Usage: aurzola-tx [options] <hex-tx> [commands]\n"
-                "or:    aurzola-tx [options] -create [commands]\n"
+                "Usage: uminta-tx [options] <hex-tx> [commands]\n"
+                "or:    uminta-tx [options] -create [commands]\n"
                 "\n";
             strUsage += gArgs.GetHelpMessage();
         }
@@ -812,7 +812,7 @@ static int CommandLineRawTx(int argc, char* argv[])
             if (argc < 2)
                 throw std::runtime_error("too few parameters");
 
-            // param: hex-encoded Aurzola transaction
+            // param: hex-encoded Uminta transaction
             std::string strHexTx(argv[1]);
             if (strHexTx == "-")                 // "-" implies standard input
                 strHexTx = readStdin();
