@@ -108,6 +108,16 @@
 #define XNUVA_CURRENCY_ATOMS "@XNUVA_ID_base_unit_plural@"
 #define XNUVA_CURRENCY_URI_SCHEME "@XNUVA_ID_project_id@"
 #define XNUVA_CURRENCY_URI_PREFIX "@XNUVA_ID_payment_uri_label@"
+#define XNUVA_EXECUTABLE_LAUNCHER "@XNUVA_ID_executable_launcher@"
+#define XNUVA_EXECUTABLE_DAEMON "@XNUVA_ID_executable_daemon@"
+#define XNUVA_EXECUTABLE_CLI "@XNUVA_ID_executable_cli@"
+#define XNUVA_EXECUTABLE_GUI "@XNUVA_ID_executable_gui@"
+#define XNUVA_EXECUTABLE_WALLET "@XNUVA_ID_executable_wallet@"
+#define XNUVA_EXECUTABLE_TRANSACTION "@XNUVA_ID_executable_transaction@"
+#define XNUVA_EXECUTABLE_UTILITY "@XNUVA_ID_executable_utility@"
+#define XNUVA_EXECUTABLE_NODE "@XNUVA_ID_executable_node@"
+#define XNUVA_EXECUTABLE_GUI_MULTIPROCESS "@XNUVA_ID_executable_gui_multiprocess@"
+#define XNUVA_EXECUTABLE_CHAINSTATE "@XNUVA_ID_executable_chainstate@"
 
 /* Define to the home page for this package. */
 #define CLIENT_URL "@PROJECT_HOMEPAGE_URL@"
@@ -115,8 +125,8 @@
 /* Define to the version of this package. */
 #define CLIENT_VERSION_STRING "@CLIENT_VERSION_STRING@"
 
-// Independent public Aurzola software version.
-#define AURZOLA_RELEASE_VERSION "@AURZOLA_RELEASE_VERSION@"
+// Independent public Uminta software version.
+#define XNUVA_RELEASE_VERSION "@XNUVA_RELEASE_VERSION@"
 
 /* Define to 1 if strerror_r returns char *. */
 #cmakedefine STRERROR_R_CHAR_P 1

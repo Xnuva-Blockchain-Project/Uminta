@@ -37,10 +37,10 @@ set(CLIENT_VERSION_BUILD 0)
 set(CLIENT_VERSION_RC 0)
 set(CLIENT_VERSION_IS_RELEASE "false")
 
-# Independent Aurzola public release identity.
+# Independent Uminta public release identity.
 # CLIENT_VERSION_* retains the inherited compatibility
 # numbering until a separately qualified migration.
-set(AURZOLA_RELEASE_VERSION "1.0.0-transition3-dev")
+set(XNUVA_RELEASE_VERSION "0.1.0-foundation-dev")
 set(COPYRIGHT_YEAR "2026")
 
 # During the enabling of the CXX and CXXOBJ languages, we modify
@@ -108,17 +108,17 @@ endif()
 #=============================
 include(CMakeDependentOption)
 # When adding a new option, end the <help_text> with a full stop for consistency.
-option(BUILD_BITCOIN_BIN "Build aurzola executable." ON)
-option(BUILD_DAEMON "Build aurzolad executable." ON)
+option(BUILD_BITCOIN_BIN "Build uminta executable." ON)
+option(BUILD_DAEMON "Build umintad executable." ON)
 option(BUILD_GUI "Build uminta-qt executable." ON)
-option(BUILD_CLI "Build aurzola-cli executable." ON)
+option(BUILD_CLI "Build uminta-cli executable." ON)
 
 option(XNUVA_LEGACY_ARCHIVE_NAMES "Use historical private static library filenames for external tooling." OFF)
 option(BUILD_TESTS "Build test_bitcoin and other unit test executables." ON)
-option(BUILD_TX "Build aurzola-tx executable." ${BUILD_TESTS})
-option(BUILD_UTIL "Build aurzola-util executable." ${BUILD_TESTS})
+option(BUILD_TX "Build uminta-tx executable." ${BUILD_TESTS})
+option(BUILD_UTIL "Build uminta-util executable." ${BUILD_TESTS})
 
-option(BUILD_UTIL_CHAINSTATE "Build experimental aurzola-chainstate executable." OFF)
+option(BUILD_UTIL_CHAINSTATE "Build experimental uminta-chainstate executable." OFF)
 option(BUILD_KERNEL_LIB "Build experimental bitcoinkernel library." ${BUILD_UTIL_CHAINSTATE})
 cmake_dependent_option(BUILD_KERNEL_TEST "Build tests for the experimental bitcoinkernel library." ON "BUILD_KERNEL_LIB" OFF)
 
@@ -140,7 +140,7 @@ if(ENABLE_WALLET)
     endif()
   endif()
 endif()
-cmake_dependent_option(BUILD_WALLET_TOOL "Build aurzola-wallet tool." ${BUILD_TESTS} "ENABLE_WALLET" OFF)
+cmake_dependent_option(BUILD_WALLET_TOOL "Build uminta-wallet tool." ${BUILD_TESTS} "ENABLE_WALLET" OFF)
 
 option(REDUCE_EXPORTS "Attempt to reduce exported symbols in the resulting executables." OFF)
 option(CMAKE_COMPILE_WARNING_AS_ERROR "Treat compiler warnings as errors." OFF)
@@ -168,7 +168,7 @@ endif()
 
 cmake_dependent_option(WITH_DBUS "Enable DBus support." ON "NOT CMAKE_SYSTEM_NAME MATCHES \"(Windows|Darwin)\" AND BUILD_GUI" OFF)
 
-cmake_dependent_option(ENABLE_IPC "Build multiprocess aurzola-node and aurzola-gui executables in addition to monolithic aurzolad and aurzola-qt executables." ON "NOT WIN32" OFF)
+cmake_dependent_option(ENABLE_IPC "Build multiprocess uminta-node and uminta-gui executables in addition to monolithic umintad and uminta-qt executables." ON "NOT WIN32" OFF)
 cmake_dependent_option(WITH_EXTERNAL_LIBMULTIPROCESS "Build with external libmultiprocess library instead of with local git subtree when ENABLE_IPC is enabled. This is not normally recommended, but can be useful for developing libmultiprocess itself." OFF "ENABLE_IPC" OFF)
 if(ENABLE_IPC AND WITH_EXTERNAL_LIBMULTIPROCESS)
   find_package(Libmultiprocess REQUIRED COMPONENTS Lib)
@@ -651,11 +651,11 @@ endif()
 
 include(Maintenance)
 setup_split_debug_script()
-# Aurzola platform packaging qualification gate.
+# Uminta platform packaging qualification gate.
 # Do not enable installers or application bundles until
 # installation, coexistence and removal have been qualified.
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-  message(STATUS "Aurzola platform packaging disabled pending qualification.")
+  message(STATUS "Uminta platform packaging disabled pending qualification.")
 endif()
 
 message("\n")
@@ -669,19 +669,19 @@ if(BUILD_DAEMON AND ENABLE_IPC)
 else()
   set(bitcoin_daemon_status OFF)
 endif()
-message("  aurzola-node (multiprocess) ......... ${bitcoin_daemon_status}")
-message("  aurzola-qt (GUI) .................... ${BUILD_GUI}")
+message("  uminta-node (multiprocess) ......... ${bitcoin_daemon_status}")
+message("  uminta-qt (GUI) .................... ${BUILD_GUI}")
 if(BUILD_GUI AND ENABLE_IPC)
   set(bitcoin_gui_status ON)
 else()
   set(bitcoin_gui_status OFF)
 endif()
-message("  aurzola-gui (GUI, multiprocess) ..... ${bitcoin_gui_status}")
-message("  aurzola-cli ......................... ${BUILD_CLI}")
-message("  aurzola-tx .......................... ${BUILD_TX}")
-message("  aurzola-util ........................ ${BUILD_UTIL}")
-message("  aurzola-wallet ...................... ${BUILD_WALLET_TOOL}")
-message("  aurzola-chainstate (experimental) ... ${BUILD_UTIL_CHAINSTATE}")
+message("  uminta-gui (GUI, multiprocess) ..... ${bitcoin_gui_status}")
+message("  uminta-cli ......................... ${BUILD_CLI}")
+message("  uminta-tx .......................... ${BUILD_TX}")
+message("  uminta-util ........................ ${BUILD_UTIL}")
+message("  uminta-wallet ...................... ${BUILD_WALLET_TOOL}")
+message("  uminta-chainstate (experimental) ... ${BUILD_UTIL_CHAINSTATE}")
 message("  libbitcoinkernel (experimental) ..... ${BUILD_KERNEL_LIB}")
 message("  kernel-test (experimental) .......... ${BUILD_KERNEL_TEST}")
 message("Optional features:")

@@ -22,24 +22,24 @@ const TranslateFn G_TRANSLATION_FUN{nullptr};
 static constexpr auto HELP_USAGE = R"(Usage: %s [OPTIONS] COMMAND...
 
 Options:
-  -m, --multiprocess     Run multiprocess binaries aurzola-node, aurzola-gui.
-  -M, --monolithic       Run monolithic binaries aurzolad, aurzola-qt. (Default behavior)
+  -m, --multiprocess     Run multiprocess binaries uminta-node, uminta-gui.
+  -M, --monolithic       Run monolithic binaries umintad, uminta-qt. (Default behavior)
   -v, --version          Show version information
   -h, --help             Show full help message
 
 Commands:
-  gui [ARGS]     Start GUI, equivalent to running 'aurzola-qt [ARGS]' or 'aurzola-gui [ARGS]'.
-  node [ARGS]    Start node, equivalent to running 'aurzolad [ARGS]' or 'aurzola-node [ARGS]'.
-  rpc [ARGS]     Call RPC method, equivalent to running 'aurzola-cli -named [ARGS]'.
-  wallet [ARGS]  Call wallet command, equivalent to running 'aurzola-wallet [ARGS]'.
-  tx [ARGS]      Manipulate hex-encoded transactions, equivalent to running 'aurzola-tx [ARGS]'.
+  gui [ARGS]     Start GUI, equivalent to running 'uminta-qt [ARGS]' or 'uminta-gui [ARGS]'.
+  node [ARGS]    Start node, equivalent to running 'umintad [ARGS]' or 'uminta-node [ARGS]'.
+  rpc [ARGS]     Call RPC method, equivalent to running 'uminta-cli -named [ARGS]'.
+  wallet [ARGS]  Call wallet command, equivalent to running 'uminta-wallet [ARGS]'.
+  tx [ARGS]      Manipulate hex-encoded transactions, equivalent to running 'uminta-tx [ARGS]'.
   help           Show full help message.
 )";
 
 static constexpr auto HELP_FULL = R"(
 Additional less commonly used commands:
   bench [ARGS]      Run bench command, equivalent to running 'bench_bitcoin [ARGS]'.
-  chainstate [ARGS] Run Aurzola kernel chainstate util, equivalent to running 'aurzola-chainstate [ARGS]'.
+  chainstate [ARGS] Run Uminta kernel chainstate util, equivalent to running 'uminta-chainstate [ARGS]'.
   test [ARGS]       Run unit tests, equivalent to running 'test_bitcoin [ARGS]'.
   test-gui [ARGS]   Run GUI unit tests, equivalent to running 'test_bitcoin-qt [ARGS]'.
 )";
@@ -83,31 +83,31 @@ int main(int argc, char* argv[])
                 return EXIT_FAILURE;
             }
         } else if (cmd.command == "gui") {
-            args.emplace_back(UseMultiprocess(cmd) ? "aurzola-gui" : "aurzola-qt");
+            args.emplace_back(UseMultiprocess(cmd) ? XNUVA_EXECUTABLE_GUI_MULTIPROCESS : XNUVA_EXECUTABLE_GUI);
         } else if (cmd.command == "node") {
-            args.emplace_back(UseMultiprocess(cmd) ? "aurzola-node" : "aurzolad");
+            args.emplace_back(UseMultiprocess(cmd) ? XNUVA_EXECUTABLE_NODE : XNUVA_EXECUTABLE_DAEMON);
         } else if (cmd.command == "rpc") {
-            args.emplace_back("aurzola-cli");
-            // Since "aurzola rpc" is a new interface that doesn't need to be
+            args.emplace_back(XNUVA_EXECUTABLE_CLI);
+            // Since "uminta rpc" is a new interface that doesn't need to be
             // backward compatible, enable -named by default so it is convenient
             // for callers to use a mix of named and unnamed parameters. Callers
             // can override this by specifying -nonamed, but it handles parameters
             // that contain '=' characters, so -nonamed should rarely be needed.
             args.emplace_back("-named");
         } else if (cmd.command == "wallet") {
-            args.emplace_back("aurzola-wallet");
+            args.emplace_back(XNUVA_EXECUTABLE_WALLET);
         } else if (cmd.command == "tx") {
-            args.emplace_back("aurzola-tx");
+            args.emplace_back(XNUVA_EXECUTABLE_TRANSACTION);
         } else if (cmd.command == "bench") {
             args.emplace_back("bench_bitcoin");
         } else if (cmd.command == "chainstate") {
-            args.emplace_back("aurzola-chainstate");
+            args.emplace_back(XNUVA_EXECUTABLE_CHAINSTATE);
         } else if (cmd.command == "test") {
             args.emplace_back("test_bitcoin");
         } else if (cmd.command == "test-gui") {
             args.emplace_back("test_bitcoin-qt");
         } else if (cmd.command == "util") {
-            args.emplace_back("aurzola-util");
+            args.emplace_back(XNUVA_EXECUTABLE_UTILITY);
         } else {
             throw std::runtime_error(strprintf("Unrecognized command: '%s'", cmd.command));
         }
@@ -171,12 +171,12 @@ bool UseMultiprocess(const CommandLine& cmd)
     return args.IsArgSet("-ipcbind") || args.IsArgSet("-ipcconnect") || args.IsArgSet("-ipcfd");
 }
 
-//! Execute the specified aurzolad, aurzola-qt or other command line in `args`
+//! Execute the specified umintad, uminta-qt or other command line in `args`
 //! using src, bin and libexec directory paths relative to this executable, where
 //! the path to this executable is specified in `wrapper_argv0`.
 //!
 //! @param args Command line arguments to execute, where first argument should
-//!             be a relative path to a aurzolad, aurzola-qt or other executable
+//!             be a relative path to a umintad, uminta-qt or other executable
 //!             that will be located on the PATH or relative to wrapper_argv0.
 //!
 //! @param wrapper_argv0 String containing first command line argument passed to

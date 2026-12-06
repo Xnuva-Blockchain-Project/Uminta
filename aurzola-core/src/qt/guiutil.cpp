@@ -136,7 +136,7 @@ void setupAddressWidget(QValidatedLineEdit *widget, QWidget *parent)
     widget->setFont(fixedPitchFont());
     // We don't want translators to use own addresses in translations
     // and this is the only place, where this address is supplied.
-    widget->setPlaceholderText(QObject::tr("Enter a Aurzola address (e.g. %1)").arg(
+    widget->setPlaceholderText(QObject::tr("Enter an Uminta address (e.g. %1)").arg(
         QString::fromStdString(DummyAddress(Params()))));
     widget->setValidator(new AddressEntryValidator(parent));
     widget->setCheckValidator(new AddressCheckValidator(parent));
@@ -149,10 +149,8 @@ void AddButtonShortcut(QAbstractButton* button, const QKeySequence& shortcut)
 
 bool parseBitcoinURI(const QUrl &uri, SendCoinsRecipient *out)
 {
-    // return if URI is not valid or is neither an aurzola: nor a legacy europa: URI
-    if (!uri.isValid() ||
-        (uri.scheme() != QString::fromUtf8(XNUVA_CURRENCY_URI_SCHEME) &&
-         uri.scheme() != QString("europa")))
+    // Accept only the independent currency URI scheme.
+    if (!uri.isValid() || uri.scheme() != QString::fromUtf8(XNUVA_CURRENCY_URI_SCHEME))
         return false;
 
     SendCoinsRecipient rv;
