@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include <consensus/founding_hybrid_coins.h>
+#include <consensus/founding_producer.h>
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+#include <node/profundus_adapter.h>
+#endif
 #include <consensus/consensus.h>
 #include <consensus/tx_check.h>
 #include <consensus/tx_verify.h>
@@ -26,7 +30,7 @@ bool Shape(const CBlock& block, int height)
     const auto expect=CScript()<<height;
     const auto& cb=block.vtx[0]->vin[0].scriptSig;
     return cb.size()>=expect.size() && std::equal(expect.begin(),expect.end(),cb.begin()) &&
-        GetBlockWeight(block)<=MAX_BLOCK_WEIGHT &&
+        GetBlockWeight(block)<=MAX_BLOCK_WEIGHT && CheckFoundingWitness(block) &&
         (!DeclaresStake(block.nVersion) || block.vtx.size()>=2);
 }
 bool NoRewardSpend(const CBlock& block)
@@ -108,6 +112,15 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     // Failed signatures/proofs/accounting never flush a partial transition.
     CCoinsViewCache staged(&view);
     CBlockUndo undo;
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+    // Reuse the qualified candidate session on the actual staging view.
+    // These are existing lab cost/encoding constants, not mainnet rules.
+    profundus::core_adapter::CandidateBlockSession shield(
+        profundus::core_adapter::REGTEST_PROTECTED_COST,
+        profundus::core_adapter::REGTEST_PROTECTED_LIMIT,
+        profundus::validation::LabEncoding::regtest_v2);
+    profundus::core_adapter::CandidateQueue shield_queue(2,0);
+#endif
     undo.vtxundo.reserve(block.vtx.size()-1);
     int64_t sigops=0;
     for (size_t i=0;i<block.vtx.size();++i) {
@@ -144,6 +157,19 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
         if (!SequenceLocks(tx,LOCKTIME_VERIFY_SEQUENCE,heights,candidate)) return {};
         sigops+=GetTransactionSigOpCost(tx,staged,flags);
         if (sigops>MAX_BLOCK_SIGOPS_COST) return {};
+        // Never permit the reserved experimental witness encoding to pass
+        // merely because the inherited interpreter treats v2 as unknown.
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+        const auto protected_result=shield.CheckNext(tx,staged,params.hashGenesisBlock,
+            true,nullptr,nullptr,&shield_queue);
+        if (profundus::core_adapter::ClassifyCandidate(protected_result.result)!=
+            profundus::core_adapter::CandidateDisposition::continue_legacy) return {};
+#else
+        for (const auto& previous:outputs) {
+            const auto& script=previous.scriptPubKey;
+            if (script.size()==34 && script[0]==OP_2 && script[1]==32) return {};
+        }
+#endif
         PrecomputedTransactionData data;
         data.Init(tx,std::move(outputs),true);
         for (size_t j=0;j<tx.vin.size();++j) {

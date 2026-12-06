@@ -4,6 +4,14 @@
 // Not network admission, daemon startup, or validation of the prefix.
 #include <consensus/founding_hybrid.h>
 #include <consensus/founding_hybrid_coins.h>
+#include <consensus/founding_producer.h>
+#include <kernel/coinstats.h>
+#include <crypto/muhash.h>
+#ifdef UMINTA_TEST_PROTECTED
+#include <wallet_keys.hpp>
+#include <openssl/rand.h>
+#include <openssl/crypto.h>
+#endif
 #include <streams.h>
 #include <consensus/merkle.h>
 #include <consensus/pow/pow_contextual_hash.h>
@@ -67,6 +75,7 @@ int main(int argc, char** argv) {
         std::array<CBlockIndex,HEIGHT+1> index{};
         std::array<uint256,HEIGHT+1> ids{};
         IssuanceRecord work_record, stake_record;
+        CAmount expected_work_eligible=0;
         COutPoint reward_out;
         {
             CCoinsViewDB db(dbparams,{});
@@ -115,7 +124,20 @@ int main(int argc, char** argv) {
             coin.stake_eligible=COIN;
             view.AddCoin(kernel_out,Coin{coin},false);
             const COutPoint fee_input{Txid::FromUint256(uint256{10}),0};
-            Coin fee_coin{CTxOut{1000,CScript()<<OP_TRUE},1,false};
+            CScript fee_script=CScript()<<OP_TRUE;
+#ifdef UMINTA_TEST_PROTECTED
+            // Reuse the existing Profundus wallet module's actual key generation
+            // and dual-signature transaction transcript, not a mock verifier.
+            struct FixtureSecret { std::array<uint8_t,32> bytes{}; ~FixtureSecret(){OPENSSL_cleanse(bytes.data(),bytes.size());} } wrapping;
+            Require(RAND_priv_bytes(wrapping.bytes.data(),32)==1,"generate isolated wrapping key");
+            params.hashGenesisBlock=ids[0];
+            const auto chain=Bytes(params.hashGenesisBlock);
+            const auto protected_key=profundus::wallet::generate(chain,wrapping.bytes);
+            Require(protected_key.has_value(),"generate hybrid wallet fixture");
+            const auto commitment=protected_key->public_pair.commitment;
+            fee_script=CScript()<<OP_2<<std::vector<unsigned char>(commitment.begin(),commitment.end());
+#endif
+            Coin fee_coin{CTxOut{1000,fee_script},1,false};
             fee_coin.stake_eligible=700;
             view.AddCoin(fee_input,Coin{fee_coin},false);
             CBlock stake;
@@ -132,13 +154,12 @@ int main(int argc, char** argv) {
             }
             Require(found,"signed stake fixture kernel");
             stake.vtx.push_back(Coinbase(HEIGHT,0,CScript()<<OP_RETURN,0,developer));
-            CMutableTransaction tx;
-            tx.vin.resize(1);
-            tx.vin[0].prevout=kernel_out;
-            tx.vout.emplace_back(0,StakeMarker(stake,HEIGHT));
-            tx.vout.push_back(coin.out);
-            tx.vout.emplace_back(99,script);
-            tx.vout.emplace_back(1,developer);
+            const auto stake_plan=PlanReward(policy.reward.limits,parent_record.issued,HEIGHT,ProofKind::Stake,0);
+            Require(stake_plan && stake_plan->gross>0,"stake reward plan");
+            const auto built_stake=BuildStakeReward(policy.reward,parent_record,stake,HEIGHT,0,kernel_out,coin,script);
+            Require(built_stake.has_value(),"construct native stake template");
+            CMutableTransaction tx=*built_stake;
+            const CAmount stake_eligible=stake_plan->accounted.public_subsidy;
             std::vector<unsigned char> sig;
             Require(key.Sign(SignatureHash(script,tx,0,SIGHASH_ALL,coin.out.nValue,SigVersion::BASE),sig),"sign coinstake");
             sig.push_back(SIGHASH_ALL);
@@ -152,11 +173,11 @@ int main(int argc, char** argv) {
             undo.vtxundo[0].vprevout.push_back(coin);
             const auto accepted=CheckHybridCandidate(policy,params,parent,view,stake,undo,block_sig);
             Require(accepted && accepted->proof==HybridProof::Stake &&
-                accepted->reward_tx_index==1 && accepted->record.issued.staking==99 &&
+                accepted->reward_tx_index==1 && accepted->record.issued.staking==stake_eligible &&
                 accepted->record.hybrid.work==parent_record.hybrid.work &&
                 accepted->record.hybrid.proven_work==parent_record.hybrid.proven_work &&
                 accepted->record.hybrid.stake.count==1 &&
-                accepted->eligibility==std::vector<CAmount>{0,COIN,99,0},"authenticated hybrid stake");
+                accepted->eligibility==std::vector<CAmount>{0,COIN,stake_eligible,0},"authenticated hybrid stake");
             Require(!CheckHybridCandidate(policy,params,parent,view,stake,undo,{}),"reject unsigned stake header");
             auto wrong=block_sig;
             wrong.back()^=1;
@@ -183,7 +204,7 @@ int main(int argc, char** argv) {
             const COutPoint principal{stake.vtx[1]->GetHash(),1};
             const COutPoint stake_reward{stake.vtx[1]->GetHash(),2};
             Require(view.GetCoin(principal)->stake_eligible==COIN &&
-                view.GetCoin(stake_reward)->stake_eligible==99 &&
+                view.GetCoin(stake_reward)->stake_eligible==stake_eligible &&
                 view.GetCoin(COutPoint(stake.vtx[1]->GetHash(),3))->stake_eligible==0,
                 "principal, subsidy and developer provenance");
             DataStream stake_undo_bytes;
@@ -202,7 +223,7 @@ int main(int argc, char** argv) {
                 ReplayHybridCoins(policy,params,index[HEIGHT-1],view,stake,restored_stake,block_sig) &&
                 view.GetBestBlock()==stake_record.block && !view.GetCoin(kernel_out) &&
                 view.GetCoin(principal)->stake_eligible==COIN &&
-                view.GetCoin(stake_reward)->stake_eligible==99,"idempotent stake replay");
+                view.GetCoin(stake_reward)->stake_eligible==stake_eligible,"idempotent stake replay");
             ids[HEIGHT]=stake_record.block;
             auto& stake_index=index[HEIGHT];
             stake_index.phashBlock=&ids[HEIGHT];
@@ -223,12 +244,56 @@ int main(int argc, char** argv) {
             work.hashPrevBlock=stake_record.block;
             work.nBits=*next_work;
             work.nTime=stake.nTime+180;
-            work.vtx.push_back(Coinbase(HEIGHT+1,497,script,3,developer));
+            const auto work_plan=PlanReward(policy.reward.limits,stake_record.issued,HEIGHT+1,ProofKind::Work,400);
+            Require(work_plan && work_plan->gross>0 && work_plan->accounted.development_fees==2,"work reward plan");
+            const auto built_work=BuildWorkReward(policy.reward,stake_record,HEIGHT+1,400,script);
+            Require(built_work.has_value(),"construct native mining template");
+            work.vtx.push_back(MakeTransactionRef(*built_work));
+            expected_work_eligible=work_plan->accounted.public_subsidy+98;
             CMutableTransaction payment;
             payment.vin.resize(1);
             payment.vin[0].prevout=fee_input;
             payment.vout.emplace_back(600,CScript()<<OP_TRUE);
+#ifdef UMINTA_TEST_PROTECTED
+            namespace ptx=profundus::tx;
+            const std::array inputs{ptx::Prevout{Bytes(fee_input.hash.ToUint256()),fee_input.n,1000,
+                ptx::Bytes(fee_script.data(),fee_script.size()),payment.vin[0].nSequence}};
+            const auto& pay_script=payment.vout[0].scriptPubKey;
+            const std::array outputs{ptx::Output{600,ptx::Bytes(pay_script.data(),pay_script.size())}};
+            ptx::Digest digest{},bound{};
+            Require(ptx::transaction_commitment(chain,payment.version,inputs,outputs,payment.nLockTime,digest)==ptx::Result::ok,
+                "protected payment commitment");
+            Require(ptx::spending_commitment(digest,0,1,bound)==ptx::Result::ok,"protected input commitment");
+            const auto signed_bytes=profundus::wallet::sign_candidate(chain,commitment,bound,wrapping.bytes,protected_key->encrypted);
+            Require(signed_bytes.has_value(),"sign actual hybrid payment");
+            const auto fields=ptx::parse_witness(*signed_bytes);
+            Require(fields.has_value(),"parse hybrid witness");
+            for(const auto field:{fields->classical_key,fields->pq_key,fields->classical_signature,fields->pq_signature})
+                payment.vin[0].scriptWitness.stack.emplace_back(field.begin(),field.end());
+#endif
             work.vtx.push_back(MakeTransactionRef(payment));
+            Require(PrepareFoundingWitness(work) && CheckFoundingWitness(work),"native witness commitment");
+#ifdef UMINTA_TEST_PROTECTED
+            CBlock corrupted=work;
+            CMutableTransaction bad_payment(payment);
+            bad_payment.vin[0].scriptWitness.stack[3][0]^=1;
+            corrupted.vtx[1]=MakeTransactionRef(bad_payment);
+            Require(!CheckFoundingWitness(corrupted),"reject uncommitted witness mutation");
+            // Recommit the bad signature so rejection must not depend solely
+            // on the witness-merkle mismatch.
+            corrupted.vtx[0]=MakeTransactionRef(*built_work);
+            Require(PrepareFoundingWitness(corrupted),"recommit invalid signature fixture");
+            corrupted.hashMerkleRoot=BlockMerkleRoot(corrupted);
+            bool corrupt_solved=false;
+            for(int attempt=0;attempt<64;++attempt,++corrupted.nNonce) {
+                const auto digest=xnuva::consensus_pow::CalculateContextualPoWHash(corrupted,&stake_index,params);
+                if(digest && CheckProofOfWorkImpl(*digest,corrupted.nBits,params)) {corrupt_solved=true;break;}
+            }
+            Require(corrupt_solved && CheckFoundingWitness(corrupted),"invalid authorization with valid RandomX and witness commitment");
+            Require(!ConnectHybridCoins(policy,params,stake_index,view,corrupted,{},flags) &&
+                view.GetCoin(fee_input).has_value() && view.GetBestBlock()==stake_record.block,
+                "reject invalid protected authorization without state change");
+#endif
             CBlockUndo expected_work_undo;
             expected_work_undo.vtxundo.emplace_back();
             expected_work_undo.vtxundo[0].vprevout.push_back(fee_coin);
@@ -243,7 +308,7 @@ int main(int argc, char** argv) {
             Require(verified && verified->proof==HybridProof::Work &&
                 verified->record.hybrid.stake==stake_record.hybrid.stake &&
                 verified->record.hybrid.work.count==513 &&
-                verified->record.issued.mining==stake_record.issued.mining+99,
+                verified->record.issued.mining==stake_record.issued.mining+work_plan->accounted.public_subsidy,
                 "authenticated work after stake");
             CBlock invalid=work;
             bool rejected_digest=false;
@@ -259,6 +324,9 @@ int main(int argc, char** argv) {
             Require(!CheckHybridCandidate(policy,params,stake_index,view,relabelled,{},{}),
                 "no work-to-stake relabelling");
             work_record=verified->record;
+            const auto indexed=RecordedBlockCoins(policy.reward,stake_record,work_record,work,expected_work_undo);
+            Require(indexed && indexed->subsidy==work_plan->gross && indexed->eligibility[0][0]==expected_work_eligible &&
+                indexed->eligibility[1][0]==600,"index reconstructs reward and transfer provenance");
             Require(CompareHybridCandidates(work_record,stake_record)==1,"proven work preference");
             auto forged=work_record;
             forged.hybrid.proven_work=stake_record.hybrid.proven_work;
@@ -277,7 +345,20 @@ int main(int argc, char** argv) {
                 view.GetBestBlock()==stake_record.block && !view.GetCoin(reward_out) &&
                 view.GetCoin(fee_input)->stake_eligible==700,"strict work disconnect");
             Require(ReplayHybridCoins(policy,params,stake_index,view,work,*work_undo,{}) &&
-                view.GetCoin(reward_out)->stake_eligible==197 && !view.GetCoin(fee_input),"work replay");
+                view.GetCoin(reward_out)->stake_eligible==expected_work_eligible && !view.GetCoin(fee_input),"work replay");
+            const auto original=view.GetCoin(reward_out);
+            Require(original.has_value(),"reward commitment input");
+            Coin altered=*original; altered.stake_eligible=0;
+            MuHash3072 authentic,changed;
+            ::kernel::ApplyCoinHash(authentic,reward_out,*original);
+            ::kernel::ApplyCoinHash(changed,reward_out,altered);
+            uint256 authentic_hash,changed_hash;
+            authentic.Finalize(authentic_hash); changed.Finalize(changed_hash);
+            Require(authentic_hash!=changed_hash,"UTXO commitment binds stake eligibility");
+            ::kernel::RemoveCoinHash(authentic,reward_out,*original);
+            MuHash3072 empty;uint256 empty_hash;
+            authentic.Finalize(authentic_hash);empty.Finalize(empty_hash);
+            Require(authentic_hash==empty_hash,"reversible provenance commitment");
             view.Flush();
         }
         {
@@ -286,11 +367,11 @@ int main(int argc, char** argv) {
                 db.GetIssuanceAt(work_record.block)==work_record &&
                 db.GetIssuanceAt(stake_record.block)==stake_record,"reopen authenticated hybrid metadata");
             const auto coin=db.GetCoin(reward_out);
-            Require(coin && coin->stake_eligible==197,"reopen work reward provenance");
+            Require(coin && coin->stake_eligible==expected_work_eligible,"reopen work reward provenance");
             Require(CompareHybridCandidates(*db.GetIssuanceAt(work_record.block),
                 *db.GetIssuanceAt(stake_record.block))==1,"persistent work-only score");
         }
-        std::cout<<"PASS: native hybrid coin connection, exact serialized undo, strict rollback, idempotent replay, signed stake and RandomX work\n";
+        std::cout<<"PASS: producer reward plans, native hybrid transitions, witness and protected authorization, provenance index reconstruction and UTXO commitment\n";
         return 0;
     } catch(const std::exception& e) {
         std::cerr<<"FAIL: "<<e.what()<<'\n';

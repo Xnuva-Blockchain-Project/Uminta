@@ -3,6 +3,7 @@
 // ffe6c1d9c6968cf5319c157cfae1ee9950ab9524. No live activation.
 #include <consensus/founding_stake.h>
 #include <consensus/merkle.h>
+#include <consensus/validation.h>
 #include <arith_uint256.h>
 #include <pow.h>
 #include <script/interpreter.h>
@@ -95,10 +96,11 @@ std::optional<StakeCandidate> CheckStakeCandidate(
     const auto& tx = *block.vtx[1];
     // Candidate representation only: zero unspendable coinbase, one staking
     // input, commitment, unchanged principal, public reward, optional developer.
-    if (!cb.IsCoinBase() || cb.vout.size() != 1 || cb.vout[0].nValue != 0 ||
+    if (!cb.IsCoinBase() || cb.vout.empty() || cb.vout.size() > 2 || cb.vout[0].nValue != 0 ||
         !cb.vout[0].scriptPubKey.IsUnspendable() || tx.IsCoinBase() ||
         tx.vin.size() != 1 || tx.vout.size() < 3 || tx.vout.size() > 4 ||
         tx.vout[0].nValue != 0 || tx.vout[0].scriptPubKey != StakeMarker(block, height)) return {};
+    if (cb.vout.size()==2 && (GetWitnessCommitmentIndex(block)!=1 || cb.vout[1].nValue!=0)) return {};
     const auto& input = tx.vin[0];
     const auto coin = parent_view.GetCoin(input.prevout);
     if (!coin || !coin->ValidStakeEligibility() ||

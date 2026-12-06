@@ -5920,6 +5920,9 @@ util::Result<CBlockIndex*> ChainstateManager::ActivateSnapshot(
         const SnapshotMetadata& metadata,
         bool in_memory)
 {
+    // Legacy snapshots contain no authenticated branch issuance/proof history.
+    if (GetConsensus().founding_issuance_limits)
+        return util::Error{Untranslated("Uminta founding snapshot requires authenticated issuance and proof history")};
     uint256 base_blockhash = metadata.m_base_blockhash;
 
     CBlockIndex* snapshot_start_block{};

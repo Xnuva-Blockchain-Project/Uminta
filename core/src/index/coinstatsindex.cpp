@@ -10,6 +10,7 @@
 #include <coins.h>
 #include <common/args.h>
 #include <consensus/amount.h>
+#include <consensus/founding_producer.h>
 #include <crypto/muhash.h>
 #include <dbwrapper.h>
 #include <index/base.h>
@@ -83,6 +84,26 @@ struct DBVal {
         SER_READ(obj, obj.total_coinbase_amount = UintToArith256(coinbase));
     }
 };
+// Fetch immutable records under cs_main; the expensive reconstruction uses
+// only the copied records and the index's authenticated block/undo data.
+std::optional<xnuva::founding::RecordedCoins> FoundingIndexCoins(
+    Chainstate* chainstate,const interfaces::BlockInfo& block)
+{
+    using namespace xnuva::founding;
+    if (!chainstate || !block.data || !block.undo_data || !block.prev_hash) return {};
+    const auto& params=Params().GetConsensus();
+    if (!params.founding_issuance_limits) return {};
+    std::optional<IssuanceRecord> parent,current;
+    {
+        LOCK(cs_main);
+        parent=chainstate->CoinsTip().GetIssuanceAt(*block.prev_hash);
+        current=chainstate->CoinsTip().GetIssuanceAt(block.hash);
+    }
+    if (!parent || !current || current->height!=block.height) return {};
+    return RecordedBlockCoins(WorkRewardPolicy{*params.founding_issuance_limits,
+        CScript(params.founding_development_script.begin(),params.founding_development_script.end())},
+        *parent,*current,*block.data,*block.undo_data);
+}
 }; // namespace
 
 std::unique_ptr<CoinStatsIndex> g_coin_stats_index;
@@ -108,7 +129,12 @@ CoinStatsIndex::CoinStatsIndex(std::unique_ptr<interfaces::Chain> chain, size_t 
 
 bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
 {
-    const CAmount block_subsidy{GetBlockSubsidy(block.height, Params().GetConsensus())};
+    const auto recorded=block.height>0?FoundingIndexCoins(m_chainstate,block):std::nullopt;
+    if (block.height>0 && !recorded) {
+        LogError("Uminta coinstatsindex: missing authenticated reward/provenance record");
+        return false;
+    }
+    const CAmount block_subsidy=recorded?recorded->subsidy:0;
     m_total_subsidy += block_subsidy;
 
     // Ignore genesis block
@@ -134,7 +160,8 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
 
             for (uint32_t j = 0; j < tx->vout.size(); ++j) {
                 const CTxOut& out{tx->vout[j]};
-                const Coin coin{out, block.height, is_coinbase};
+                Coin coin{out, block.height, is_coinbase};
+                coin.stake_eligible=recorded->eligibility.at(i).at(j);
                 const COutPoint outpoint{tx->GetHash(), j};
 
                 // Skip unspendable coins
@@ -347,6 +374,8 @@ bool CoinStatsIndex::RevertBlock(const interfaces::BlockInfo& block)
         }
     }
 
+    const auto recorded=block.height>0?FoundingIndexCoins(m_chainstate,block):std::nullopt;
+    if (block.height>0 && !recorded) return false;
     // Roll back muhash by removing the new UTXOs that were created by the
     // block and reapplying the old UTXOs that were spent by the block
     assert(block.data);
@@ -362,7 +391,8 @@ bool CoinStatsIndex::RevertBlock(const interfaces::BlockInfo& block)
         for (uint32_t j = 0; j < tx->vout.size(); ++j) {
             const CTxOut& out{tx->vout[j]};
             const COutPoint outpoint{tx->GetHash(), j};
-            const Coin coin{out, block.height, is_coinbase};
+            Coin coin{out, block.height, is_coinbase};
+            if (recorded) coin.stake_eligible=recorded->eligibility.at(i).at(j);
 
             if (!coin.out.scriptPubKey.IsUnspendable()) {
                 RemoveCoinHash(m_muhash, outpoint, coin);
