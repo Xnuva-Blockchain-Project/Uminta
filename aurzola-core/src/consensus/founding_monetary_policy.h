@@ -16,6 +16,10 @@ static_assert(MAX_LIFETIME_ATOMS == 10'000'000'000'000'000LL);
 inline constexpr std::int64_t DEVELOPMENT_SUBSIDY_NUMERATOR = 1;
 inline constexpr std::int64_t DEVELOPMENT_SUBSIDY_DENOMINATOR = 100;
 static_assert(DEVELOPMENT_SUBSIDY_NUMERATOR < DEVELOPMENT_SUBSIDY_DENOMINATOR);
+// Fee contribution redistributes existing value; it is not newly minted subsidy.
+inline constexpr std::int64_t DEVELOPMENT_FEE_NUMERATOR = 1;
+inline constexpr std::int64_t DEVELOPMENT_FEE_DENOMINATOR = 200;
+static_assert(DEVELOPMENT_FEE_NUMERATOR < DEVELOPMENT_FEE_DENOMINATOR);
 // Golden Ratio-inspired split of public subsidy after development deduction.
 inline constexpr std::int64_t MINING_PUBLIC_SHARE_NUMERATOR = 618;
 inline constexpr std::int64_t STAKING_PUBLIC_SHARE_NUMERATOR = 382;
