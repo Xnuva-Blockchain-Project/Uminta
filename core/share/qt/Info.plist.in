@@ -11,7 +11,7 @@
   </array>
 
   <key>CFBundleIconFile</key>
-  <string>aurzola.icns</string>
+  <string>uminta.icns</string>
 
   <key>CFBundlePackageType</key>
   <string>APPL</string>
@@ -34,16 +34,16 @@
   <string>????</string>
 
   <key>CFBundleExecutable</key>
-  <string>Aurzola-Qt</string>
+  <string>uminta-qt</string>
 
   <key>CFBundleName</key>
-  <string>Aurzola-Qt</string>
+  <string>Uminta Core</string>
 
   <key>LSHasLocalizedDisplayName</key>
   <true/>
 
   <key>CFBundleIdentifier</key>
-  <string>org.xnuva.aurzola</string>
+  <string>org.xnuva.uminta</string>
 
   <key>CFBundleURLTypes</key>
   <array>
@@ -51,10 +51,10 @@
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>CFBundleURLName</key>
-      <string>org.xnuva.aurzola.payment</string>
+      <string>org.xnuva.uminta.payment</string>
       <key>CFBundleURLSchemes</key>
       <array>
-        <string>aurzola</string>
+        <string>uminta</string>
       </array>
     </dict>
   </array>

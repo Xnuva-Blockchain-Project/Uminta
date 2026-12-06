@@ -1,4 +1,4 @@
-# Aurzola shared localisation integration
+# Uminta shared localisation integration
 
 Status: development integration; wallet qualification pending.
 
@@ -16,12 +16,10 @@ Do not automatically follow development branches.
 
 ## Application-owned inputs
 
-- identity/aurzola.json
+- identity/uminta.json
 - source-inventory.ts
 
-The inventory contains 1249 source keys extracted from
-Aurzola application source, including the authenticated
-CMake-generated copyright attribution key.
+The existing source inventory is inherited and must be regenerated and reviewed against current Uminta source. Do not present its old count as current qualification evidence.
 
 Inherited language catalogues remain immutable.
 
@@ -36,7 +34,7 @@ Inherited language catalogues remain immutable.
 
 ## Outstanding qualification
 
-- Complete Aurzola wallet compilation.
+- Complete Uminta wallet compilation.
 - Actual wallet language selection and fallback.
 - Translation and placeholder review.
 - Cross-platform qualification.
