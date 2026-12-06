@@ -19,12 +19,45 @@ assert a["height"]==514 and a["bestblock"]==b["bestblock"] and a["muhash"]==b["m
 print(a["bestblock"])
 PY
 )"
-ROOT="$(mktemp -d "$HOME/uminta-peer-u06.XXXXXX")"
+RESUME=0
+if [[ $# -eq 3 ]]; then
+    ROOT="$(realpath -e "$3")"
+    [[ "$ROOT" == "$HOME"/uminta-peer-u06.* && "$(dirname "$ROOT")" == "$HOME" ]]
+    test -d "$ROOT/a/regtest"; test -d "$ROOT/b/regtest"
+    for n in a b; do
+        test ! -e "$ROOT/$n/umintad.pid"
+        test ! -e "$ROOT/$n/regtest/umintad.pid"
+        test -s "$ROOT/$n/uminta.conf"
+        test -s "$ROOT/$n-start.json"
+    done
+    for artifact in wallet.json import.json wallet-stake.json submit.txt mining-session.json; do
+        test ! -e "$ROOT/$artifact"
+    done
+    python3 - "$ROOT" "$EXPECTED" <<'PY'
+import json,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+for n in ("a","b"):
+    d=json.loads((p/f"{n}-start.json").read_text())
+    assert d["blocks"]==514 and d["bestblockhash"]==sys.argv[2], n
+PY
+    ARCHIVE="$(mktemp -d "$ROOT/pre-resume.XXXXXX")"
+    for n in a b; do
+        cp -a "$ROOT/$n-start.json" "$ARCHIVE/"
+        cp -a "$ROOT/$n/uminta.conf" "$ARCHIVE/$n.conf"
+        cp -a "$ROOT/$n/regtest/debug.log" "$ARCHIVE/$n-debug.log"
+    done
+    RESUME=1
+else
+    test "$#" -eq 2
+    ROOT="$(mktemp -d "$HOME/uminta-peer-u06.XXXXXX")"
+fi
 DAEMON="$BUILD/bin/umintad"
 CLI="$BUILD/bin/uminta-cli"
 GUI="$BUILD/bin/uminta-qt"
 test -x "$DAEMON"; test -x "$CLI"; test -x "$GUI"
 ulimit -c 0
+if [[ "$RESUME" -eq 0 ]]; then
 read -r P1 P2 R1 R2 < <(python3 - <<'PY'
 import socket
 socks=[socket.socket() for _ in range(4)]
@@ -61,13 +94,14 @@ coinstatsindex=1
 persistmempool=0
 EOF
 done
+fi
 rpc() {
     local n=$1; shift
     "$CLI" -datadir="$ROOT/$n" -conf="$ROOT/$n/uminta.conf" -chain=regtest "$@"
 }
 start() {
     local n=$1
-    "$DAEMON" -datadir="$ROOT/$n" -conf="$ROOT/$n/uminta.conf" -chain=regtest -pid="$ROOT/$n/umintad.pid" -daemonwait
+    "$DAEMON" -datadir="$ROOT/$n" -conf="$ROOT/$n/uminta.conf" -chain=regtest -pid="$ROOT/$n/umintad.pid" -debug=net -daemonwait
     rpc "$n" -rpcwait getblockchaininfo >"$ROOT/$n-start.json"
 }
 stop() {
@@ -79,6 +113,7 @@ stop() {
     fi
 }
 trap 'stop b || true; stop a || true; echo "Evidence directory: $ROOT"' EXIT
+trap 'echo "FAIL: qualification assertion at line $LINENO" >&2' ERR
 wait_tip() {
     local node=$1 expected=$2
     for ((i=0;i<180;i++)); do
@@ -91,14 +126,31 @@ echo "=== OPEN TWO COPIES OF QUALIFIED CHAIN ==="
 start a; start b
 test "$(rpc a getbestblockhash)" = "$EXPECTED"
 test "$(rpc b getbestblockhash)" = "$EXPECTED"
+echo "PASS: both independent copies retain the expected tip"
+echo "=== WAIT FOR COMPLETED LOOPBACK HANDSHAKE ==="
+peer_ready() {
+    rpc a getpeerinfo >"$ROOT/peer-a.json" &&
+    rpc b getpeerinfo >"$ROOT/peer-b.json" &&
+    python3 - "$ROOT" <<'PY'
+import json,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+a=json.loads((p/"peer-a.json").read_text())
+b=json.loads((p/"peer-b.json").read_text())
+def ready(peers,inbound):
+    return any(x.get("inbound")==inbound and x.get("version",0)>0 and x.get("addr","").startswith("127.0.0.1:") for x in peers)
+sys.exit(0 if ready(a,True) and ready(b,False) else 1)
+PY
+}
 for ((i=0;i<120;i++)); do
-    [[ "$(rpc a getconnectioncount)" -gt 0 && "$(rpc b getconnectioncount)" -gt 0 ]] && break
+    if peer_ready; then break; fi
     sleep 1
 done
-test "$(rpc a getconnectioncount)" -gt 0
-test "$(rpc b getconnectioncount)" -gt 0
-rpc a getpeerinfo >"$ROOT/peer-a.json"
-rpc b getpeerinfo >"$ROOT/peer-b.json"
+if ! peer_ready; then
+    echo "FAIL: completed loopback peer handshake not established" >&2
+    exit 1
+fi
+echo "PASS: loopback P2P handshake and matching chain tips"
 echo "=== WALLET CONTROL OF EXISTING MATURE FIXTURE ==="
 rpc a -named createwallet wallet_name=hybrid-qualification load_on_startup=true >"$ROOT/wallet.json"
 # The old campaign deliberately mined to the PUBLIC scalar-one key.
