@@ -244,6 +244,12 @@ target_link_libraries(xnuva_core_common
     $<$<PLATFORM_ID:Windows>:ws2_32>
 )
 
+if(BUILD_TESTS)
+  add_executable(xnuva_founding_issuance_delta EXCLUDE_FROM_ALL test/founding_issuance_delta.cpp)
+  target_link_libraries(xnuva_founding_issuance_delta PRIVATE core_interface xnuva_core_common xnuva_core_consensus xnuva_core_util)
+  set_target_properties(xnuva_founding_issuance_delta PROPERTIES OUTPUT_NAME uminta-issuance-delta)
+endif()
+
 include(InstallBinaryComponent)
 
 if(ENABLE_WALLET)

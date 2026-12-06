@@ -22,6 +22,8 @@
 #include <cstdint>
 
 #include <functional>
+#include <span>
+#include <ios>
 #include <unordered_map>
 
 /**
@@ -30,6 +32,8 @@
  * Serialized format:
  * - VARINT((coinbase ? 1 : 0) | (height << 1))
  * - the non-spent CTxOut (via TxOutCompression)
+ * - bit 32 of metadata indicates appended positive staking eligibility
+ *   (Numoneta donor format, adapted to Uminta zero-genesis policy).
  */
 class Coin
 {
@@ -43,6 +47,60 @@ public:
     //! at which height this containing transaction was included in the active block chain
     uint32_t nHeight : 31;
 
+    //! Portion of this output eligible for selective staking. Zero by default.
+    //! Set only by validated forward provenance; never infer from age.
+    CAmount stake_eligible{0};
+
+    static constexpr uint64_t ELIGIBILITY_FLAG = uint64_t{1} << 32;
+
+    [[nodiscard]] bool ValidStakeEligibility() const noexcept
+    {
+        return stake_eligible >= 0 &&
+            (stake_eligible == 0 || (!IsSpent() &&
+                nHeight > 0 &&
+                !out.scriptPubKey.IsUnspendable() &&
+                MoneyRange(out.nValue) && stake_eligible <= out.nValue && MoneyRange(stake_eligible)));
+    }
+
+    [[nodiscard]] uint64_t StorageCode() const
+    {
+        if (!ValidStakeEligibility()) throw std::ios_base::failure("invalid coin staking provenance");
+        return uint64_t{nHeight} * 2 + fCoinBase + (stake_eligible ? ELIGIBILITY_FLAG : 0);
+    }
+
+    bool SetStorageCode(uint64_t code)
+    {
+        if (code >= ELIGIBILITY_FLAG * 2) throw std::ios_base::failure("unknown coin metadata format");
+        nHeight = static_cast<uint32_t>(code) >> 1;
+        fCoinBase = code & 1;
+        stake_eligible = 0;
+        return (code & ELIGIBILITY_FLAG) != 0;
+    }
+
+    template<typename Stream>
+    void SerializeEligibility(Stream& s) const
+    {
+        if (stake_eligible) {
+            const auto eligible = static_cast<uint64_t>(stake_eligible);
+            ::Serialize(s, VARINT(eligible));
+        }
+    }
+
+    template<typename Stream>
+    void UnserializeEligibility(Stream& s, bool extended)
+    {
+        if (!extended) {
+            stake_eligible = 0;
+            return;
+        }
+        uint64_t eligible = 0;
+        ::Unserialize(s, VARINT(eligible));
+        if (!eligible || eligible > static_cast<uint64_t>(MAX_MONEY))
+            throw std::ios_base::failure("invalid encoded staking provenance");
+        stake_eligible = static_cast<CAmount>(eligible);
+        if (!ValidStakeEligibility()) throw std::ios_base::failure("invalid coin staking provenance");
+    }
+
     //! construct a Coin from a CTxOut and height/coinbase information.
     Coin(CTxOut&& outIn, int nHeightIn, bool fCoinBaseIn) : out(std::move(outIn)), fCoinBase(fCoinBaseIn), nHeight(nHeightIn) {}
     Coin(const CTxOut& outIn, int nHeightIn, bool fCoinBaseIn) : out(outIn), fCoinBase(fCoinBaseIn),nHeight(nHeightIn) {}
@@ -51,6 +109,7 @@ public:
         out.SetNull();
         fCoinBase = false;
         nHeight = 0;
+        stake_eligible = 0;
     }
 
     //! empty constructor
@@ -63,18 +122,19 @@ public:
     template<typename Stream>
     void Serialize(Stream &s) const {
         assert(!IsSpent());
-        uint32_t code = nHeight * uint32_t{2} + fCoinBase;
+        const uint64_t code = StorageCode();
         ::Serialize(s, VARINT(code));
         ::Serialize(s, Using<TxOutCompression>(out));
+        SerializeEligibility(s);
     }
 
     template<typename Stream>
     void Unserialize(Stream &s) {
-        uint32_t code = 0;
+        uint64_t code = 0;
         ::Unserialize(s, VARINT(code));
-        nHeight = code >> 1;
-        fCoinBase = code & 1;
+        const bool extended = SetStorageCode(code);
         ::Unserialize(s, Using<TxOutCompression>(out));
+        UnserializeEligibility(s, extended);
     }
 
     /** Either this coin never existed (see e.g. coinEmpty in coins.cpp), or it
@@ -553,7 +613,8 @@ public:
 //! an overwrite.
 // TODO: pass in a boolean to limit these possible overwrites to known
 // (pre-BIP34) cases.
-void AddCoins(CCoinsViewCache& cache, const CTransaction& tx, int nHeight, bool check = false);
+void AddCoins(CCoinsViewCache& cache, const CTransaction& tx, int nHeight, bool check = false,
+              std::span<const CAmount> stake_eligibility = {});
 
 //! Utility function to find any unspent output with a given txid.
 //! This function can be quite expensive because in the event of a transaction

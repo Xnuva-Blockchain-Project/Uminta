@@ -46,6 +46,7 @@
 #include <policy/truc_policy.h>
 #include <pow.h>
 #include <consensus/founding_emission.h>
+#include <consensus/founding_eligibility.h>
 #include <stdexcept>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
@@ -2079,8 +2080,14 @@ void UpdateCoins(const CTransaction& tx, CCoinsViewCache& inputs, CTxUndo &txund
             assert(is_spent);
         }
     }
-    // add outputs
-    AddCoins(inputs, tx, nHeight);
+    // Preserve validated input provenance using the actual native undo coins.
+    if (!tx.IsCoinBase()) {
+        const auto provenance = xnuva::founding::TransferEligibility(tx, txundo.vprevout);
+        if (!provenance) throw std::logic_error("Uminta invalid ordinary transfer provenance");
+        AddCoins(inputs, tx, nHeight, false, provenance->outputs);
+    } else {
+        AddCoins(inputs, tx, nHeight);
+    }
 }
 
 std::optional<std::pair<ScriptError, std::string>> CScriptCheck::operator()() {
@@ -5001,14 +5008,25 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
         return false;
     }
 
-    for (const CTransactionRef& tx : block.vtx) {
-        if (!tx->IsCoinBase()) {
-            for (const CTxIn &txin : tx->vin) {
-                inputs.SpendCoin(txin.prevout);
-            }
+    CBlockUndo undo;
+    if (block.vtx.empty() || (pindex->nHeight > 0 &&
+        (!m_blockman.ReadBlockUndo(undo, *pindex) ||
+         undo.vtxundo.size() != block.vtx.size() - 1))) {
+        LogError("Uminta: missing or inconsistent undo during transfer recovery");
+        return false;
+    }
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        const auto& tx = *block.vtx[i];
+        if (i == 0) {
+            // No positive reward eligibility is authorised yet.
+            AddCoins(inputs, tx, pindex->nHeight, true);
+            continue;
         }
-        // Pass check = true as every addition may be an overwrite.
-        AddCoins(inputs, *tx, pindex->nHeight, true);
+        if (pindex->nHeight == 0) return false;
+        const auto provenance = xnuva::founding::TransferEligibility(tx, undo.vtxundo[i - 1].vprevout);
+        if (!provenance) return false;
+        for (const auto& txin : tx.vin) inputs.SpendCoin(txin.prevout);
+        AddCoins(inputs, tx, pindex->nHeight, true, provenance->outputs);
     }
     return true;
 }
