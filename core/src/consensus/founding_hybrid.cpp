@@ -2,6 +2,7 @@
 // Same-proof retarget structure adapted from pinned Asveru native adapter
 // and XNUVA PoS engine. Founding time/limits are independent of donor chains.
 #include <consensus/founding_hybrid.h>
+#include <kernel/regtest_genesis_vector.h>
 #include <consensus/pow/pow_contextual_hash.h>
 #include <consensus/merkle.h>
 #include <pow.h>
@@ -62,6 +63,19 @@ bool HybridPolicy::Valid() const
         (stake_timestamp_mask & (stake_timestamp_mask + 1)) == 0;
 }
 
+std::optional<HybridPolicy> OperationalRegtestPolicy(const Consensus::Params& params)
+{
+    if (!params.founding_issuance_limits || !params.fPowNoRetargeting ||
+        params.hashGenesisBlock!=uint256{regtest::BLOCK_ID}) return {};
+    arith_uint256 stake;
+    stake.SetCompact(0x1d00ffff);
+    HybridPolicy policy{{*params.founding_issuance_limits,
+        CScript(params.founding_development_script.begin(),params.founding_development_script.end())},
+        params.powLimit,ArithToUint256(stake),15,16,true};
+    if (!policy.Valid()) return {};
+    return policy;
+}
+
 HybridHistory GenesisProofHistory(const uint256& genesis)
 {
     HybridHistory result;
@@ -79,7 +93,7 @@ std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,
     const auto& limit = proof == HybridProof::Work ? policy.work_limit : policy.stake_limit;
     const uint32_t initial = UintToArith256(limit).GetCompact();
     if (!DeriveTarget(initial, limit)) return {};
-    if (lane.count == 0) return initial;
+    if (lane.count == 0 || (proof==HybridProof::Work && policy.fixed_work_target)) return initial;
     const auto prior = DeriveTarget(lane.last_bits, limit);
     if (!prior || prior->GetCompact() != lane.last_bits) return {};
     if (lane.count == 1) return lane.last_bits;
@@ -158,7 +172,9 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
     AssertLockHeld(cs_main);
     if (!policy.Valid() || !parent.phashBlock ||
         parent.nHeight == std::numeric_limits<int>::max() ||
-        !parent.IsValid(BLOCK_VALID_SCRIPTS) ||
+        (!parent.IsValid(BLOCK_VALID_SCRIPTS) &&
+         !(parent.nHeight==0 && parent.GetBlockHash()==params.hashGenesisBlock &&
+           parent.IsValid(BLOCK_VALID_TRANSACTIONS))) ||
         params.randomx_activation_height != 1 ||
         params.randomx_seed_epoch_length != RANDOMX_SEED_EPOCH_BLOCKS ||
         params.powLimit != policy.work_limit ||

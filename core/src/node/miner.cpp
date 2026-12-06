@@ -15,6 +15,7 @@
 #include <common/args.h>
 #include <consensus/amount.h>
 #include <consensus/consensus.h>
+#include <consensus/founding_producer.h>
 #include <consensus/merkle.h>
 #include <consensus/tx_verify.h>
 #include <consensus/validation.h>
@@ -197,20 +198,22 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     coinbaseTx.vin[0].nSequence = CTxIn::MAX_SEQUENCE_NONFINAL; // Make sure timelock is enforced.
     coinbase_tx.sequence = coinbaseTx.vin[0].nSequence;
 
-    // Add an output that spends the full coinbase reward.
-    coinbaseTx.vout.resize(1);
-    coinbaseTx.vout[0].scriptPubKey = m_options.coinbase_output_script;
-    // Block subsidy + fees
-    const CAmount block_reward{nFees + GetBlockSubsidy(nHeight, chainparams.GetConsensus())};
-    coinbaseTx.vout[0].nValue = block_reward;
-    coinbase_tx.block_reward_remaining = block_reward;
+    const auto policy=xnuva::founding::OperationalRegtestPolicy(chainparams.GetConsensus());
+    if (!policy) throw std::runtime_error("Uminta founding mining policy unavailable");
+    const auto issuance=m_chainstate.CoinsTip().GetIssuanceAt(pindexPrev->GetBlockHash());
+    if (!issuance) throw std::runtime_error("Uminta missing mining parent issuance");
+    const auto planned=xnuva::founding::BuildWorkReward(policy->reward,*issuance,nHeight,nFees,m_options.coinbase_output_script);
+    if (!planned) throw std::runtime_error("Uminta native reward plan unavailable");
+    coinbaseTx.vout=planned->vout;
+    coinbase_tx.block_reward_remaining=coinbaseTx.vout[0].nValue;
+    if (coinbaseTx.vout.size()>1) coinbase_tx.required_outputs.push_back(coinbaseTx.vout[1]);
 
     // Start the coinbase scriptSig with the block height as required by BIP34.
     // Mining clients are expected to append extra data to this prefix, so
     // increasing its length would reduce the space they can use and may break
     // existing clients.
     coinbaseTx.vin[0].scriptSig = CScript() << nHeight;
-    if (m_options.include_dummy_extranonce) {
+    if (m_options.include_dummy_extranonce || nHeight<=16) {
         // For blocks at heights <= 16, the BIP34-encoded height alone is only
         // one byte. Consensus requires coinbase scriptSigs to be at least two
         // bytes long (bad-cb-length), so tests and regtest include a dummy
@@ -245,6 +248,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
     pblock->nBits          = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
     pblock->nNonce         = 0;
+    pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
 
     if (m_options.test_block_validity || m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
         // if nHeight <= 16, and include_dummy_extranonce=false this will fail due to bad-cb-length.

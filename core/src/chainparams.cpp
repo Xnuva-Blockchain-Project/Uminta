@@ -18,10 +18,13 @@ const CChainParams& Params()
     return *globalChainParams;
 }
 
-std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager&, const ChainType chain)
+std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, const ChainType chain)
 {
     if (chain == ChainType::MAIN) return CChainParams::Main();
-    if (chain == ChainType::REGTEST) return CChainParams::RegTest({});
+    if (chain == ChainType::REGTEST) {
+        if (args.GetBoolArg("-umintaqualification", false)) return CChainParams::RegTestForQualification(true);
+        return CChainParams::RegTest({});
+    }
     throw std::runtime_error(
         "Uminta founding stage: network unavailable until independent genesis and consensus are qualified");
 }

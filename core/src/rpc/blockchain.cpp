@@ -2164,7 +2164,18 @@ static RPCHelpMan getblockstats()
     ret_all.pushKV("minfeerate", (minfeerate == MAX_MONEY) ? 0 : minfeerate);
     ret_all.pushKV("mintxsize", mintxsize == MAX_BLOCK_SERIALIZED_SIZE ? 0 : mintxsize);
     ret_all.pushKV("outs", outputs);
-    ret_all.pushKV("subsidy", GetBlockSubsidy(pindex.nHeight, chainman.GetParams().GetConsensus()));
+    CAmount actual_subsidy=0;
+    if (pindex.nHeight>0) {
+        LOCK(cs_main);
+        const auto& coins=chainman.ActiveChainstate().CoinsTip();
+        const auto current=coins.GetIssuanceAt(pindex.GetBlockHash());
+        const auto prior=pindex.pprev?coins.GetIssuanceAt(pindex.pprev->GetBlockHash()):std::nullopt;
+        if (!current || !prior || !current->StorageFollows(*prior))
+            throw JSONRPCError(RPC_INTERNAL_ERROR,"Uminta missing authenticated issuance records");
+        actual_subsidy=(current->issued.mining-prior->issued.mining)+
+            (current->issued.staking-prior->issued.staking)+(current->issued.development-prior->issued.development);
+    }
+    ret_all.pushKV("subsidy",actual_subsidy);
     ret_all.pushKV("swtotal_size", swtotal_size);
     ret_all.pushKV("swtotal_weight", swtotal_weight);
     ret_all.pushKV("swtxs", swtxs);

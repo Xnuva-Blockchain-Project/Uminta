@@ -11,6 +11,7 @@ struct HybridPolicy {
     uint32_t stake_timestamp_mask{15};
     // Candidate smoothing window, not an approved production constant.
     uint32_t retarget_intervals{16};
+    bool fixed_work_target{false}; // explicit isolated native regtest profile only
     bool Valid() const;
 };
 struct HybridCandidate {
@@ -19,6 +20,8 @@ struct HybridCandidate {
     size_t reward_tx_index;
     std::vector<CAmount> eligibility;
 };
+// Construct the exact explicit operational-regtest policy from immutable params.
+std::optional<HybridPolicy> OperationalRegtestPolicy(const Consensus::Params& params);
 // Called only after independent genesis authentication; genesis earns no credit.
 HybridHistory GenesisProofHistory(const uint256& genesis);
 std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,

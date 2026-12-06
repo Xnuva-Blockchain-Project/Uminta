@@ -11,7 +11,7 @@ namespace xnuva::founding {
 std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     const Consensus::Params& params, CBlockIndex& parent, CCoinsViewCache& view,
     const CBlock& block, std::span<const unsigned char> signature,
-    script_verify_flags flags) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+    script_verify_flags flags, bool template_only=false) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 // Strict rollback of an authenticated committed block. Recovery uses the
 // exact block and checksum-authenticated undo from the native block store.
 bool DisconnectHybridCoins(const HybridPolicy& policy, const Consensus::Params& params,

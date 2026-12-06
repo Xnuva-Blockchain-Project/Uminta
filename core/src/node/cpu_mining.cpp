@@ -4,6 +4,8 @@
 #include <chain_identity_security.h>
 #include <chainparams.h>
 #include <consensus/merkle.h>
+#include <consensus/founding_producer.h>
+#include <kernel/regtest_genesis_vector.h>
 #include <node/miner.h>
 #include <node/context.h>
 #include <net.h>
@@ -32,7 +34,7 @@ using namespace xnuva::mining;
 using namespace std::chrono_literals;
 using xnuva::consensus_pow::PoWAlgorithm;
 using Clock = std::chrono::steady_clock;
-const uint256 REGTEST_GENESIS{"ea1e2b682394b7d10fc4efcf1dc01d78abd886bd93f6809db52119e4c5af6000"};
+const uint256 REGTEST_GENESIS{xnuva::founding::regtest::BLOCK_ID};
 
 const uint256 MAIN_GENESIS{"3371d05fac15f3aa5ceb494538e736ea3b9fcb5c78613ef57c0abe3205ac44a3"};
 
@@ -44,7 +46,8 @@ bool MiningReady(NodeContext& node)
     auto& chain=*node.chainman;
     const auto type=chain.GetParams().GetChainType();
     if (type==ChainType::REGTEST)
-        return chain.GetConsensus().hashGenesisBlock==REGTEST_GENESIS;
+        return chain.GetConsensus().hashGenesisBlock==REGTEST_GENESIS &&
+            xnuva::founding::OperationalRegtestPolicy(chain.GetConsensus()).has_value();
     if (type!=ChainType::MAIN || chain.GetConsensus().hashGenesisBlock!=MAIN_GENESIS ||
         !node.args->GetBoolArg("-enablemainnetmining",false) ||
         !node.connman ||
@@ -209,7 +212,8 @@ public:
             throw std::runtime_error("local proof mismatch");
         if (stop.stop_requested() || !MiningReady(context)) return Submission::stale;
         const auto id=block.GetHash();
-        const CAmount coinbase_value=block.vtx.at(0)->GetValueOut();
+        // The mandatory developer output is not a miner wallet reward.
+        const CAmount coinbase_value=block.vtx.at(0)->vout.at(0).nValue;
         if (!chain.ProcessNewBlock(std::make_shared<const CBlock>(std::move(block)),true,true,nullptr))
             return Submission::rejected;
         LOCK(cs_main);
@@ -230,8 +234,12 @@ std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& nod
     if (!lock) return std::nullopt;
     const auto* tip=node.chainman->ActiveChain().Tip();
     if (!tip) return std::nullopt;
-    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(*tip),
-        GetBlockSubsidy(tip->nHeight+1,node.chainman->GetConsensus())};
+    const auto policy=xnuva::founding::OperationalRegtestPolicy(node.chainman->GetConsensus());
+    const auto record=node.chainman->ActiveChainstate().CoinsTip().GetIssuanceAt(tip->GetBlockHash());
+    if (!policy || !record) return std::nullopt;
+    const auto plan=xnuva::founding::PlanReward(policy->reward.limits,record->issued,tip->nHeight+1,xnuva::founding::ProofKind::Work,0);
+    if (!plan) return std::nullopt;
+    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(*tip),plan->public_amount};
 }
 
 struct CpuMiningSession::Impl {

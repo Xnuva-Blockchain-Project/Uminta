@@ -24,7 +24,7 @@ std::unique_ptr<const CChainParams> CChainParams::SigNet(const SigNetOptions&) {
 std::unique_ptr<const CChainParams> CChainParams::RegTest(const RegTestOptions&) { FoundingHold(); }
 
 // Candidate identity for an isolated development fixture; not a production network.
-std::unique_ptr<const CChainParams> CChainParams::RegTestForQualification()
+std::unique_ptr<const CChainParams> CChainParams::RegTestForQualification(bool operational)
 {
     using namespace xnuva::founding;
     std::unique_ptr<CChainParams> p(new CChainParams());
@@ -61,6 +61,14 @@ std::unique_ptr<const CChainParams> CChainParams::RegTestForQualification()
     c.enforce_BIP94 = false;
     c.nPowTargetSpacing = TARGET_BLOCK_SECONDS;
     c.nPowTargetTimespan = TARGET_BLOCK_SECONDS * RANDOMX_SEED_EPOCH_BLOCKS;
+    if (operational) {
+        // Disposable native runtime only; no approved mainnet allocation or recipient.
+        c.founding_issuance_limits = IssuanceLimits{40'000'000 * ATOMS_PER_UNIT,
+            50'000'000 * ATOMS_PER_UNIT,10'000'000 * ATOMS_PER_UNIT};
+        c.founding_development_script = {OP_2}; // fixture only; not a real wallet
+        c.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nStartTime = Consensus::BIP9Deployment::ALWAYS_ACTIVE;
+        c.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nTimeout = Consensus::BIP9Deployment::NO_TIMEOUT;
+    }
     // No inherited chainwork, assumed-valid anchors, snapshots, or seeds.
     c.nMinimumChainWork.SetNull();
     c.defaultAssumeValid.SetNull();

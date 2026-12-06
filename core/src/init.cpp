@@ -913,6 +913,12 @@ bool AppInitBasicSetup(const ArgsManager& args, std::atomic<int>& exit_status)
 bool AppInitParameterInteraction(const ArgsManager& args)
 {
     const CChainParams& chainparams = Params();
+    if (chainparams.GetConsensus().founding_issuance_limits &&
+        (chainparams.GetChainType()!=ChainType::REGTEST || !args.IsArgSet("-datadir") ||
+         args.GetBoolArg("-listen",true) || args.GetBoolArg("-networkactive",true) ||
+         args.GetIntArg("-maxconnections",125)!=0)) {
+        return InitError(Untranslated("Uminta qualification requires an explicit isolated datadir, -listen=0, -networkactive=0 and -maxconnections=0"));
+    }
     // ********************************************************* Step 2: parameter interactions
 
     // also see: InitParameterInteraction()

@@ -48,6 +48,7 @@
 #include <consensus/founding_emission.h>
 #include <consensus/founding_eligibility.h>
 #include <consensus/founding_reward.h>
+#include <consensus/founding_hybrid_coins.h>
 #include <stdexcept>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
@@ -2256,7 +2257,7 @@ int ApplyTxInUndo(Coin&& undo, CCoinsViewCache& view, const COutPoint& out)
 
 /** Undo the effects of this block (with given index) on the UTXO set represented by coins.
  *  When FAILED is returned, view is left in an indeterminate state. */
-DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view)
+DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIndex* pindex, CCoinsViewCache& view, bool interrupted_replay)
 {
     AssertLockHeld(::cs_main);
     bool fClean = true;
@@ -2267,6 +2268,11 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
         return DISCONNECT_FAILED;
     }
 
+    if (const auto policy=xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus()); policy && !interrupted_replay) {
+        if (!pindex->pprev || xnuva::founding::DeclaresStake(block.nVersion)) return DISCONNECT_FAILED;
+        return xnuva::founding::DisconnectHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,view,block,blockUndo,{})
+            ? DISCONNECT_OK : DISCONNECT_FAILED;
+    }
     if (blockUndo.vtxundo.size() + 1 != block.vtx.size()) {
         LogError("DisconnectBlock(): block and undo data inconsistent\n");
         return DISCONNECT_FAILED;
@@ -2436,13 +2442,34 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     // (its coinbase is unspendable)
     if (block_hash == params.GetConsensus().hashGenesisBlock) {
         if (!fJustCheck) {
-            if (work_policy && !view.StageIssuance({block_hash, uint256{}, 0, {}}))
-                return state.Error("Uminta conflicting genesis issuance record");
+            if (work_policy) {
+                xnuva::founding::IssuanceRecord record{block_hash,uint256{},0,{}};
+                if (xnuva::founding::OperationalRegtestPolicy(monetary_params))
+                    record.hybrid=xnuva::founding::GenesisProofHistory(block_hash);
+                if (!view.StageIssuance(record)) return state.Error("Uminta conflicting genesis issuance record");
+            }
             view.SetBestBlock(pindex->GetBlockHash());
         }
         return true;
     }
 
+    if (const auto policy=xnuva::founding::OperationalRegtestPolicy(monetary_params)) {
+        if (!pindex->pprev || lab_check || xnuva::founding::DeclaresStake(block.nVersion))
+            return state.Error("Uminta operational regtest proof framing hold");
+        CCoinsViewCache staged(&view);
+        // Merkle root is constructed by BlockAssembler for the pre-solve path.
+        auto undo=xnuva::founding::ConnectHybridCoins(*policy,monetary_params,*pindex->pprev,staged,
+            block,{},GetBlockScriptFlags(*pindex,m_chainman),fJustCheck);
+        if (!undo) return state.Error("Uminta native hybrid transition rejected or locally deferred");
+        if (fJustCheck) return true; // disposable template check never writes undo or state
+        if (!m_blockman.WriteBlockUndo(*undo,state,*pindex)) return false;
+        if (!pindex->IsValid(BLOCK_VALID_SCRIPTS)) {
+            pindex->RaiseValidity(BLOCK_VALID_SCRIPTS);
+            m_blockman.m_dirty_blockindex.insert(pindex);
+        }
+        staged.Flush();
+        return true;
+    }
     const char* script_check_reason;
     if (m_chainman.AssumedValidBlock().IsNull()) {
         script_check_reason = "assumevalid=0 (always verify)";
@@ -5066,6 +5093,10 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
         LogError("Uminta: missing or inconsistent undo during transfer recovery");
         return false;
     }
+    if (const auto policy=xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus()); policy && pindex->nHeight>0) {
+        if (!pindex->pprev || xnuva::founding::DeclaresStake(block.nVersion)) return false;
+        return xnuva::founding::ReplayHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,inputs,block,undo,{});
+    }
     std::optional<xnuva::founding::WorkRewardResult> reward;
     if (m_chainman.GetConsensus().founding_issuance_limits && pindex->nHeight > 0) {
         const auto policy = FoundingWorkPolicy(m_chainman.GetConsensus());
@@ -5148,7 +5179,7 @@ bool Chainstate::ReplayBlocks()
                 if (pindexOld->nHeight % 10'000 == 0) {
                     LogInfo("Rolling back %s (%i)", pindexOld->GetBlockHash().ToString(), pindexOld->nHeight);
                 }
-                DisconnectResult res = DisconnectBlock(block, pindexOld, cache);
+                DisconnectResult res = DisconnectBlock(block, pindexOld, cache, /*interrupted_replay=*/true);
                 if (res == DISCONNECT_FAILED) {
                     LogError("RollbackBlock(): DisconnectBlock failed at %d, hash=%s\n", pindexOld->nHeight, pindexOld->GetBlockHash().ToString());
                     return false;

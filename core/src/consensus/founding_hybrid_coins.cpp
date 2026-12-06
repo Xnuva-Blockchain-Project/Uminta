@@ -95,7 +95,7 @@ std::optional<Provenance> RecoverProvenance(const HybridPolicy& policy,
 
 std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     const Consensus::Params& params,CBlockIndex& parent,CCoinsViewCache& view,
-    const CBlock& block,std::span<const unsigned char> signature,script_verify_flags flags)
+    const CBlock& block,std::span<const unsigned char> signature,script_verify_flags flags,bool template_only)
 {
     AssertLockHeld(cs_main);
     if (parent.nHeight<0 || parent.nHeight==std::numeric_limits<int>::max() ||
@@ -184,6 +184,16 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
             AddCoins(staged,tx,height,false,transfer->outputs);
         }
         undo.vtxundo.push_back(std::move(txundo));
+    }
+    if (template_only) {
+        // Pre-solve work template check: NEVER stage a proof record or flush
+        // unmined UTXOs. Real connection always authenticates RandomX below.
+        if (stake || !signature.empty()) return {};
+        const auto issuance=view.GetIssuanceAt(parent.GetBlockHash());
+        if (!issuance || !issuance->hybrid.Tracked()) return {};
+        const auto bits=NextHybridBits(policy,*issuance,HybridProof::Work);
+        if (!bits || block.nBits!=*bits || !AccountWorkBlock(policy.reward,*issuance,block,height,undo)) return {};
+        return undo;
     }
     const auto verified=CheckHybridCandidate(policy,params,parent,view,block,undo,signature);
     if (!verified || !staged.StageIssuance(verified->record)) return {};
