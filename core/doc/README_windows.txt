@@ -1,11 +1,5 @@
-Aurzola Core — experimental development software
+Uminta Core — development software, not approved for production.
 
-Aurzola (AUZV) continues the Europa (ERA) blockchain.
-Windows binaries and installers require independent qualification.
+Uminta is an independent blockchain under development. No Windows installer or executable is currently approved for production use.
 
-If testing an independently built and verified Windows package, run aurzola-qt.exe
-in an isolated environment. Mainnet mining remains disabled. Retain original
-Europa installations and verified offline wallet backups.
-
-See https://github.com/Xnuva-Blockchain-Project/Aurzola for project status.
-Do not use development builds to store or transfer funds.
+See https://github.com/Xnuva-Blockchain-Project/Uminta and the repository installation guide. Use isolated development data only; never overwrite existing wallets.

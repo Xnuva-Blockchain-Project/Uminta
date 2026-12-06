@@ -122,7 +122,7 @@ static bool ParseArgs(NodeContext& node, int argc, char* argv[])
     // Error out when loose non-argument tokens are encountered on command line
     for (int i = 1; i < argc; i++) {
         if (!IsSwitchChar(argv[i][0])) {
-            return InitError(Untranslated(strprintf("Command line contains unexpected token '%s', see aurzolad -h for a list of options.", argv[i])));
+            return InitError(Untranslated(strprintf("Command line contains unexpected token '%s', see umintad -h for a list of options.", argv[i])));
         }
     }
     return true;
@@ -143,12 +143,12 @@ static bool ProcessInitCommands(interfaces::Init& init, ArgsManager& args)
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "The " CLIENT_NAME " daemon (aurzolad) is a headless program that connects to the Aurzola network to validate and relay transactions and blocks, as well as relaying addresses.\n\n"
-                "It provides the backbone of the Aurzola network and its RPC, REST and ZMQ services can provide various transaction, block and address-related services.\n\n"
+                "The " CLIENT_NAME " daemon (umintad) is a headless program that connects to the Uminta network to validate and relay transactions and blocks, as well as relaying addresses.\n\n"
+                "It provides the backbone of the Uminta network and its RPC, REST and ZMQ services can provide various transaction, block and address-related services.\n\n"
                 "There is an optional wallet component which provides transaction services.\n\n"
                 "It can be used in a headless environment or as part of a server setup.\n"
                 "\n"
-                "Usage: aurzolad [options]\n"
+                "Usage: umintad [options]\n"
                 "\n";
             strUsage += args.GetHelpMessage();
         }

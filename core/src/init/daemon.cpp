@@ -18,7 +18,7 @@ using node::NodeContext;
 
 namespace init {
 namespace {
-const char* EXE_NAME = "aurzolad";
+const char* EXE_NAME = "umintad";
 
 class DaemonInit : public interfaces::Init
 {

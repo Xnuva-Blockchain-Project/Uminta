@@ -16,7 +16,7 @@
 
 namespace init {
 namespace {
-const char* EXE_NAME = "aurzola-qt";
+const char* EXE_NAME = "uminta-qt";
 
 class MonolithicGuiInit : public interfaces::Init
 {

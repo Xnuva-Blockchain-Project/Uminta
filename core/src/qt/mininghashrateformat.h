@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#ifndef AURZOLA_QT_MININGHASHRATEFORMAT_H
-#define AURZOLA_QT_MININGHASHRATEFORMAT_H
+#ifndef XNUVA_QT_MININGHASHRATEFORMAT_H
+#define XNUVA_QT_MININGHASHRATEFORMAT_H
 
 #include <QCoreApplication>
 #include <QString>
@@ -26,4 +26,4 @@ inline QString FormatMiningHashrate(double rate)
     }
     return QCoreApplication::translate("CpuMiningPage", "%1 H/s").arg(rate, 0, 'f', 1);
 }
-#endif // AURZOLA_QT_MININGHASHRATEFORMAT_H
+#endif // XNUVA_QT_MININGHASHRATEFORMAT_H

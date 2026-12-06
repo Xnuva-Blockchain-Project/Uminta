@@ -13,7 +13,7 @@
 - (NSString *)__bundleIdentifier
 {
     if (self == [NSBundle mainBundle]) {
-        return @"org.xnuva.aurzola";
+        return @"org.xnuva.uminta";
     } else {
         return [self __bundleIdentifier];
     }

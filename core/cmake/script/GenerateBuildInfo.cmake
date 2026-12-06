@@ -28,7 +28,7 @@ else()
   set(WORKING_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 endif()
 
-# Aurzola release identity is declared in CMakeLists.txt.
+# Uminta release identity is declared in CMakeLists.txt.
 # Git supplies build provenance, not the release version.
 
 set(GIT_COMMIT)
