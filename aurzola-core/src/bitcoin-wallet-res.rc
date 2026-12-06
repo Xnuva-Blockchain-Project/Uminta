@@ -15,13 +15,13 @@ BEGIN
         BLOCK "040904E4" // U.S. English - multilingual (hex)
         BEGIN
             VALUE "CompanyName",        CLIENT_NAME " project"
-            VALUE "FileDescription",    "aurzola-wallet (CLI tool for " CLIENT_NAME " wallets)"
+            VALUE "FileDescription",    "uminta-wallet (CLI tool for " CLIENT_NAME " wallets)"
             VALUE "FileVersion",        CLIENT_VERSION_STRING
-            VALUE "InternalName",       "aurzola-wallet"
+            VALUE "InternalName",       "uminta-wallet"
             VALUE "LegalCopyright",     COPYRIGHT_STR
             VALUE "LegalTrademarks1",   "Distributed under the MIT software license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php."
-            VALUE "OriginalFilename",   "aurzola-wallet.exe"
-            VALUE "ProductName",        "aurzola-wallet"
+            VALUE "OriginalFilename",   "uminta-wallet.exe"
+            VALUE "ProductName",        "uminta-wallet"
             VALUE "ProductVersion",     CLIENT_VERSION_STRING
         END
     END

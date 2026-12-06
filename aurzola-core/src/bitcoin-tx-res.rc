@@ -15,13 +15,13 @@ BEGIN
         BLOCK "040904E4" // U.S. English - multilingual (hex)
         BEGIN
             VALUE "CompanyName",        CLIENT_NAME " project"
-            VALUE "FileDescription",    "aurzola-tx (CLI Aurzola transaction editor utility)"
+            VALUE "FileDescription",    "uminta-tx (CLI Uminta transaction editor utility)"
             VALUE "FileVersion",        CLIENT_VERSION_STRING
-            VALUE "InternalName",       "aurzola-tx"
+            VALUE "InternalName",       "uminta-tx"
             VALUE "LegalCopyright",     COPYRIGHT_STR
             VALUE "LegalTrademarks1",   "Distributed under the MIT software license, see the accompanying file COPYING or http://www.opensource.org/licenses/mit-license.php."
-            VALUE "OriginalFilename",   "aurzola-tx.exe"
-            VALUE "ProductName",        "aurzola-tx"
+            VALUE "OriginalFilename",   "uminta-tx.exe"
+            VALUE "ProductName",        "uminta-tx"
             VALUE "ProductVersion",     CLIENT_VERSION_STRING
         END
     END
