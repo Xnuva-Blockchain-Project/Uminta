@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-06",
+  "source": "operator terminal log Pasted text(20261206-201535).txt",
+  "source_commit": "f8a1956f62a04b98e78528e45d8a49cdceed82cd",
+  "result": "PASS",
+  "target": "xnuva_founding_hybrid_delta",
+  "flags": {
+    "ENABLE_IPC": true,
+    "XNUVA_NATIVE_CPU_MINING": true,
+    "XNUVA_ENABLE_RANDOMX": true,
+    "XNUVA_ENABLE_QUANTUMSHIELD": true,
+    "ENABLE_WALLET": true,
+    "BUILD_GUI": true,
+    "BUILD_TESTS": true
+  },
+  "module_imports": 9,
+  "output": "PASS: native hybrid coin connection, exact serialized undo, strict rollback, idempotent replay, signed stake and RandomX work",
+  "database": "/home/lupus/uminta-hybrid-u05c1.DO06IH/chainstate",
+  "limits": [
+    "isolated native cache transition, not live Chainstate::ConnectBlock admission",
+    "synthetic historical prefix",
+    "no real interrupted process recovery, network fork selection or wallet producer runtime",
+    "Quantum Shield compiled, consensus enforcement not qualified"
+  ]
+}
