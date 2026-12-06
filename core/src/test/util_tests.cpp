@@ -923,10 +923,10 @@ BOOST_AUTO_TEST_CASE(test_FormatParagraph)
     BOOST_CHECK_EQUAL(FormatParagraph("Testing that normal newlines do not get indented.\nLike here.", 79), "Testing that normal newlines do not get indented.\nLike here.");
 }
 
-BOOST_AUTO_TEST_CASE(test_DenzuvePublicVersion)
+BOOST_AUTO_TEST_CASE(test_PublicVersion)
 {
     const std::string version = FormatFullVersion();
-    const std::string prefix = "v" AURZOLA_RELEASE_VERSION "+";
+    const std::string prefix = "v" XNUVA_RELEASE_VERSION "+";
 
     BOOST_CHECK_EQUAL(version.find(prefix), 0U);
     BOOST_CHECK_GT(version.size(), prefix.size());

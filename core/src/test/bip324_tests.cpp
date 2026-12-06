@@ -21,7 +21,7 @@
 
 struct BIP324Test : BasicTestingSetup {
     // Original Bitcoin BIP324 reference-vector context.
-    // This is not a Denzuve network parameter.
+    // This is a protocol test vector, not a native network parameter.
     static constexpr std::array<unsigned char, 4>
         REFERENCE_MAGIC{0xf9, 0xbe, 0xb4, 0xd9};
 

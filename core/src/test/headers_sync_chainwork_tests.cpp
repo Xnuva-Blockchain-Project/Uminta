@@ -172,7 +172,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
 
     if (prev_hash != genesis.GetHash()) {
         throw std::runtime_error(
-            "Denzuve header fixture requires genesis anchor");
+            "Native header fixture requires genesis anchor");
     }
 
     xnuva::consensus_pow::RandomXSeedTracker tracker;
@@ -189,7 +189,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
     uint64_t total_attempts{0};
     size_t seed_initialisations{0};
 
-    std::osyncstream(std::cout) << "DENZUVE_HEADERS_BEGIN"
+    std::osyncstream(std::cout) << "XNUVA_HEADERS_BEGIN"
               << " count=" << count
               << " merkle=" << merkle_root.GetHex()
               << std::endl;
@@ -206,7 +206,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
 
         if (!context) {
             throw std::runtime_error(
-                "Denzuve header fixture lacks contextual PoW");
+                "Native header fixture lacks contextual PoW");
         }
 
         if (context->algorithm ==
@@ -214,7 +214,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
 
             if (!context->seed) {
                 throw std::runtime_error(
-                    "Denzuve header fixture lacks RandomX seed");
+                    "Native header fixture lacks RandomX seed");
             }
 
             if (!hasher || active_seed != context->seed) {
@@ -268,7 +268,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
 
         if (!solved) {
             throw std::runtime_error(
-                "Denzuve header fixture nonce search exhausted");
+                "Native header fixture nonce search exhausted");
         }
 
         prev_hash = next_header.GetHash();
@@ -278,7 +278,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
                 prev_hash,
                 consensus)) {
             throw std::runtime_error(
-                "Denzuve header fixture seed advancement failed");
+                "Native header fixture seed advancement failed");
         }
 
         ++generated;
@@ -289,7 +289,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
                     std::chrono::steady_clock::now() -
                     generation_start).count()};
 
-            std::osyncstream(std::cout) << "DENZUVE_HEADERS_PROGRESS"
+            std::osyncstream(std::cout) << "XNUVA_HEADERS_PROGRESS"
                       << " merkle=" << merkle_root.GetHex()
                       << " generated=" << generated
                       << " total=" << count
@@ -301,7 +301,7 @@ std::vector<CBlockHeader> HeadersGeneratorSetup::GenerateHeaders(
         }
     }
 
-    std::osyncstream(std::cout) << "DENZUVE_HEADERS_COMPLETE"
+    std::osyncstream(std::cout) << "XNUVA_HEADERS_COMPLETE"
               << " merkle=" << merkle_root.GetHex()
               << " generated=" << generated
               << " attempts=" << total_attempts
@@ -329,7 +329,7 @@ BOOST_AUTO_TEST_CASE(sneaky_redownload)
     const auto& first_chain{FirstChain()};
     const auto& second_chain{SecondChain()};
 
-    std::cout << "DENZUVE_HEADERS_VALIDATION_BEGIN"
+    std::cout << "XNUVA_HEADERS_VALIDATION_BEGIN"
               << std::endl;
 
     // Feed the first chain to HeadersSyncState, by delivering 1 header

@@ -60,11 +60,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>These are your Aurzola addresses for sending payments. Always check the amount and the receiving address before sending coins.</source>
+        <source>These are your Uminta addresses for sending payments. Always check the amount and the receiving address before sending coins.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>These are your Aurzola addresses for receiving payments. Use the &apos;Create new receiving address&apos; button in the receive tab to create new addresses.
+        <source>These are your Uminta addresses for receiving payments. Use the &apos;Create new receiving address&apos; button in the receive tab to create new addresses.
 Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -302,7 +302,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Send coins to a Aurzola address</source>
+        <source>Send coins to an Uminta address</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -310,7 +310,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Request payments (generates QR codes and aurzola: URIs)</source>
+        <source>Request payments (generates QR codes and uminta: URIs)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -386,7 +386,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Sign messages with your Aurzola addresses to prove you own them</source>
+        <source>Sign messages with your Uminta addresses to prove you own them</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -394,7 +394,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Verify messages to ensure they were signed with specified Aurzola addresses</source>
+        <source>Verify messages to ensure they were signed with specified Uminta addresses</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -442,7 +442,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Open a aurzola: URI</source>
+        <source>Open an uminta: URI</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -500,7 +500,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Show the %1 help message to get a list with possible Aurzola command-line options</source>
+        <source>Show the %1 help message to get a list with possible Uminta command-line options</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -609,7 +609,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message numerus="yes">
-        <source>%n active connection(s) to Aurzola network.</source>
+        <source>%n active connection(s) to Uminta network.</source>
         <extracomment>A substring of the tooltip.</extracomment>
         <translation type="unfinished">
             <numerusform></numerusform>
@@ -1044,7 +1044,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The entered address &quot;%1&quot; is not a valid Aurzola address.</source>
+        <source>The entered address &quot;%1&quot; is not a valid Uminta address.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1194,7 +1194,7 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         </translation>
     </message>
     <message>
-        <source>%1 will download and store a copy of the Aurzola blockchain.</source>
+        <source>%1 will download and store a copy of the Uminta blockchain.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1297,11 +1297,11 @@ The migration process will create a backup of the wallet before migrating. This 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Recent transactions may not yet be visible, and therefore your wallet&apos;s balance might be incorrect. This information will be correct once your wallet has finished synchronizing with the Aurzola network, as detailed below.</source>
+        <source>Recent transactions may not yet be visible, and therefore your wallet&apos;s balance might be incorrect. This information will be correct once your wallet has finished synchronizing with the Uminta network, as detailed below.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Attempting to spend Aurzola coins that are affected by not-yet-displayed transactions will not be accepted by the network.</source>
+        <source>Attempting to spend Uminta coins that are affected by not-yet-displayed transactions will not be accepted by the network.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1356,7 +1356,7 @@ The migration process will create a backup of the wallet before migrating. This 
 <context>
     <name>OpenURIDialog</name>
     <message>
-        <source>Open Aurzola URI</source>
+        <source>Open Uminta URI</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1521,7 +1521,7 @@ The migration process will create a backup of the wallet before migrating. This 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Automatically open the Aurzola client port on the router. This only works when your router supports PCP or NAT-PMP and it is enabled. The external port could be random.</source>
+        <source>Automatically open the Uminta client port on the router. This only works when your router supports PCP or NAT-PMP and it is enabled. The external port could be random.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1537,7 +1537,7 @@ The migration process will create a backup of the wallet before migrating. This 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Connect to the Aurzola network through a SOCKS5 proxy.</source>
+        <source>Connect to the Uminta network through a SOCKS5 proxy.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1581,7 +1581,7 @@ The migration process will create a backup of the wallet before migrating. This 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Connect to the Aurzola network through a separate SOCKS5 proxy for Tor onion services.</source>
+        <source>Connect to the Uminta network through a separate SOCKS5 proxy for Tor onion services.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1762,7 +1762,7 @@ The migration process will create a backup of the wallet before migrating. This 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The displayed information may be out of date. Your wallet automatically synchronizes with the Aurzola network after a connection is established, but this process has not completed yet.</source>
+        <source>The displayed information may be out of date. Your wallet automatically synchronizes with the Uminta network after a connection is established, but this process has not completed yet.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1953,7 +1953,7 @@ The migration process will create a backup of the wallet before migrating. This 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Cannot start aurzola: click-to-pay handler</source>
+        <source>Cannot start uminta: click-to-pay handler</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1961,7 +1961,7 @@ The migration process will create a backup of the wallet before migrating. This 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Payment URIs must not contain &apos;//&apos;. Use &apos;aurzola:&apos; or the legacy &apos;europa:&apos; scheme instead.</source>
+        <source>Payment URIs must not contain &apos;//&apos;. Use &apos;uminta:&apos; instead.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -1971,7 +1971,7 @@ If you are receiving this error you should request the merchant provide a BIP21 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>URI cannot be parsed! This can be caused by an invalid Aurzola address or malformed URI parameters.</source>
+        <source>URI cannot be parsed! This can be caused by an invalid Uminta address or malformed URI parameters.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2067,7 +2067,7 @@ If you are receiving this error you should request the merchant provide a BIP21 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Enter a Aurzola address (e.g. %1)</source>
+        <source>Enter an Uminta address (e.g. %1)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2348,7 +2348,7 @@ If you are receiving this error you should request the merchant provide a BIP21 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Network addresses that your Aurzola node is currently using to communicate with other nodes.</source>
+        <source>Network addresses that your Uminta node is currently using to communicate with other nodes.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2826,7 +2826,7 @@ For more information on using this console, type %6.
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>An optional message to attach to the payment request, which will be displayed when the request is opened. Note: The message will not be sent with the payment over the Aurzola network.</source>
+        <source>An optional message to attach to the payment request, which will be displayed when the request is opened. Note: The message will not be sent with the payment over the Uminta network.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3141,7 +3141,7 @@ For more information on using this console, type %6.
     <message>
         <source>Specify a custom fee per kB (1,000 bytes) of the transaction&apos;s virtual size.
 
-Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 Principes per kvB&quot; for a transaction size of 500 virtual bytes (half of 1 kvB) would ultimately yield a fee of only 50 Principes.</source>
+Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 Prince per kvB&quot; for a transaction size of 500 virtual bytes (half of 1 kvB) would ultimately yield a fee of only 50 Prince.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3149,7 +3149,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>When there is less transaction volume than space in the blocks, miners as well as relaying nodes may enforce a minimum fee. Paying only this minimum fee is just fine, but be aware that this can result in a never confirming transaction once there is more demand for Aurzola transactions than the network can process.</source>
+        <source>When there is less transaction volume than space in the blocks, miners as well as relaying nodes may enforce a minimum fee. Paying only this minimum fee is just fine, but be aware that this can result in a never confirming transaction once there is more demand for Uminta transactions than the network can process.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3405,7 +3405,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         </translation>
     </message>
     <message>
-        <source>Warning: Invalid Aurzola address</source>
+        <source>Warning: Invalid Uminta address</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3432,7 +3432,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The Aurzola address to send the payment to</source>
+        <source>The Uminta address to send the payment to</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3472,7 +3472,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The fee will be deducted from the amount being sent. The recipient will receive fewer Aurzola coins than you enter in the amount field. If multiple recipients are selected, the fee is split equally.</source>
+        <source>The fee will be deducted from the amount being sent. The recipient will receive fewer Uminta coins than you enter in the amount field. If multiple recipients are selected, the fee is split equally.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3488,7 +3488,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>A message that was attached to the aurzola: URI which will be stored with the transaction for your reference. Note: This message will not be sent over the Aurzola network.</source>
+        <source>A message that was attached to the uminta: URI which will be stored with the transaction for your reference. Note: This message will not be sent over the Uminta network.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -3525,11 +3525,11 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>You can sign messages/agreements with your legacy (P2PKH) addresses to prove you can receive Aurzola coins sent to them. Be careful not to sign anything vague or random, as phishing attacks may try to trick you into signing your identity over to them. Only sign fully-detailed statements you agree to.</source>
+        <source>You can sign messages/agreements with your legacy (P2PKH) addresses to prove you can receive Uminta coins sent to them. Be careful not to sign anything vague or random, as phishing attacks may try to trick you into signing your identity over to them. Only sign fully-detailed statements you agree to.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The Aurzola address to sign the message with</source>
+        <source>The Uminta address to sign the message with</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3565,7 +3565,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Sign the message to prove you own this Aurzola address</source>
+        <source>Sign the message to prove you own this Uminta address</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3589,7 +3589,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The Aurzola address the message was signed with</source>
+        <source>The Uminta address the message was signed with</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -3601,7 +3601,7 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Verify the message to ensure it was signed with the specified Aurzola address</source>
+        <source>Verify the message to ensure it was signed with the specified Uminta address</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4545,7 +4545,7 @@ Unable to restore backup of wallet.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Error: Dumpfile version is not supported. This version of aurzola-wallet only supports version 1 dumpfiles. Got dumpfile with version %s</source>
+        <source>Error: Dumpfile version is not supported. This version of uminta-wallet only supports version 1 dumpfiles. Got dumpfile with version %s</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

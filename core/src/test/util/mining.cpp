@@ -178,7 +178,7 @@ std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const
 
         if (!context) {
             throw std::runtime_error(
-                "Denzuve offline fixture lacks contextual PoW");
+                "Native offline fixture lacks contextual PoW");
         }
 
         if (context->algorithm ==
@@ -186,7 +186,7 @@ std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const
 
             if (!context->seed) {
                 throw std::runtime_error(
-                    "Denzuve offline fixture lacks RandomX seed");
+                    "Native offline fixture lacks RandomX seed");
             }
 
             if (!hasher || active_seed != context->seed) {
@@ -236,7 +236,7 @@ std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const
 
         if (!solved) {
             throw std::runtime_error(
-                "Denzuve offline fixture nonce search exhausted");
+                "Native offline fixture nonce search exhausted");
         }
 
         if (!tracker.RecordVerifiedHeader(
@@ -244,7 +244,7 @@ std::vector<std::shared_ptr<CBlock>> CreateBlockChain(size_t total_height, const
                 block.GetHash(),
                 consensus)) {
             throw std::runtime_error(
-                "Denzuve offline fixture ancestry advancement failed");
+                "Native offline fixture ancestry advancement failed");
         }
     }
     return ret;
