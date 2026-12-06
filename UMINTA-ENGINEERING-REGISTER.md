@@ -3,6 +3,10 @@ Date: 2026-12-06. Status: founding development, NOT a release or a runnable Umin
 
 ## Binding founding decisions
 - Genesis message and founding motto (exact ASCII text, including punctuation): `E pluribus unum`. Latin only, without an English translation or a trailing period in the genesis transaction. Approved 2026-12-06; embed these exact bytes during U02.
+- Zero-value genesis; no unrestricted premine. First spendable issuance must originate in valid subsidy or authenticated migration claims.
+- Target average block spacing: 120 seconds; adaptive difficulty separately for PoW and PoS. Independent network identifiers, address prefixes, ports and data directories. No scheduled activation forks for mandatory founding features.
+- Selective staking: only public mining and staking subsidies originate eligible value, transferable subject to conservation; swaps, restitution, development outputs and inactive reserves originate no staking eligibility.
+- Development funding: exactly 1% of new ordinary mining and staking subsidy (integer rounding to be specified), included within the lifetime cap; no levy on fees, claims or existing balances. Approved 2026-12-06; supersedes 5% proposal.
 - One independent new blockchain, one native client, one principal branch (main).
 - 100,000,000 UMTA maximum lifetime issuance, including all ordinary issuance and conditional claims; 100,000,000 Prince per UMTA.
 - Unclaimed swap and restitution allowances remain inactive indefinitely, never transferable, stakable, redistributed or available to developers. No unconditional reserve premine.
@@ -12,7 +16,7 @@ Date: 2026-12-06. Status: founding development, NOT a release or a runnable Umin
 - 72-hour T620 candidate target, not release assurance. Golden Standard: real-network block acceptance, wallet credit, treasury integration, restart recovery, 24–48 h sustained operation.
 
 ## Recommended design defaults (not final consensus activation)
-Provisional budgets: ordinary swaps 50m, historical restitution 10m, public mining 30m, public staking 8m, development 2m UMTA. Reconcile liabilities before locking allocation or ratios. Development: 5% of new ordinary issuance only, no fee levy; use deterministic integer rounding. Selective staking: public mining and staking subsidies originate eligible value; transfer eligibility conservatively; no original eligibility for swaps, restitution or development. Fees-first attribution, burns do not restore issuance allowance, and unclaimed scheduled subsidy does not replenish schedule. Verify hybrid liveness, fee eligibility conservation, chain selection and after-emission security. Proposed 120-second average spacing, 80/20 proof mix and 20-year declining issuance remain design choices, not validated consensus constants. No production claim verifier or reserve recipient until independently audited.
+Provisional budgets: ordinary swaps 50m, historical restitution 10m, total ordinary issuance 40m UMTA. At 1% development funding, the maximum development allocation is 400,000 UMTA (subject to rounding and actual issuance); 39.6m remains for public mining and staking combined. Previous individual mining/staking budgets are superseded; their revised split remains open. Reconcile liabilities before locking allocation or ratios. Fees-first attribution, burns do not restore issuance allowance, and unclaimed scheduled subsidy does not replenish schedule. Verify hybrid liveness, fee eligibility conservation, chain selection and after-emission security. The approved 120-second target is not yet a validated consensus constant. The proposed 80/20 proof mix and 20-year declining issuance remain open design choices. No production claim verifier or reserve recipient until independently audited.
 
 ## Immutable donor baseline
 | Donor | Commit | Observed evidence / integration boundary |

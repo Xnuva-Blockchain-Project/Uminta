@@ -12,6 +12,9 @@ inline constexpr std::int64_t MAX_LIFETIME_ATOMS = MAX_LIFETIME_UNITS * ATOMS_PE
 static_assert(MAX_LIFETIME_ATOMS == 10'000'000'000'000'000LL);
 // Inactive reserve allowances are not UTXOs and must not originate stake weight.
 // Actual enforcement and per-category limits belong to the native issuance ledger.
+inline constexpr std::int64_t DEVELOPMENT_SUBSIDY_NUMERATOR = 1;
+inline constexpr std::int64_t DEVELOPMENT_SUBSIDY_DENOMINATOR = 100;
+static_assert(DEVELOPMENT_SUBSIDY_NUMERATOR < DEVELOPMENT_SUBSIDY_DENOMINATOR);
 inline constexpr bool UNCLAIMED_RESERVES_SPENDABLE = false;
 inline constexpr bool UNCLAIMED_RESERVES_STAKABLE = false;
 inline constexpr bool UNCLAIMED_RESERVES_REDISTRIBUTABLE = false;
