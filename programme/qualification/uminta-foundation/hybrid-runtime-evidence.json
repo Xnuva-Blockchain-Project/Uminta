@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-06",
+  "source": "operator terminal output supplied in conversation",
+  "daemon_commit": "b247044e604e3c66e44db6f60040ec470442c301",
+  "cli_and_runner_commit": "6e601cc31f41f88e4ba3e7f6a55180f739ed8776",
+  "result": "PASS",
+  "evidence_directory": "/home/lupus/uminta-hybrid-runtime-u06.mAUtNp",
+  "outputs": [
+    "PASS: preserved 512-block bootstrap and exact recorded tip",
+    "PASS: native signed stake, unchanged principal, reward and zero computational work credit",
+    "PASS: actual mature hybrid chain, signed stake admission, RandomX continuation, rollback/reconsider and persisted indexed commitment"
+  ],
+  "scope": "Explicit isolated native regtest. 512 actual RandomX blocks, classical P2PK test-key stake at 513, work at 514, header-only and altered-signature rejection checks, principal restoration, orderly restart and direct/indexed MuHash comparison.",
+  "limitations": [
+    "Individual evidence files remain operator-side; only supplied terminal output reviewed",
+    "Isolated active-parent admission and provisional fork-choice policy, not full network hybrid qualification",
+    "Altered-signature test confirmed no tip advance; not exhaustive malformed-proof testing",
+    "Classical fixture key, not production wallet-controlled or Quantum Shield staking",
+    "No crash recovery, production parameters or sustained T620 qualification"
+  ]
+}
