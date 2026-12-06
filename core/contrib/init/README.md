@@ -1,12 +1,12 @@
-Sample configuration files for:
-```
-systemd: bitcoind.service
-Upstart: bitcoind.conf
-OpenRC:  bitcoind.openrc
-         bitcoind.openrcconf
-CentOS:  bitcoind.init
-macOS:   org.bitcoin.bitcoind.plist
-```
-have been made available to assist packagers in creating node packages here.
+# Native service packaging — development status
 
-See [doc/init.md](../../doc/init.md) for more information.
+Uminta's native network startup remains held. No production service definition is supported yet.
+
+Old donor configurations and service definitions are retained under
+[historical deployment evidence](../../../programme/legacy-evidence/donor-deployment/).
+Do not install or run them as Uminta. Upstream service templates in this
+directory are technical references only, not approved Uminta deployments.
+
+See the [current installation guide](../../../INSTALL) for isolated build
+qualification. Production service templates will be qualified with independent
+network, wallet, mining and restart/recovery tests.

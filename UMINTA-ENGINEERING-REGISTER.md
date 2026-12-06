@@ -103,5 +103,11 @@ Provisional budgets: ordinary swaps 50m, historical restitution 10m, total ordin
 - Replaced misleading donor README, install, security and documentation landing pages in core/; updated localisation identity and contribution guidance. Retained upstream attribution and technical reference material, with explicit distinction from Uminta operating instructions.
 - Corrected the stale statement that the active native client preserves an existing blockchain. Uminta starts independently; the verified offline regtest genesis is not a production genesis. No code, network, mining or feature flags changed.
 
+## U02n–U02p — active presentation and deployment audit
+- Reviewed all 19 tracked native Qt form files. Corrected 12 forms containing donor labels, amounts, links or stale icon reference (221a99ab6d8b87f38d286e6340ad36416aa4a781).
+- Corrected observed packaging template names and metadata, generated documentation logo and project name, config-reference tool, localisation integration guide and PID documentation (9cc410688b3df3024e388b90c16c97bd3e431770). Windows/macOS packaging remains unqualified; no installer enabled.
+- Moved three donor deployment entries intact to programme/legacy-evidence/donor-deployment; no new live services authorised. Inherited generic upstream templates remain technical references.
+- Remaining donor identifiers in consensus compatibility, localised inventories and unused graphical/test resources must be reviewed against all consumers before relocation or regeneration. Full source-content and native build qualification outstanding; no mining configuration or consensus rules changed.
+
 ## Safety hold
 Imported source retains other legacy consensus consumers, tests and packaging. Native chain factories now fail closed and recognise no legacy network magic; do not run or publish it as Uminta. The hold is a development safety guard, not an acceptable production build. No genesis, production compilation, or successful Uminta runtime has been established. Inherited Actions were reportedly disabled during import; repository-level settings could not be independently read through the connector. Leave them disabled until the consolidated workflow is ready.
