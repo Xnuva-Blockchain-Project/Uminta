@@ -1,0 +1,21 @@
+{
+    "schema_version": 1,
+    "project_id": "uminta",
+    "project_name": "Uminta",
+    "application_name": "Uminta Core",
+    "organisation": "XNUVA Blockchain Project",
+    "ticker": "UMTA",
+    "base_unit_singular": "Prince",
+    "base_unit_plural": "Princes",
+    "executables": {
+        "launcher": "uminta",
+        "daemon": "umintad",
+        "cli": "uminta-cli",
+        "gui": "uminta-qt",
+        "wallet": "uminta-wallet",
+        "transaction": "uminta-tx",
+        "utility": "uminta-util"
+    },
+    "payment_uri_label": "uminta:",
+    "fallback_language": "en"
+}

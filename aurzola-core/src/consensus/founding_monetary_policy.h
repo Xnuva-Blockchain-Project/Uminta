@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT
+// Founding policy constants; not yet wired into native consensus.
+#ifndef XNUVA_CONSENSUS_FOUNDING_MONETARY_POLICY_H
+#define XNUVA_CONSENSUS_FOUNDING_MONETARY_POLICY_H
+#include <cstdint>
+#include <limits>
+namespace xnuva::founding {
+inline constexpr std::int64_t ATOMS_PER_UNIT = 100'000'000;
+inline constexpr std::int64_t MAX_LIFETIME_UNITS = 100'000'000;
+static_assert(MAX_LIFETIME_UNITS <= std::numeric_limits<std::int64_t>::max() / ATOMS_PER_UNIT);
+inline constexpr std::int64_t MAX_LIFETIME_ATOMS = MAX_LIFETIME_UNITS * ATOMS_PER_UNIT;
+static_assert(MAX_LIFETIME_ATOMS == 10'000'000'000'000'000LL);
+// Inactive reserve allowances are not UTXOs and must not originate stake weight.
+// Actual enforcement and per-category limits belong to the native issuance ledger.
+inline constexpr bool UNCLAIMED_RESERVES_SPENDABLE = false;
+inline constexpr bool UNCLAIMED_RESERVES_STAKABLE = false;
+inline constexpr bool UNCLAIMED_RESERVES_REDISTRIBUTABLE = false;
+}
+#endif

@@ -1,0 +1,37 @@
+# Uminta Profundus — authoritative engineering register
+Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
+
+## Binding founding decisions
+- One independent new blockchain, one native client, one principal branch (main).
+- 100,000,000 UMTA maximum lifetime issuance, including all ordinary issuance and conditional claims; 100,000,000 Prince per UMTA.
+- Unclaimed swap and restitution allowances remain inactive indefinitely, never transferable, stakable, redistributed or available to developers. No unconditional reserve premine.
+- Six voluntary legacy migration paths; preserve recognised Numoneta restitution obligations and prevent double payment.
+- RandomX CPU mining, native mining UI, hybrid PoW/PoS and Quantum Shield consensus enforcement from inception; stake participation requires valid eligible mature stake.
+- Preserve every legacy network and repository; no legacy deployment or shutdown.
+- 72-hour T620 candidate target, not release assurance. Golden Standard: real-network block acceptance, wallet credit, treasury integration, restart recovery, 24–48 h sustained operation.
+
+## Recommended design defaults (not final consensus activation)
+Provisional budgets: ordinary swaps 50m, historical restitution 10m, public mining 30m, public staking 8m, development 2m UMTA. Reconcile liabilities before locking allocation or ratios. Development: 5% of new ordinary issuance only, no fee levy; use deterministic integer rounding. Selective staking: public mining and staking subsidies originate eligible value; transfer eligibility conservatively; no original eligibility for swaps, restitution or development. Fees-first attribution, burns do not restore issuance allowance, and unclaimed scheduled subsidy does not replenish schedule. Verify hybrid liveness, fee eligibility conservation, chain selection and after-emission security. Proposed 120-second average spacing, 80/20 proof mix and 20-year declining issuance remain design choices, not validated consensus constants. No production claim verifier or reserve recipient until independently audited.
+
+## Immutable donor baseline
+| Donor | Commit | Observed evidence / integration boundary |
+|---|---|---|
+| Aurzola | 20fb6063a59fafa989847276bceb522b8d6c82af | Campaign evidence, integrated core smoke and GUI qualification successful. Parent has old Europa genesis, RandomX height 19000, old monetary limit and optional Quantum Shield. Not an Uminta production candidate. |
+| Denzuve | 22c9e83d3baa48522002d2455825cf124fc2a469 | Native/functional campaign and packaging; no push runs returned at this exact commit. Review wallet/link and validation corrections. |
+| Duprezo | 95fad25fe107d28691efb1bfc3d1ea7afe973b13 | PoW consumer migration; no push runs returned at this exact commit. Review protected historical guards; do not import old-chain activation policy. |
+| Asveru | ffe6c1d9c6968cf5319c157cfae1ee9950ab9524 | Consolidated production delta failed, run 47655410044. Reuse verified cap and stake components only after checking individual evidence. |
+| Sestovi | ea62712d47f6947f1e6d41134dc7e5d7146f2 | Native coinstake/signature qualification success, run 47547824937; competing PoS branch reorganisation and reward rollback regression. |
+| Numoneta | 6caab3a343cf64538646d3ab09860398da7e80c2 | Compile-only and full-client integration success, runs 47550168275 and 47550168476. Reuse eligibility, parent-view and issuance code; not claim/PoS mainnet approval. |
+
+## Work register
+- U00 repository and exact ancestry: verified.
+- U01 founding register, staged identity and cap constants: authored; no native integration or build claim.
+- U02 independent network: new genesis, network magic, ports, addresses, chain IDs, data paths, seeds, testnet/regtest; remove legacy consensus exceptions. Explicit RandomX genesis/seed semantics; no historical Scrypt branch.
+- U03 donor integration: retain existing MOD-09..17 pins (aurzola-core/cmake/ProfundusModulePins.json), RandomX/resilience/mining pins (XnuvaModulePins.cmake), localisation gitlink. Review actual native mining wiring, Quantum Shield consensus and native PoS integration. Port minimal source and regression tests; preserve provenance.
+- U04 monetary integration: replace inherited amount sanity bound, enforce cumulative lifetime and category limits, deterministic reward schedule, branch-aware accounting/undo/reindex and eligibility conservation. Resolve cap/claim allocations and exact hybrid consensus before enabling production.
+- U05 production build preflight: mandatory GUI/wallet/native CPU mining/RandomX/PoS/Quantum Shield; verify actual flags, pinned toolchain, no disabled-feature release builds. Consolidate inherited workflows before enabling Actions.
+- U06 focused native and multi-node qualification, T620 test candidate. No mainnet deployment until Golden Standard.
+- U07 swap service separately: audit liabilities, scarcity conversion, surrender and claim proof, regulatory and security clearance.
+
+## Safety hold
+Imported source still contains legacy network identifiers and consensus. Do not run or publish it as Uminta, and do not connect it to any legacy network. No genesis, production compilation, or successful Uminta runtime has been established. Inherited Actions were reportedly disabled during import; repository-level settings could not be independently read through the connector. Leave them disabled until the consolidated workflow is ready.
