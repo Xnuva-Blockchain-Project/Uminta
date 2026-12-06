@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
-// Delta: synthetic authenticated-history fixture followed by actual signed
-// stake and actual contextual RandomX work candidate, native database reopen.
-// Not network admission, daemon startup, or validation of the synthetic prefix.
+// U05c.1 delta: connect, disconnect and replay real signed stake and actual
+// RandomX work through native UTXO caches; synthetic historical prefix.
+// Not network admission, daemon startup, or validation of the prefix.
 #include <consensus/founding_hybrid.h>
+#include <consensus/founding_hybrid_coins.h>
+#include <streams.h>
 #include <consensus/merkle.h>
 #include <consensus/pow/pow_contextual_hash.h>
 #include <key.h>
@@ -112,6 +114,10 @@ int main(int argc, char** argv) {
             Coin coin{CTxOut{2*COIN,script},1,false};
             coin.stake_eligible=COIN;
             view.AddCoin(kernel_out,Coin{coin},false);
+            const COutPoint fee_input{Txid::FromUint256(uint256{10}),0};
+            Coin fee_coin{CTxOut{1000,CScript()<<OP_TRUE},1,false};
+            fee_coin.stake_eligible=700;
+            view.AddCoin(fee_input,Coin{fee_coin},false);
             CBlock stake;
             stake.nVersion=static_cast<int32_t>(1|STAKE_VERSION_BIT);
             stake.hashPrevBlock=parent_record.block;
@@ -161,12 +167,42 @@ int main(int argc, char** argv) {
             auto fraudulent=stake_record;
             fraudulent.hybrid.proven_work=uint256{1};
             Require(!fraudulent.StorageFollows(parent_record),"reject fabricated stake work");
-            // Apply fixture changes manually: not ConnectBlock, and not a
-            // staking maturity/spend-policy qualification.
-            Require(view.SpendCoin(kernel_out),"consume fixture principal");
-            AddCoins(view,*stake.vtx[1],HEIGHT,false,accepted->eligibility);
-            Require(view.StageIssuance(stake_record),"stage authenticated stake history");
-            view.SetBestBlock(stake_record.block);
+            constexpr auto flags=SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG |
+                SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY |
+                SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_NULLDUMMY;
+            // The new native transition constructs undo from the parent UTXOs,
+            // rather than manually fabricating or applying reward coins.
+            Require(!ConnectHybridCoins(policy,params,index[HEIGHT-1],view,stake,wrong,flags) &&
+                view.GetBestBlock()==parent_record.block && view.GetCoin(kernel_out)->stake_eligible==COIN,
+                "failed proof leaves parent UTXOs and tip unchanged");
+            const auto connected_stake=ConnectHybridCoins(policy,params,index[HEIGHT-1],view,stake,block_sig,flags);
+            Require(connected_stake && connected_stake->vtxundo.size()==1 &&
+                connected_stake->vtxundo[0].vprevout[0].stake_eligible==COIN &&
+                view.GetBestBlock()==stake_record.block && !view.GetCoin(kernel_out) &&
+                view.GetIssuanceAt(stake_record.block)==stake_record,"connect stake with actual undo");
+            const COutPoint principal{stake.vtx[1]->GetHash(),1};
+            const COutPoint stake_reward{stake.vtx[1]->GetHash(),2};
+            Require(view.GetCoin(principal)->stake_eligible==COIN &&
+                view.GetCoin(stake_reward)->stake_eligible==99 &&
+                view.GetCoin(COutPoint(stake.vtx[1]->GetHash(),3))->stake_eligible==0,
+                "principal, subsidy and developer provenance");
+            DataStream stake_undo_bytes;
+            stake_undo_bytes << *connected_stake;
+            CBlockUndo restored_stake;
+            stake_undo_bytes >> restored_stake;
+            auto damaged=restored_stake;
+            damaged.vtxundo[0].vprevout[0].stake_eligible=0;
+            Require(!DisconnectHybridCoins(policy,params,index[HEIGHT-1],view,stake,damaged,block_sig) &&
+                view.GetBestBlock()==stake_record.block && view.GetCoin(principal).has_value(),
+                "reject altered undo without changing state");
+            Require(DisconnectHybridCoins(policy,params,index[HEIGHT-1],view,stake,restored_stake,block_sig) &&
+                view.GetBestBlock()==parent_record.block && view.GetCoin(kernel_out)->stake_eligible==COIN &&
+                !view.GetCoin(principal) && !view.GetCoin(stake_reward),"strict stake disconnect");
+            Require(ReplayHybridCoins(policy,params,index[HEIGHT-1],view,stake,restored_stake,block_sig) &&
+                ReplayHybridCoins(policy,params,index[HEIGHT-1],view,stake,restored_stake,block_sig) &&
+                view.GetBestBlock()==stake_record.block && !view.GetCoin(kernel_out) &&
+                view.GetCoin(principal)->stake_eligible==COIN &&
+                view.GetCoin(stake_reward)->stake_eligible==99,"idempotent stake replay");
             ids[HEIGHT]=stake_record.block;
             auto& stake_index=index[HEIGHT];
             stake_index.phashBlock=&ids[HEIGHT];
@@ -187,7 +223,15 @@ int main(int argc, char** argv) {
             work.hashPrevBlock=stake_record.block;
             work.nBits=*next_work;
             work.nTime=stake.nTime+180;
-            work.vtx.push_back(Coinbase(HEIGHT+1,99,script,1,developer));
+            work.vtx.push_back(Coinbase(HEIGHT+1,497,script,3,developer));
+            CMutableTransaction payment;
+            payment.vin.resize(1);
+            payment.vin[0].prevout=fee_input;
+            payment.vout.emplace_back(600,CScript()<<OP_TRUE);
+            work.vtx.push_back(MakeTransactionRef(payment));
+            CBlockUndo expected_work_undo;
+            expected_work_undo.vtxundo.emplace_back();
+            expected_work_undo.vtxundo[0].vprevout.push_back(fee_coin);
             work.hashMerkleRoot=BlockMerkleRoot(work);
             bool solved=false;
             for (int attempt=0;attempt<64;++attempt,++work.nNonce) {
@@ -195,7 +239,7 @@ int main(int argc, char** argv) {
                 if (digest && CheckProofOfWorkImpl(*digest,work.nBits,params)) {solved=true;break;}
             }
             Require(solved,"real contextual RandomX work proof");
-            const auto verified=CheckHybridCandidate(policy,params,stake_index,view,work,{},{});
+            const auto verified=CheckHybridCandidate(policy,params,stake_index,view,work,expected_work_undo,{});
             Require(verified && verified->proof==HybridProof::Work &&
                 verified->record.hybrid.stake==stake_record.hybrid.stake &&
                 verified->record.hybrid.work.count==513 &&
@@ -208,7 +252,7 @@ int main(int argc, char** argv) {
                 const auto digest=xnuva::consensus_pow::CalculateContextualPoWHash(invalid,&stake_index,params);
                 if (digest && !CheckProofOfWorkImpl(*digest,invalid.nBits,params)) {rejected_digest=true;break;}
             }
-            Require(rejected_digest && !CheckHybridCandidate(policy,params,stake_index,view,invalid,{},{}),
+            Require(rejected_digest && !CheckHybridCandidate(policy,params,stake_index,view,invalid,expected_work_undo,{}),
                 "reject actual invalid RandomX digest");
             CBlock relabelled=work;
             relabelled.nVersion|=static_cast<int32_t>(STAKE_VERSION_BIT);
@@ -219,10 +263,21 @@ int main(int argc, char** argv) {
             auto forged=work_record;
             forged.hybrid.proven_work=stake_record.hybrid.proven_work;
             Require(!forged.StorageFollows(stake_record),"reject incorrect work credit");
-            Require(view.StageIssuance(work_record),"stage authenticated work history");
-            AddCoins(view,*work.vtx[0],HEIGHT+1,false,verified->eligibility);
+            Require(!ConnectHybridCoins(policy,params,stake_index,view,invalid,{},flags) &&
+                view.GetBestBlock()==stake_record.block,"invalid RandomX leaves tip unchanged");
+            const auto work_undo=ConnectHybridCoins(policy,params,stake_index,view,work,{},flags);
+            Require(work_undo && work_undo->vtxundo.size()==1 &&
+                work_undo->vtxundo[0].vprevout[0].stake_eligible==700 &&
+                view.GetBestBlock()==work_record.block &&
+                view.GetIssuanceAt(work_record.block)==work_record && !view.GetCoin(fee_input) &&
+                view.GetCoin(COutPoint(work.vtx[1]->GetHash(),0))->stake_eligible==600,
+                "connect actual RandomX work and ordinary fee transfer");
             reward_out=COutPoint{work.vtx[0]->GetHash(),0};
-            view.SetBestBlock(work_record.block);
+            Require(DisconnectHybridCoins(policy,params,stake_index,view,work,*work_undo,{}) &&
+                view.GetBestBlock()==stake_record.block && !view.GetCoin(reward_out) &&
+                view.GetCoin(fee_input)->stake_eligible==700,"strict work disconnect");
+            Require(ReplayHybridCoins(policy,params,stake_index,view,work,*work_undo,{}) &&
+                view.GetCoin(reward_out)->stake_eligible==197 && !view.GetCoin(fee_input),"work replay");
             view.Flush();
         }
         {
@@ -231,11 +286,11 @@ int main(int argc, char** argv) {
                 db.GetIssuanceAt(work_record.block)==work_record &&
                 db.GetIssuanceAt(stake_record.block)==stake_record,"reopen authenticated hybrid metadata");
             const auto coin=db.GetCoin(reward_out);
-            Require(coin && coin->stake_eligible==99,"reopen work reward provenance");
+            Require(coin && coin->stake_eligible==197,"reopen work reward provenance");
             Require(CompareHybridCandidates(*db.GetIssuanceAt(work_record.block),
                 *db.GetIssuanceAt(stake_record.block))==1,"persistent work-only score");
         }
-        std::cout<<"PASS: branch proof history, separate adaptive targets, signed stake and contextual RandomX continuation, persistent proof metadata\n";
+        std::cout<<"PASS: native hybrid coin connection, exact serialized undo, strict rollback, idempotent replay, signed stake and RandomX work\n";
         return 0;
     } catch(const std::exception& e) {
         std::cerr<<"FAIL: "<<e.what()<<'\n';

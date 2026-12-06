@@ -2326,7 +2326,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
     if (m_chainman.GetConsensus().founding_issuance_limits) {
         const auto current = view.GetIssuanceAt(pindex->GetBlockHash());
         const auto parent = view.GetIssuanceAt(pindex->pprev->GetBlockHash());
-        if (!current || !parent || !current->Follows(*parent) || current->height != pindex->nHeight)
+        if (!current || !parent || !current->StorageFollows(*parent) || current->height != pindex->nHeight)
             return DISCONNECT_FAILED;
     }
     // move best block pointer to prevout block

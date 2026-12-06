@@ -430,7 +430,7 @@ FetchContent_MakeAvailable(xnuva_shared_pos)
 if(NOT TARGET xnuva::pos)
   message(FATAL_ERROR "Pinned shared PoS engine missing")
 endif()
-target_sources(xnuva_core_node PRIVATE consensus/founding_stake.cpp consensus/founding_hybrid.cpp)
+target_sources(xnuva_core_node PRIVATE consensus/founding_stake.cpp consensus/founding_hybrid.cpp consensus/founding_hybrid_coins.cpp)
 target_link_libraries(xnuva_core_node PRIVATE xnuva::pos)
 
 # Native CPU mining is opt-in at build time and regtest-only at runtime.
