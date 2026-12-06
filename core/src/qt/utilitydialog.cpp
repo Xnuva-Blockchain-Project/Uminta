@@ -46,7 +46,7 @@ HelpMessageDialog::HelpMessageDialog(QWidget *parent, bool about) :
         const QString upstream = tr("Derived from Bitcoin Core.");
         const QString experimental = tr("This is experimental software.");
         const QString licence = tr("Distributed under the MIT software licence. See the accompanying COPYING file.");
-        const QString source_url = QStringLiteral("https://github.com/Xnuva-Blockchain-Project/Aurzola");
+        const QString source_url = QStringLiteral("https://github.com/Xnuva-Blockchain-Project/Uminta");
         const QString source_label = tr("Project information and source code");
 
         QString copyright_html = copyright.toHtmlEscaped();
@@ -66,11 +66,11 @@ HelpMessageDialog::HelpMessageDialog(QWidget *parent, bool about) :
         ui->helpMessage->setVisible(false);
     } else {
         setWindowTitle(tr("Command-line options"));
-        QString header = "The aurzola-qt application provides a graphical interface for interacting with " CLIENT_NAME ".\n\n"
-                         "It combines the core functionalities of aurzolad with a user-friendly interface for wallet management, transaction history, and network statistics.\n\n"
+        QString header = "The uminta-qt application provides a graphical interface for interacting with " CLIENT_NAME ".\n\n"
+                         "It combines the core functionalities of umintad with a user-friendly interface for wallet management, transaction history, and network statistics.\n\n"
                          "It is suitable for users who prefer a graphical over a command-line interface.\n\n"
                          "You can optionally specify a payment [URI], in e.g. the BIP21 URI format.\n\n"
-                         "Usage: aurzola-qt [options] [URI]\n\n";
+                         "Usage: uminta-qt [options] [URI]\n\n";
         QTextCursor cursor(ui->helpMessage->document());
         cursor.insertText(version);
         cursor.insertBlock();
