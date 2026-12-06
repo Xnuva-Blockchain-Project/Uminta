@@ -9,6 +9,8 @@
 
 #include <script/verify_flags.h>
 #include <uint256.h>
+#include <consensus/founding_issuance.h>
+#include <optional>
 
 #include <array>
 #include <chrono>
@@ -84,6 +86,10 @@ struct BIP9Deployment {
  */
 struct Params {
     uint256 hashGenesisBlock;
+    // Founding reward policy is unset in every current network factory.
+    // No runtime argument or operator-editable subsidy/recipient override.
+    std::optional<xnuva::founding::IssuanceLimits> founding_issuance_limits;
+    std::vector<unsigned char> founding_development_script;
     int nSubsidyHalvingInterval;
     // Recovery disabled until network-specific integration.
     int nRecoveryActivationHeight{-1};

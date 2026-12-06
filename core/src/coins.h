@@ -7,6 +7,8 @@
 #define BITCOIN_COINS_H
 
 #include <attributes.h>
+#include <consensus/founding_issuance_record.h>
+#include <map>
 #include <compressor.h>
 #include <core_memusage.h>
 #include <memusage.h>
@@ -317,8 +319,12 @@ private:
  * perform optimizations such as moving the coin out of the CCoinsCachEntry instead
  * of copying it.
  */
+using IssuanceRecords = std::map<uint256, xnuva::founding::IssuanceRecord>;
+
 struct CoinsViewCacheCursor
 {
+    // Optional validated records travel through the same cache flush as coins.
+    const IssuanceRecords* issuance_records{nullptr};
     //! If will_erase is not set, iterating through the cursor will erase spent coins from the map,
     //! and other coins will be unflagged (removing them from the linked list).
     //! If will_erase is set, the underlying map and linked list will not be modified,
@@ -381,6 +387,7 @@ public:
 
     //! Retrieve the block hash whose state this CCoinsView currently represents
     virtual uint256 GetBestBlock() const;
+    virtual std::optional<xnuva::founding::IssuanceRecord> GetIssuanceAt(const uint256& block) const;
 
     //! Retrieve the range of blocks that may have been only partially written.
     //! If the database is in a consistent state, the result is the empty vector.
@@ -415,6 +422,7 @@ public:
     std::optional<Coin> PeekCoin(const COutPoint& outpoint) const override;
     bool HaveCoin(const COutPoint &outpoint) const override;
     uint256 GetBestBlock() const override;
+    std::optional<xnuva::founding::IssuanceRecord> GetIssuanceAt(const uint256& block) const override;
     std::vector<uint256> GetHeadBlocks() const override;
     void SetBackend(CCoinsView &viewIn);
     void BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashBlock) override;
@@ -435,6 +443,7 @@ protected:
      * declared as "const".
      */
     mutable uint256 hashBlock;
+    IssuanceRecords m_issuance_records;
     mutable CCoinsMapMemoryResource m_cache_coins_memory_resource{};
     /* The starting sentinel of the flagged entry circular doubly linked list. */
     mutable CoinsCachePair m_sentinel;
@@ -467,7 +476,10 @@ public:
     std::optional<Coin> PeekCoin(const COutPoint& outpoint) const override;
     bool HaveCoin(const COutPoint &outpoint) const override;
     uint256 GetBestBlock() const override;
+    std::optional<xnuva::founding::IssuanceRecord> GetIssuanceAt(const uint256& block) const override;
     void SetBestBlock(const uint256 &hashBlock);
+    // Only called for authenticated consensus transitions; no operator inputs.
+    bool StageIssuance(const xnuva::founding::IssuanceRecord& record);
     void BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashBlock) override;
     std::unique_ptr<CCoinsViewCursor> Cursor() const override {
         throw std::logic_error("CCoinsViewCache cursor iteration not supported.");

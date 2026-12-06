@@ -17,6 +17,7 @@ TRACEPOINT_SEMAPHORE(utxocache, uncache);
 std::optional<Coin> CCoinsView::GetCoin(const COutPoint& outpoint) const { return std::nullopt; }
 std::optional<Coin> CCoinsView::PeekCoin(const COutPoint& outpoint) const { return GetCoin(outpoint); }
 uint256 CCoinsView::GetBestBlock() const { return uint256(); }
+std::optional<xnuva::founding::IssuanceRecord> CCoinsView::GetIssuanceAt(const uint256&) const { return {}; }
 std::vector<uint256> CCoinsView::GetHeadBlocks() const { return std::vector<uint256>(); }
 void CCoinsView::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashBlock)
 {
@@ -35,6 +36,7 @@ std::optional<Coin> CCoinsViewBacked::GetCoin(const COutPoint& outpoint) const {
 std::optional<Coin> CCoinsViewBacked::PeekCoin(const COutPoint& outpoint) const { return base->PeekCoin(outpoint); }
 bool CCoinsViewBacked::HaveCoin(const COutPoint &outpoint) const { return base->HaveCoin(outpoint); }
 uint256 CCoinsViewBacked::GetBestBlock() const { return base->GetBestBlock(); }
+std::optional<xnuva::founding::IssuanceRecord> CCoinsViewBacked::GetIssuanceAt(const uint256& block) const { return base->GetIssuanceAt(block); }
 std::vector<uint256> CCoinsViewBacked::GetHeadBlocks() const { return base->GetHeadBlocks(); }
 void CCoinsViewBacked::SetBackend(CCoinsView &viewIn) { base = &viewIn; }
 void CCoinsViewBacked::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashBlock) { base->BatchWrite(cursor, hashBlock); }
@@ -57,7 +59,7 @@ CCoinsViewCache::CCoinsViewCache(CCoinsView* baseIn, bool deterministic) :
 }
 
 size_t CCoinsViewCache::DynamicMemoryUsage() const {
-    return memusage::DynamicUsage(cacheCoins) + cachedCoinsUsage;
+    return memusage::DynamicUsage(cacheCoins) + cachedCoinsUsage + memusage::DynamicUsage(m_issuance_records);
 }
 
 std::optional<Coin> CCoinsViewCache::FetchCoinFromBase(const COutPoint& outpoint) const
@@ -212,12 +214,40 @@ uint256 CCoinsViewCache::GetBestBlock() const {
     return hashBlock;
 }
 
+std::optional<xnuva::founding::IssuanceRecord> CCoinsViewCache::GetIssuanceAt(const uint256& block) const
+{
+    if (const auto it = m_issuance_records.find(block); it != m_issuance_records.end())
+        return it->second;
+    return base->GetIssuanceAt(block);
+}
+
+bool CCoinsViewCache::StageIssuance(const xnuva::founding::IssuanceRecord& record)
+{
+    if (!record.WellFormed()) return false;
+    if (const auto existing = GetIssuanceAt(record.block)) return *existing == record;
+    if (record.height > 0) {
+        const auto parent = GetIssuanceAt(record.parent);
+        if (!parent || !record.Follows(*parent)) return false;
+    }
+    m_issuance_records.emplace(record.block, record);
+    return true;
+}
+
 void CCoinsViewCache::SetBestBlock(const uint256 &hashBlockIn) {
     hashBlock = hashBlockIn;
 }
 
 void CCoinsViewCache::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashBlockIn)
 {
+    if (cursor.issuance_records) {
+        // A child cache can contain multiple blocks, not necessarily hash-ordered.
+        for (const auto& [id, record] : *cursor.issuance_records) {
+            const auto existing = GetIssuanceAt(id);
+            if (record.block != id || !record.WellFormed() || (existing && *existing != record))
+                throw std::logic_error("Conflicting Uminta issuance record");
+        }
+        for (const auto& [id, record] : *cursor.issuance_records) m_issuance_records.emplace(id, record);
+    }
     for (auto it{cursor.Begin()}; it != cursor.End(); it = cursor.NextAndMaybeErase(*it)) {
         if (!it->second.IsDirty()) { // TODO a cursor can only contain dirty entries
             continue;
@@ -290,7 +320,9 @@ void CCoinsViewCache::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& ha
 void CCoinsViewCache::Flush(bool reallocate_cache)
 {
     auto cursor{CoinsViewCacheCursor(m_dirty_count, m_sentinel, cacheCoins, /*will_erase=*/true)};
+    cursor.issuance_records = &m_issuance_records;
     base->BatchWrite(cursor, hashBlock);
+    m_issuance_records.clear();
     Assume(m_dirty_count == 0);
     cacheCoins.clear();
     if (reallocate_cache) {
@@ -302,7 +334,9 @@ void CCoinsViewCache::Flush(bool reallocate_cache)
 void CCoinsViewCache::Sync()
 {
     auto cursor{CoinsViewCacheCursor(m_dirty_count, m_sentinel, cacheCoins, /*will_erase=*/false)};
+    cursor.issuance_records = &m_issuance_records;
     base->BatchWrite(cursor, hashBlock);
+    m_issuance_records.clear();
     Assume(m_dirty_count == 0);
     if (m_sentinel.second.Next() != &m_sentinel) {
         /* BatchWrite must clear flags of all entries */
@@ -312,6 +346,7 @@ void CCoinsViewCache::Sync()
 
 void CCoinsViewCache::Reset() noexcept
 {
+    m_issuance_records.clear();
     cacheCoins.clear();
     cachedCoinsUsage = 0;
     m_dirty_count = 0;

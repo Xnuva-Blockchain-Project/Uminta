@@ -47,6 +47,7 @@
 #include <pow.h>
 #include <consensus/founding_emission.h>
 #include <consensus/founding_eligibility.h>
+#include <consensus/founding_reward.h>
 #include <stdexcept>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
@@ -2320,6 +2321,14 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
         }
     }
 
+    // Select the existing immutable parent issuance record on rollback. During
+    // interrupted-flush replay the DB best pointer can be absent; use hashes.
+    if (m_chainman.GetConsensus().founding_issuance_limits) {
+        const auto current = view.GetIssuanceAt(pindex->GetBlockHash());
+        const auto parent = view.GetIssuanceAt(pindex->pprev->GetBlockHash());
+        if (!current || !parent || !current->Follows(*parent) || current->height != pindex->nHeight)
+            return DISCONNECT_FAILED;
+    }
     // move best block pointer to prevout block
     view.SetBestBlock(pindex->pprev->GetBlockHash());
 
@@ -2358,6 +2367,17 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
     return flags;
 }
 
+
+// No ordinary network currently supplies these parameters. Restrict this
+// staged work-only path to isolated qualification; hybrid consensus is separate.
+static std::optional<xnuva::founding::WorkRewardPolicy> FoundingWorkPolicy(const Consensus::Params& params)
+{
+    if (!params.founding_issuance_limits) return {};
+    xnuva::founding::WorkRewardPolicy policy{*params.founding_issuance_limits,
+        CScript(params.founding_development_script.begin(), params.founding_development_script.end())};
+    if (!policy.Valid()) return {};
+    return policy;
+}
 
 /** Apply the effects of this block (with given index) on the UTXO set represented by coins.
  *  Validity checks that depend on the UTXO set are also done; ConnectBlock()
@@ -2407,11 +2427,19 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     m_chainman.num_blocks_total++;
 
+    const auto& monetary_params = params.GetConsensus();
+    const auto work_policy = FoundingWorkPolicy(monetary_params);
+    if (monetary_params.founding_issuance_limits && (!work_policy || params.GetChainType() != ChainType::REGTEST))
+        return state.Error("Uminta invalid isolated founding reward configuration");
+
     // Special case for the genesis block, skipping connection of its transactions
     // (its coinbase is unspendable)
     if (block_hash == params.GetConsensus().hashGenesisBlock) {
-        if (!fJustCheck)
+        if (!fJustCheck) {
+            if (work_policy && !view.StageIssuance({block_hash, uint256{}, 0, {}}))
+                return state.Error("Uminta conflicting genesis issuance record");
             view.SetBestBlock(pindex->GetBlockHash());
+        }
         return true;
     }
 
@@ -2732,11 +2760,22 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
              Ticks<SecondsDouble>(m_chainman.time_connect),
              Ticks<MillisecondsDouble>(m_chainman.time_connect) / m_chainman.num_blocks_total);
 
-    const CAmount blockReward =
-        nFees + GetBlockSubsidy(pindex->nHeight, params.GetConsensus());
-    if (block.vtx[0]->GetValueOut() > blockReward && state.IsValid()) {
-        state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount",
-                      strprintf("coinbase pays too much (actual=%d vs limit=%d)", block.vtx[0]->GetValueOut(), blockReward));
+    std::optional<xnuva::founding::WorkRewardResult> work_reward;
+    if (state.IsValid()) {
+        if (!work_policy) {
+            state.Error("Uminta founding hold: native reward authorisation incomplete");
+        } else {
+            const auto parent = view.GetIssuanceAt(hashPrevBlock);
+            if (!parent || !pindex->pprev || parent->height != pindex->pprev->nHeight) {
+                state.Error("Uminta missing authenticated parent issuance record");
+            } else {
+                work_reward = xnuva::founding::AccountWorkBlock(*work_policy, *parent,
+                    block, pindex->nHeight, blockundo);
+                if (!work_reward || work_reward->fees != nFees) {
+                    state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-founding-work-reward");
+                }
+            }
+        }
     }
     if (control) {
         auto parallel_result = control->Complete();
@@ -2756,9 +2795,15 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
              Ticks<SecondsDouble>(m_chainman.time_verify),
              Ticks<MillisecondsDouble>(m_chainman.time_verify) / m_chainman.num_blocks_total);
 
+    // Coinbase maturity forbids spending these outputs within this block.
+    // Replace provisional zero-provenance coins after all checks have passed.
+    if (!work_reward) return state.Error("Uminta missing verified work reward");
+    AddCoins(view, *block.vtx[0], pindex->nHeight, true, work_reward->eligible);
     if (fJustCheck) {
         return true;
     }
+    if (!view.StageIssuance(work_reward->record))
+        return state.Error("Uminta conflicting branch issuance record");
 
     if (!m_blockman.WriteBlockUndo(blockundo, state, *pindex)) {
         return false;
@@ -5015,11 +5060,20 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
         LogError("Uminta: missing or inconsistent undo during transfer recovery");
         return false;
     }
+    std::optional<xnuva::founding::WorkRewardResult> reward;
+    if (m_chainman.GetConsensus().founding_issuance_limits && pindex->nHeight > 0) {
+        const auto policy = FoundingWorkPolicy(m_chainman.GetConsensus());
+        const auto parent = inputs.GetIssuanceAt(pindex->pprev->GetBlockHash());
+        const auto stored = inputs.GetIssuanceAt(pindex->GetBlockHash());
+        if (!policy || !parent || !stored) return false;
+        reward = xnuva::founding::AccountWorkBlock(*policy, *parent, block, pindex->nHeight, undo);
+        if (!reward || reward->record != *stored) return false;
+    }
     for (size_t i = 0; i < block.vtx.size(); ++i) {
         const auto& tx = *block.vtx[i];
         if (i == 0) {
-            // No positive reward eligibility is authorised yet.
-            AddCoins(inputs, tx, pindex->nHeight, true);
+            if (reward) AddCoins(inputs, tx, pindex->nHeight, true, reward->eligible);
+            else AddCoins(inputs, tx, pindex->nHeight, true);
             continue;
         }
         if (pindex->nHeight == 0) return false;
@@ -5039,7 +5093,13 @@ bool Chainstate::ReplayBlocks()
     CCoinsViewCache cache(&db);
 
     std::vector<uint256> hashHeads = db.GetHeadBlocks();
-    if (hashHeads.empty()) return true; // We're already in a consistent state.
+    if (hashHeads.empty()) {
+        // A tracked chainstate must never silently reconstruct issuance as zero.
+        const auto tip = db.GetBestBlock();
+        if (m_chainman.GetConsensus().founding_issuance_limits && !tip.IsNull() && !db.GetIssuanceAt(tip))
+            return false;
+        return true;
+    }
     if (hashHeads.size() != 2) {
         LogError("ReplayBlocks(): unknown inconsistent state\n");
         return false;
@@ -5112,6 +5172,8 @@ bool Chainstate::ReplayBlocks()
         LogInfo("Rolled forward to %s", pindexNew->GetBlockHash().ToString());
     }
 
+    if (m_chainman.GetConsensus().founding_issuance_limits &&
+        !cache.GetIssuanceAt(pindexNew->GetBlockHash())) return false;
     cache.SetBestBlock(pindexNew->GetBlockHash());
     cache.Flush(/*reallocate_cache=*/false); // local CCoinsViewCache goes out of scope
     m_chainman.GetNotifications().progress(bilingual_str{}, 100, false);

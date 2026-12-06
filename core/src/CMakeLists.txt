@@ -444,6 +444,12 @@ if(WITH_EMBEDDED_ASMAP)
   )
 endif()
 
+if(BUILD_TESTS)
+  add_executable(xnuva_founding_ledger_delta EXCLUDE_FROM_ALL test/founding_ledger_delta.cpp)
+  target_link_libraries(xnuva_founding_ledger_delta PRIVATE core_interface xnuva_core_node xnuva_core_common xnuva_core_consensus xnuva_core_util leveldb)
+  set_target_properties(xnuva_founding_ledger_delta PROPERTIES OUTPUT_NAME uminta-ledger-delta)
+endif()
+
 # Bitcoin wrapper executable that can call other executables.
 if(BUILD_BITCOIN_BIN)
   add_executable(xnuva_command command_main.cpp)

@@ -27,6 +27,7 @@
 static constexpr uint8_t DB_COIN{'C'};
 static constexpr uint8_t DB_BEST_BLOCK{'B'};
 static constexpr uint8_t DB_HEAD_BLOCKS{'H'};
+static constexpr uint8_t DB_ISSUANCE{'I'}; // immutable block-keyed issuance records
 // Keys used in previous version that might still be found in the DB:
 static constexpr uint8_t DB_COINS{'c'};
 
@@ -104,6 +105,20 @@ uint256 CCoinsViewDB::GetBestBlock() const {
     return hashBestChain;
 }
 
+std::optional<xnuva::founding::IssuanceRecord> CCoinsViewDB::GetIssuanceAt(const uint256& block) const
+{
+    if (block.IsNull()) return {};
+    const auto key = std::make_pair(DB_ISSUANCE, block);
+    xnuva::founding::IssuanceRecord record;
+    if (!m_db->Read(key, record)) {
+        if (m_db->Exists(key)) throw std::runtime_error("Unreadable Uminta issuance record");
+        return {};
+    }
+    if (record.block != block || !record.WellFormed())
+        throw std::runtime_error("Invalid Uminta issuance record");
+    return record;
+}
+
 std::vector<uint256> CCoinsViewDB::GetHeadBlocks() const {
     std::vector<uint256> vhashHeadBlocks;
     if (!m_db->Read(DB_HEAD_BLOCKS, vhashHeadBlocks)) {
@@ -142,6 +157,34 @@ void CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashB
     // interrupting after partial writes from multiple independent reorgs.
     batch.Erase(DB_BEST_BLOCK);
     batch.Write(DB_HEAD_BLOCKS, Vector(hashBlock, old_tip));
+
+    // Persist branch records before any partial coin writes. They become the
+    // active ledger only when the final batch installs DB_BEST_BLOCK. Replay
+    // can resolve both heads by hash even when DB_BEST_BLOCK is absent.
+    const auto lookup = [&](const uint256& id) -> std::optional<xnuva::founding::IssuanceRecord> {
+        if (cursor.issuance_records) {
+            const auto it = cursor.issuance_records->find(id);
+            if (it != cursor.issuance_records->end()) return it->second;
+        }
+        return GetIssuanceAt(id);
+    };
+    if (cursor.issuance_records) {
+        for (const auto& [id, record] : *cursor.issuance_records) {
+            const auto existing = GetIssuanceAt(id);
+            if (id != record.block || !record.WellFormed() || (existing && *existing != record))
+                throw std::runtime_error("Conflicting Uminta issuance record at flush");
+            if (record.height > 0) {
+                const auto parent = lookup(record.parent);
+                if (!parent || !record.Follows(*parent))
+                    throw std::runtime_error("Missing or inconsistent Uminta issuance parent");
+            }
+            batch.Write(std::make_pair(DB_ISSUANCE, id), record);
+        }
+    }
+    if ((!old_tip.IsNull() && GetIssuanceAt(old_tip)) ||
+        (cursor.issuance_records && !cursor.issuance_records->empty())) {
+        if (!lookup(hashBlock)) throw std::runtime_error("Missing issuance record for new chainstate tip");
+    }
 
     for (auto it{cursor.Begin()}; it != cursor.End();) {
         if (it->second.IsDirty()) {
