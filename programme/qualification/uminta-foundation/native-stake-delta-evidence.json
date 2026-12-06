@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-06",
+  "source": "operator terminal log",
+  "source_commit": "08e2e5aaa7c977cdc710a90a67de2904f1f24424",
+  "source_commit_note": "expected pinned source from the preceding qualification command; uploaded log begins partway through CMake output and does not independently show checkout SHA",
+  "result": "PASS",
+  "target": "xnuva_founding_stake_delta",
+  "executable": "uminta-stake-delta",
+  "shared_pos_pin": "7349e521f3692ac2b9abad4f5ab13d913dafb8f8",
+  "flags": {
+    "ENABLE_IPC": true,
+    "XNUVA_NATIVE_CPU_MINING": true,
+    "XNUVA_ENABLE_RANDOMX": true,
+    "XNUVA_ENABLE_QUANTUMSHIELD": true,
+    "ENABLE_WALLET": true,
+    "BUILD_GUI": true,
+    "BUILD_TESTS": true
+  },
+  "output": "PASS: pinned PoS kernel, checked target weighting, signed native parent stake, maturity and selective reward accounting",
+  "warning": "existing nonfatal ignored-attributes warning in profundus_adapter.cpp",
+  "limits": [
+    "isolated signed native candidate, synthetic parent history",
+    "no native network PoS block admission or production wire format",
+    "classical signature fixture, not Quantum Shield qualification",
+    "expected target and modifier supplied by test host; not persistent authenticated hybrid history",
+    "no actual staking wallet or miner runtime"
+  ]
+}
