@@ -4,16 +4,31 @@
 set -euo pipefail
 umask 077
 BUILD="${1:?supply existing build directory}"
-ROOT="$(mktemp -d "$HOME/uminta-hybrid-runtime-u06.XXXXXX")"
-DATA="$ROOT/node"
-mkdir -p "$DATA"
-PORT="$(python3 - <<'PY'
+RESUME="${2:-}"
+if [[ -n "$RESUME" ]]; then
+    ROOT="$(realpath -e "$RESUME")"
+    [[ "$ROOT" == "$HOME"/uminta-hybrid-runtime-u06.* && "$(dirname "$ROOT")" == "$HOME" ]]
+    DATA="$ROOT/node"
+    test -f "$DATA/uminta.conf"
+    test -s "$ROOT/bootstrap.json"
+    test ! -e "$ROOT/umintad.pid"
+    for setting in chain=regtest umintaqualification=1 listen=0 networkactive=0 maxconnections=0 rpcbind=127.0.0.1; do
+        grep -Fxq "$setting" "$DATA/uminta.conf"
+    done
+    PORT="$(sed -n 's/^rpcport=//p' "$DATA/uminta.conf")"
+    [[ "$PORT" =~ ^[0-9]+$ ]]
+else
+    ROOT="$(mktemp -d "$HOME/uminta-hybrid-runtime-u06.XXXXXX")"
+    DATA="$ROOT/node"
+    mkdir -p "$DATA"
+    PORT="$(python3 - <<'PY'
 import socket
 with socket.socket() as s:
     s.bind(("127.0.0.1",0))
     print(s.getsockname()[1])
 PY
 )"
+fi
 DAEMON="$BUILD/bin/umintad"
 CLI="$BUILD/bin/uminta-cli"
 test -x "$DAEMON"
@@ -24,6 +39,7 @@ test -x "$CLI"
 grep -q -- "-umintaqualification" "$ROOT/daemon-help-debug.txt"
 # Never permit a qualification failure to leave a large core dump.
 ulimit -c 0
+if [[ -z "$RESUME" ]]; then
 cat >"$DATA/uminta.conf" <<EOF
 chain=regtest
 umintaqualification=1
@@ -39,6 +55,7 @@ rpcport=$PORT
 coinstatsindex=1
 persistmempool=0
 EOF
+fi
 rpc() { "$CLI" -datadir="$DATA" -conf="$DATA/uminta.conf" -chain=regtest -rpcport="$PORT" "$@"; }
 start() {
     "$DAEMON" -datadir="$DATA" -conf="$DATA/uminta.conf" -chain=regtest -pid="$ROOT/umintad.pid" -daemonwait
@@ -57,12 +74,22 @@ stop() {
 }
 trap 'stop || true; echo "Evidence directory: $ROOT"' EXIT
 start
-test "$(rpc getblockcount)" = 0
 test "$(rpc getblockhash 0)" = f6a04b942988f723eb75d4d39e32220b33401ffcf48594773460dc19f6aa7d2f
 PUB=0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798
-echo "=== ACTUAL STAKING MATURITY: 512 RANDOMX BLOCKS ==="
-rpc generatetodescriptor 512 "pk($PUB)" >"$ROOT/bootstrap.json"
+if [[ -z "$RESUME" ]]; then
+    test "$(rpc getblockcount)" = 0
+    echo "=== ACTUAL STAKING MATURITY: 512 RANDOMX BLOCKS ==="
+    rpc generatetodescriptor 512 "pk($PUB)" >"$ROOT/bootstrap.json"
+else
+    echo "=== RESUME EXISTING 512-BLOCK QUALIFICATION CHAIN ==="
+fi
 test "$(rpc getblockcount)" = 512
+python3 - "$ROOT/bootstrap.json" "$(rpc getbestblockhash)" <<'PY'
+import json,sys
+blocks=json.load(open(sys.argv[1]))
+assert len(blocks)==512 and blocks[-1]==sys.argv[2], "Bootstrap evidence/tip mismatch"
+print("PASS: preserved 512-block bootstrap and exact recorded tip")
+PY
 rpc getblockchaininfo >"$ROOT/before-stake.json"
 rpc createqualificationstake 1 >"$ROOT/stake-candidate.json"
 field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$ROOT/stake-candidate.json" "$1"; }

@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-06",
+  "source_commit": "b247044e604e3c66e44db6f60040ec470442c301",
+  "source": "operator log Pasted text(20261206-213105).txt",
+  "build": "PASS; all seven mandatory flags ON, hybrid daemon linked",
+  "bootstrap": "script reached createqualificationstake after asserting height 512",
+  "runtime": "blocked by RPC conversion table missing numeric kernel_height",
+  "resume_root": "/home/lupus/uminta-hybrid-runtime-u06.mAUtNp",
+  "limits": "No staking admission or hybrid rollback evidence yet. Individual JSON files remain on operator machine."
+}
