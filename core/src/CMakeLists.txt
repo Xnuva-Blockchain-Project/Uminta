@@ -158,6 +158,10 @@ if(XNUVA_ENABLE_RANDOMX)
   set_target_properties(xnuva_randomx_selftest PROPERTIES OUTPUT_NAME xnuva-randomx-selftest)
   add_custom_target(xnuva-randomx-selftest)
   add_dependencies(xnuva-randomx-selftest xnuva_randomx_selftest)
+  # Offline genesis candidate proof; never links or starts a live node.
+  add_executable(xnuva_founding_genesis EXCLUDE_FROM_ALL kernel/founding_genesis_tool.cpp)
+  target_link_libraries(xnuva_founding_genesis PRIVATE core_interface xnuva_core_consensus xnuva_randomx_adapter xnuva::randomx_foundation)
+  set_target_properties(xnuva_founding_genesis PROPERTIES OUTPUT_NAME uminta-genesis-candidate)
   # Hash vectors only. No node, mining RPC, wallet or production PoW path.
 endif()
 
