@@ -457,7 +457,7 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
     std::sort(vSortedByHeight.begin(), vSortedByHeight.end(),
               CBlockIndexHeightOnlyComparator());
 
-    // TAOX_STARTUP_POW_VERIFICATION
+    // XNUVA_STARTUP_POW_VERIFICATION
     // Verify ancestry and PoW before accepting chainwork.
     std::unordered_set<const CBlockIndex*> verified_indices;
     CBlockIndex* previous_index{nullptr};
@@ -472,20 +472,20 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
 
         // Stored block identifiers must match their headers.
         if (header.GetHash() != pindex->GetBlockHash()) {
-            LogError("TaoX startup: block identifier mismatch at height %d", pindex->nHeight);
+            LogError("Uminta startup: block identifier mismatch at height %d", pindex->nHeight);
             return false;
         }
 
         if (pindex->nHeight == 0) {
             if (parent || pindex->GetBlockHash() != GetConsensus().hashGenesisBlock) {
-                LogError("TaoX startup: invalid genesis index");
+                LogError("Uminta startup: invalid genesis index");
                 return false;
             }
         } else {
             if (!parent || parent->nHeight != pindex->nHeight - 1 ||
                 !verified_indices.contains(parent) ||
                 header.hashPrevBlock != parent->GetBlockHash()) {
-                LogError("TaoX startup: invalid ancestry at height %d", pindex->nHeight);
+                LogError("Uminta startup: invalid ancestry at height %d", pindex->nHeight);
                 return false;
             }
         }
@@ -504,7 +504,7 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             const CBlockIndex* ancestor = parent->GetAncestor(
                 static_cast<int>(*seed_height));
             if (!ancestor || !verified_indices.contains(ancestor)) {
-                LogError("TaoX startup: missing verified RandomX seed at height %d", pindex->nHeight);
+                LogError("Uminta startup: missing verified RandomX seed at height %d", pindex->nHeight);
                 return false;
             }
             seed = ancestor->GetBlockHash();
@@ -514,7 +514,7 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             header, algorithm, seed);
         if (!pow_hash ||
             !CheckProofOfWork(*pow_hash, pindex->nBits, GetConsensus())) {
-            LogError("TaoX startup: contextual PoW failed at height %d", pindex->nHeight);
+            LogError("Uminta startup: contextual PoW failed at height %d", pindex->nHeight);
             return false;
         }
 
@@ -1110,7 +1110,7 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
     const auto block_hash{block.GetHash()};
 
     // Check the header
-    // TAOX_CONTEXTUAL_DISK_READ
+    // XNUVA_CONTEXTUAL_DISK_READ
     // Known indexed blocks require the consensus-selected PoW.
     // Unknown RandomX ancestry must fail closed.
     std::optional<uint256> pow_hash;
@@ -1120,14 +1120,14 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
 
         if (index) {
             if (index->nBits != block.nBits) {
-                LogError("TaoX disk read: indexed difficulty mismatch");
+                LogError("Uminta disk read: indexed difficulty mismatch");
                 return false;
             }
 
             if (index->nHeight == 0) {
                 if (index->pprev ||
                     block_hash != GetConsensus().hashGenesisBlock) {
-                    LogError("TaoX disk read: invalid genesis");
+                    LogError("Uminta disk read: invalid genesis");
                     return false;
                 }
                 pow_hash = block.GetPoWHash();
@@ -1140,7 +1140,7 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
             // Preserve historical Scrypt-only network reads.
             pow_hash = block.GetPoWHash();
         } else {
-            // TAOX_RAW_PARENT_CONTEXT_REPAIR
+            // XNUVA_RAW_PARENT_CONTEXT_REPAIR
             // Out-of-order import: the block may not yet be indexed,
             // but its accepted parent can supply consensus context.
             const CBlockIndex* parent =
@@ -1148,7 +1148,7 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
 
             if (!parent || !parent->phashBlock ||
                 !parent->IsValid(BLOCK_VALID_TREE)) {
-                LogError("TaoX disk read: missing verified RandomX parent");
+                LogError("Uminta disk read: missing verified RandomX parent");
                 return false;
             }
 

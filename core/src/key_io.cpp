@@ -1,5 +1,5 @@
 // Copyright (c) 2014-present The Bitcoin Core developers
-// TAO Revival migration draft: UNTESTED / DO NOT RELEASE
+// Uminta foundation development: not approved for production.
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -74,7 +74,7 @@ public:
 
     std::string operator()(const WitnessV1Taproot& tap) const
     {
-        // TAO Revival predates SegWit/Bech32/Taproot. Do not create a new
+        // Inherited address restrictions remain pending independent network qualification. Do not create a new
         // address family during the mechanical migration.
         (void)tap;
         return {};
@@ -82,7 +82,7 @@ public:
 
     std::string operator()(const WitnessUnknown& id) const
     {
-        // TAO Revival predates SegWit/Bech32/Taproot. Do not create a new
+        // Inherited address restrictions remain pending independent network qualification. Do not create a new
         // address family during the mechanical migration.
         (void)id;
         return {};

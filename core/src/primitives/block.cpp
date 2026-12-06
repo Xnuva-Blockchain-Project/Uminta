@@ -1,6 +1,6 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
 // Copyright (c) 2009-present The Bitcoin Core developers
-// TAO migration draft: UNTESTED / DO NOT RELEASE
+// Uminta foundation development: not approved for production.
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -18,13 +18,13 @@
 
 uint256 CBlockHeader::GetHash() const
 {
-    // TAO CONSENSUS: block IDs remain standard serialized double-SHA256.
+    // Block IDs use standard serialized double-SHA256.
     return (HashWriter{} << *this).GetHash();
 }
 
 uint256 CBlockHeader::GetPoWHash() const
 {
-    // TAO CONSENSUS: PoW uses Scrypt over the canonical 80-byte header.
+    // Legacy Scrypt helper; not Uminta's intended contextual RandomX proof.
     DataStream stream;
     stream << *this;
     assert(stream.size() == 80);

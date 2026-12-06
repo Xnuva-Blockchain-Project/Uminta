@@ -1,6 +1,6 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
 // Copyright (c) 2009-present The Bitcoin Core developers
-// TAO Revival migration draft: UNTESTED / DO NOT RELEASE
+// Uminta foundation development: not approved for production.
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -4274,11 +4274,9 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     if (block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
 
-    // TaoX experimental contextual PoW verification.
-    // Retain the existing context-free Scrypt anti-DoS check.
-    // The selector remains Scrypt-only; RandomX is disabled.
-    // Mining templates have not yet solved proof of work.
-    // Real block/header acceptance always uses check_pow=true.
+    // Contextual proof verification uses the selected algorithm and verified parent.
+    // Independent RandomX-only founding policy and all remaining consumers
+    // must be qualified before network startup. Real acceptance checks proof.
     if (check_pow) {
         const auto contextual_pow_hash =
             xnuva::consensus_pow::CalculateContextualPoWHash(

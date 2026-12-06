@@ -1,4 +1,4 @@
-// TAO Revival Bitcoin Core 31.1 migration draft.
+// Uminta foundation network configuration.
 // UNTESTED / DO NOT RELEASE.
 
 #include <chainparams.h>

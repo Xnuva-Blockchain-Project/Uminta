@@ -1,6 +1,6 @@
 // Copyright (c) 2009-2010 Satoshi Nakamoto
 // Copyright (c) 2009-present The Bitcoin Core developers
-// TAO Revival migration draft: UNTESTED / DO NOT RELEASE
+// Uminta foundation development: not approved for production.
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
@@ -13,8 +13,7 @@
 
 /** The maximum allowed size for a serialized block, in bytes (only for buffer size limits) */
 static const unsigned int MAX_BLOCK_SERIALIZED_SIZE = 1000000;
-/** Internal weight ceiling. TAO has no SegWit; with witness disabled every
- * serialized byte has weight 4, so 4,000,000 preserves the Revival 1 MB rule. */
+/** Internal weight ceiling; inherited numerical limit, pending native network qualification. */
 static const unsigned int MAX_BLOCK_WEIGHT = 4000000;
 /** The maximum allowed number of signature check operations in a block (network rule) */
 static const int64_t MAX_BLOCK_SIGOPS_COST = 80000;
