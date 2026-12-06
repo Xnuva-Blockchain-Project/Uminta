@@ -14,6 +14,7 @@ void SetupChainParamsBaseOptions(ArgsManager& argsman)
     argsman.AddArg("-chain=<chain>",
                    "Select Uminta main or isolated regtest chain (founding startup hold).",
                    ArgsManager::ALLOW_ANY, OptionsCategory::CHAINPARAMS);
+    argsman.AddArg("-umintapeerqualification","Explicit loopback-only multi-node qualification (never mainnet)", ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
     argsman.AddArg("-umintaqualification", "Explicit isolated Uminta operational regtest candidate (never mainnet)",
                    ArgsManager::ALLOW_ANY | ArgsManager::DEBUG_ONLY, OptionsCategory::CHAINPARAMS);
 }

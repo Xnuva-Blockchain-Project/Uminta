@@ -448,6 +448,7 @@ if(XNUVA_NATIVE_CPU_MINING)
     GIT_SHALLOW FALSE)
   FetchContent_MakeAvailable(xnuva_shared_mining)
   target_sources(xnuva_core_node PRIVATE node/cpu_mining.cpp)
+  target_compile_definitions(xnuva_core_node PRIVATE XNUVA_NATIVE_CPU_MINING=1)
   target_link_libraries(xnuva_core_node PRIVATE xnuva::mining)
 endif()
 

@@ -104,6 +104,7 @@
 #include <functional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -915,7 +916,32 @@ bool AppInitBasicSetup(const ArgsManager& args, std::atomic<int>& exit_status)
 bool AppInitParameterInteraction(const ArgsManager& args)
 {
     const CChainParams& chainparams = Params();
-    if (chainparams.GetConsensus().founding_issuance_limits &&
+    const bool peer_qualification=args.GetBoolArg("-umintapeerqualification",false);
+    if (peer_qualification) {
+        auto loopback=[](const std::string& endpoint) {
+            constexpr std::string_view prefix="127.0.0.1:";
+            if (!endpoint.starts_with(prefix) || endpoint.size()<=prefix.size() ||
+                endpoint.size()>prefix.size()+5) return false;
+            const auto port=endpoint.substr(prefix.size());
+            if (port.find_first_not_of("0123456789")!=std::string::npos) return false;
+            const int value=std::stoi(port);
+            return value>1024 && value<=65535;
+        };
+        const auto binds=args.GetArgs("-bind");
+        const auto connects=args.GetArgs("-connect");
+        const auto max=args.GetIntArg("-maxconnections",125);
+        if (!chainparams.GetConsensus().founding_issuance_limits || chainparams.GetChainType()!=ChainType::REGTEST ||
+            !args.IsArgSet("-datadir") || !args.GetBoolArg("-networkactive",false) ||
+            !args.GetBoolArg("-listen",false) || binds.size()!=1 || !loopback(binds.front()) ||
+            connects.empty() || !std::all_of(connects.begin(),connects.end(),[&](const auto& e){return e=="0" || loopback(e);}) ||
+            max<1 || max>4 || args.GetBoolArg("-dnsseed",true) || args.GetBoolArg("-fixedseeds",true) ||
+            args.GetBoolArg("-discover",true) || args.GetBoolArg("-listenonion",true) ||
+            args.GetBoolArg("-i2pacceptincoming",true) || args.GetBoolArg("-natpmp",true) ||
+            !args.GetArgs("-addnode").empty() || !args.GetArgs("-seednode").empty() ||
+            !args.GetArgs("-whitebind").empty() || !args.GetArgs("-externalip").empty() ||
+            args.IsArgSet("-proxy") || args.IsArgSet("-i2psam"))
+            return InitError(Untranslated("Uminta peer qualification requires explicit loopback bind/connect, isolated regtest and no external discovery or proxies"));
+    } else if (chainparams.GetConsensus().founding_issuance_limits &&
         (chainparams.GetChainType()!=ChainType::REGTEST || !args.IsArgSet("-datadir") ||
          args.GetBoolArg("-listen",true) || args.GetBoolArg("-networkactive",true) ||
          args.GetIntArg("-maxconnections",125)!=0)) {

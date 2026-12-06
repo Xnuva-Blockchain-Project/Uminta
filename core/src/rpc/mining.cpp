@@ -14,6 +14,11 @@
 #include <consensus/merkle.h>
 #include <consensus/founding_producer.h>
 #include <key.h>
+#include <interfaces/wallet.h>
+#ifdef XNUVA_NATIVE_CPU_MINING
+#include <node/cpu_mining.h>
+#include <thread>
+#endif
 #include <script/interpreter.h>
 #include <streams.h>
 #include <algorithm>
@@ -1244,7 +1249,8 @@ static RPCHelpMan createqualificationstake()
 {
     return RPCHelpMan{"createqualificationstake",
         "Construct a signed isolated Uminta regtest stake block from a matured scalar-one P2PK mining output. Does not submit it.",
-        {{"kernel_height",RPCArg::Type::NUM,RPCArg::Optional::NO,"Height of fixture coinbase"}},
+        {{"kernel_height",RPCArg::Type::NUM,RPCArg::Optional::NO,"Height of mature P2PK coinbase"},
+         {"wallet_name",RPCArg::Type::STR,RPCArg::Optional::OMITTED,"Loaded wallet for local signing; omit for historical fixture only"}},
         RPCResult{RPCResult::Type::OBJ,"","",{
             {RPCResult::Type::STR_HEX,"hash","Candidate block identifier"},
             {RPCResult::Type::STR_HEX,"header","Header-only encoding (not admissible)"},
@@ -1254,7 +1260,16 @@ static RPCHelpMan createqualificationstake()
         }},
         RPCExamples{HelpExampleCli("createqualificationstake","1")},
         [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
-            auto& chainman=EnsureAnyChainman(request.context);
+            auto& node=EnsureAnyNodeContext(request.context);
+            auto& chainman=EnsureChainman(node);
+            std::unique_ptr<interfaces::Wallet> wallet_signer;
+            if (!request.params[1].isNull()) {
+                if (!node.wallet_loader) throw JSONRPCError(RPC_WALLET_ERROR,"Wallet loader unavailable");
+                for (auto& wallet:node.wallet_loader->getWallets())
+                    if (wallet->getWalletName()==request.params[1].get_str()) {wallet_signer=std::move(wallet);break;}
+                if (!wallet_signer || wallet_signer->isLocked() || wallet_signer->privateKeysDisabled() || wallet_signer->hasExternalSigner())
+                    throw JSONRPCError(RPC_WALLET_ERROR,"Unlocked local signing wallet required");
+            }
             LOCK(cs_main);
             using namespace xnuva::founding;
             const auto policy=OperationalRegtestPolicy(chainman.GetConsensus());
@@ -1275,8 +1290,18 @@ static RPCHelpMan createqualificationstake()
             scalar.back()=1;
             CKey key;
             key.Set(scalar.begin(),scalar.end(),true);
-            const auto pub=key.GetPubKey();
+            CPubKey pub=key.GetPubKey();
+            if (wallet_signer && principal) {
+                const auto& script=principal->out.scriptPubKey;
+                if (script.size()!=35 || script[0]!=33 || script[34]!=OP_CHECKSIG)
+                    throw JSONRPCError(RPC_INVALID_PARAMETER,"Candidate requires compressed P2PK kernel");
+                pub=CPubKey(std::vector<unsigned char>(script.begin()+1,script.begin()+34));
+                if (!pub.IsFullyValid()) throw JSONRPCError(RPC_INVALID_PARAMETER,"Invalid kernel public key");
+            }
             const CScript producer=CScript()<<std::vector<unsigned char>(pub.begin(),pub.end())<<OP_CHECKSIG;
+            auto sign=[&](const uint256& digest,std::vector<unsigned char>& sig) {
+                return wallet_signer ? wallet_signer->signFoundingStake(pub,digest,sig) : key.Sign(digest,sig);
+            };
             if (!principal || !issued || principal->out.scriptPubKey!=producer ||
                 principal->stake_eligible<MINIMUM_STAKE_ATOMS)
                 throw JSONRPCError(RPC_INVALID_PARAMETER,"Fixture kernel missing or not eligible");
@@ -1311,14 +1336,14 @@ static RPCHelpMan createqualificationstake()
             auto tx=BuildStakeReward(policy->reward,*issued,block,height,0,kernel_out,*principal,producer);
             if (!tx) throw JSONRPCError(RPC_INTERNAL_ERROR,"Stake reward plan failed");
             std::vector<unsigned char> sig;
-            if (!key.Sign(SignatureHash(producer,*tx,0,SIGHASH_ALL,principal->out.nValue,SigVersion::BASE),sig))
+            if (!sign(SignatureHash(producer,*tx,0,SIGHASH_ALL,principal->out.nValue,SigVersion::BASE),sig))
                 throw JSONRPCError(RPC_INTERNAL_ERROR,"Fixture transaction signing failed");
             sig.push_back(SIGHASH_ALL);
             tx->vin[0].scriptSig=CScript()<<sig;
             block.vtx.push_back(MakeTransactionRef(*tx));
             block.hashMerkleRoot=BlockMerkleRoot(block);
             sig.clear();
-            if (!key.Sign(block.GetHash(),sig))
+            if (!sign(block.GetHash(),sig))
                 throw JSONRPCError(RPC_INTERNAL_ERROR,"Fixture block signing failed");
             block.stake_signature.assign(sig.begin(),sig.end());
             DataStream header_stream,block_stream;
@@ -1334,6 +1359,51 @@ static RPCHelpMan createqualificationstake()
         }};
 }
 
+#ifdef XNUVA_NATIVE_CPU_MINING
+static RPCHelpMan qualifycontinuousmining()
+{
+    return RPCHelpMan{"qualifycontinuousmining","Run the shared GUI CPU mining session for a bounded isolated regtest campaign.",
+        {{"address",RPCArg::Type::STR,RPCArg::Optional::NO,"Wallet reward address"},
+         {"blocks",RPCArg::Type::NUM,RPCArg::Optional::NO,"Minimum accepted blocks (1-4)"}},
+        RPCResult{RPCResult::Type::OBJ,"","",{
+            {RPCResult::Type::NUM,"accepted","Accepted blocks"},
+            {RPCResult::Type::NUM,"hashes","Computed hashes"},
+            {RPCResult::Type::STR_AMOUNT,"rewards","Accepted public reward"},
+            {RPCResult::Type::STR,"algorithm","Mining algorithm"}}},
+        RPCExamples{HelpExampleCli("qualifycontinuousmining","address 2")},
+        [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            if (!xnuva::founding::OperationalRegtestPolicy(EnsureChainman(node).GetConsensus()))
+                throw JSONRPCError(RPC_MISC_ERROR,"Qualification only");
+            const auto dest=DecodeDestination(self.Arg<std::string>("address"));
+            const int blocks=self.Arg<int>("blocks");
+            if (!IsValidDestination(dest) || blocks<1 || blocks>4)
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Valid reward address and 1-4 blocks required");
+            node::CpuMiningSession session(node,GetScriptForDestination(dest),1);
+            using namespace std::chrono_literals;
+            const auto end=std::chrono::steady_clock::now()+180s;
+            while (std::chrono::steady_clock::now()<end) {
+                node.rpc_interruption_point();
+                const auto status=session.status();
+                if (status.finished || status.accepted>=static_cast<uint64_t>(blocks)) break;
+                std::this_thread::sleep_for(100ms);
+            }
+            session.requestStop();
+            while (!session.status().finished && std::chrono::steady_clock::now()<end+30s)
+                std::this_thread::sleep_for(100ms);
+            const auto status=session.status();
+            if (!status.finished || status.accepted<static_cast<uint64_t>(blocks) || !status.hashes || status.accepted_rewards<=0)
+                throw JSONRPCError(RPC_MISC_ERROR,"Continuous native CPU session did not meet qualification");
+            UniValue result(UniValue::VOBJ);
+            result.pushKV("accepted",status.accepted);
+            result.pushKV("hashes",status.hashes);
+            result.pushKV("rewards",ValueFromAmount(status.accepted_rewards));
+            result.pushKV("algorithm",status.algorithm);
+            return result;
+        }};
+}
+#endif
+
 void RegisterMiningRPCCommands(CRPCTable& t)
 {
     static const CRPCCommand commands[]{
@@ -1346,6 +1416,9 @@ void RegisterMiningRPCCommands(CRPCTable& t)
         {"mining", &submitheader},
 
         {"hidden", &createqualificationstake},
+#ifdef XNUVA_NATIVE_CPU_MINING
+        {"hidden", &qualifycontinuousmining},
+#endif
         {"hidden", &generatetoaddress},
         {"hidden", &generatetodescriptor},
         {"hidden", &generateblock},

@@ -239,7 +239,9 @@ std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& nod
     if (!policy || !record) return std::nullopt;
     const auto plan=xnuva::founding::PlanReward(policy->reward.limits,record->issued,tip->nHeight+1,xnuva::founding::ProofKind::Work,0);
     if (!plan) return std::nullopt;
-    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(*tip),plan->public_amount};
+    auto* work_tip=tip;
+    while (work_tip->pprev && xnuva::founding::DeclaresStake(work_tip->nVersion)) work_tip=work_tip->pprev;
+    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(*work_tip),plan->public_amount};
 }
 
 struct CpuMiningSession::Impl {

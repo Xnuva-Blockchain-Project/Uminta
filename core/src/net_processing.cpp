@@ -69,6 +69,7 @@
 #include <validation.h>
 #include <pow.h>
 #include <consensus/pow/pow_hash_dispatch.h>
+#include <consensus/founding_proof_type.h>
 #include <optional>
 
 #include <algorithm>
@@ -2224,6 +2225,8 @@ void PeerManagerImpl::BlockDisconnected(const std::shared_ptr<const CBlock> &blo
  */
 void PeerManagerImpl::NewPoWValidBlock(const CBlockIndex *pindex, const std::shared_ptr<const CBlock>& pblock)
 {
+    // Qualification peers relay complete blocks only; compact blocks do not carry stake signatures.
+    if (m_chainparams.GetConsensus().founding_issuance_limits) return;
     auto pcmpctblock = std::make_shared<const CBlockHeaderAndShortTxIDs>(*pblock, FastRandomContext().rand64());
 
     LOCK(cs_main);
@@ -3258,6 +3261,22 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
                                             bool via_compact_block)
 {
     size_t nCount = headers.size();
+    if (m_chainparams.GetConsensus().founding_issuance_limits && nCount) {
+        // Loopback campaign: headers are inventory hints only. Request one
+        // full block at a time; no unverified header receives work or stake credit.
+        peer.m_last_getheaders_timestamp={};
+        if (!pfrom.addr.IsLocal() || via_compact_block || !CheckHeadersAreContinuous(headers)) return;
+        LOCK(cs_main);
+        for (const auto& header:headers) {
+            const auto* known=m_chainman.m_blockman.LookupBlockIndex(header.GetHash());
+            if (known && (known->nStatus & BLOCK_HAVE_DATA)) continue;
+            const auto* parent=m_chainman.m_blockman.LookupBlockIndex(header.hashPrevBlock);
+            if (!parent || !(parent->nStatus & BLOCK_HAVE_DATA)) return;
+            MakeAndPushMessage(pfrom,NetMsgType::GETDATA,std::vector<CInv>{CInv{MSG_WITNESS_BLOCK,header.GetHash()}});
+            return;
+        }
+        return;
+    }
 
     if (nCount == 0) {
         // Nothing interesting. Stop asking this peers for more headers.
@@ -3723,7 +3742,14 @@ void PeerManagerImpl::ProcessGetCFCheckPt(CNode& node, Peer& peer, DataStream& v
 void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked)
 {
     bool new_block{false};
-    m_chainman.ProcessNewBlock(block, force_processing, min_pow_checked, &new_block);
+    const bool accepted=m_chainman.ProcessNewBlock(block, force_processing, min_pow_checked, &new_block);
+    if (accepted && new_block && m_chainparams.GetConsensus().founding_issuance_limits && node.addr.IsLocal()) {
+        // Continue sequential full-block sync from the accepted index entry.
+        // This supports the active-parent candidate, not arbitrary stake forks.
+        LOCK(cs_main);
+        if (const auto* index=m_chainman.m_blockman.LookupBlockIndex(block->GetHash()))
+            MakeAndPushMessage(node,NetMsgType::GETHEADERS,GetLocator(index),uint256{});
+    }
     if (new_block) {
         node.m_last_block_time = GetTime<std::chrono::seconds>();
         // In case this block came from a different peer than we requested
@@ -4849,6 +4875,7 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
 
     if (msg_type == NetMsgType::CMPCTBLOCK)
     {
+        if (m_chainparams.GetConsensus().founding_issuance_limits) return;
         // Ignore cmpctblock received while importing
         if (m_chainman.m_blockman.LoadingBlocks()) {
             LogDebug(BCLog::NET, "Unexpected cmpctblock message received from peer %d\n", pfrom.GetId());
@@ -5152,6 +5179,7 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
 
     if (msg_type == NetMsgType::BLOCK)
     {
+        if (m_chainparams.GetConsensus().founding_issuance_limits && !pfrom.addr.IsLocal()) return;
         // Ignore block received while importing
         if (m_chainman.m_blockman.LoadingBlocks()) {
             LogDebug(BCLog::NET, "Unexpected block message received from peer %d\n", pfrom.GetId());
@@ -5192,6 +5220,11 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
             if (prev_block && prev_block->nChainWork + GetBlockProof(*pblock) >= GetAntiDoSWorkThreshold()) {
                 min_pow_checked = true;
             }
+        }
+        if (m_chainparams.GetConsensus().founding_issuance_limits) {
+            // Full proof authentication in AcceptBlock; no header-only trust.
+            forceProcessing=true;
+            min_pow_checked=true;
         }
         ProcessBlock(pfrom, pblock, forceProcessing, min_pow_checked);
         return;
@@ -6018,6 +6051,10 @@ bool PeerManagerImpl::SendMessages(CNode& node)
 
     // We must call MaybeDiscourageAndDisconnect first, to ensure that we'll
     // disconnect misbehaving peers even before the version handshake is complete.
+    if (m_chainparams.GetConsensus().founding_issuance_limits && !node.addr.IsLocal()) {
+        node.fDisconnect=true;
+        return true;
+    }
     if (MaybeDiscourageAndDisconnect(node, peer)) return true;
 
     // Initiate version handshake for outbound connections
@@ -6132,7 +6169,7 @@ bool PeerManagerImpl::SendMessages(CNode& node)
             // add all to the inv queue.
             LOCK(peer.m_block_inv_mutex);
             std::vector<CBlock> vHeaders;
-            bool fRevertToInv = ((!peer.m_prefers_headers &&
+            bool fRevertToInv = m_chainparams.GetConsensus().founding_issuance_limits.has_value() || ((!peer.m_prefers_headers &&
                                  (!state.m_requested_hb_cmpctblocks || peer.m_blocks_for_headers_relay.size() > 1)) ||
                                  peer.m_blocks_for_headers_relay.size() > MAX_BLOCKS_TO_ANNOUNCE);
             const CBlockIndex *pBestIndex = nullptr; // last header queued for delivery

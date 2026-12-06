@@ -101,6 +101,9 @@ public:
     //! Get public key.
     virtual bool getPubKey(const CScript& script, const CKeyID& address, CPubKey& pub_key) = 0;
 
+    //! Sign isolated founding stake proof inside the wallet; no private key export.
+    virtual bool signFoundingStake(const CPubKey&, const uint256&, std::vector<unsigned char>&) { return false; }
+
     //! Sign message
     virtual SigningResult signMessage(const std::string& message, const PKHash& pkhash, std::string& str_sig) = 0;
 

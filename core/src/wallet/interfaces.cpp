@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <interfaces/wallet.h>
+#include <key.h>
 
 #include <common/args.h>
 #include <consensus/amount.h>
@@ -164,6 +165,13 @@ public:
             return provider->GetPubKey(address, pub_key);
         }
         return false;
+    }
+    bool signFoundingStake(const CPubKey& pub, const uint256& digest, std::vector<unsigned char>& sig) override
+    {
+        LOCK(m_wallet->cs_wallet);
+        if (m_wallet->IsLocked() || privateKeysDisabled() || hasExternalSigner() || !pub.IsCompressed()) return false;
+        const auto key=m_wallet->GetKey(pub.GetID());
+        return key && key->GetPubKey()==pub && key->Sign(digest,sig);
     }
     SigningResult signMessage(const std::string& message, const PKHash& pkhash, std::string& str_sig) override
     {
