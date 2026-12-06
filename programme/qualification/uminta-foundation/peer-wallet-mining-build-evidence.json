@@ -1,0 +1,43 @@
+{
+  "date": "2026-12-06",
+  "time_gmt": "22:21",
+  "source": "Operator-provided U06 handover; individual host logs not independently inspected",
+  "daemon_cli_commit": "69d64d7b0cede99cfb9f4188c966773cf1bf625a",
+  "gui_localisation_commit": "41eb5a9e236c653d441795201f64e1a49711c654",
+  "localisation": {
+    "result": "PASS",
+    "tests_passed": 12,
+    "portable_templates": 25,
+    "active_source_keys": 1249,
+    "compiled_catalogues": 100,
+    "migrated_messages": 1417,
+    "translation_corrections": 69,
+    "skipped_corrections": 0,
+    "qt_resource_generation": "PASS"
+  },
+  "gui": {
+    "result": "BUILD PASS",
+    "targets": [
+      "xnuva_core_gui",
+      "xnuva_wallet_gui"
+    ],
+    "compiled_source": "cpuminingdialog.cpp",
+    "executable": "uminta-qt",
+    "actual_controls": "NOT QUALIFIED"
+  },
+  "runtime": {
+    "result": "BLOCKED",
+    "evidence_directory": "/home/lupus/uminta-peer-u06.q8YWgb",
+    "reported_output": [
+      "=== OPEN TWO COPIES OF QUALIFIED CHAIN ===",
+      "Uminta Core starting",
+      "Uminta Core starting",
+      "Uminta Core stopping",
+      "Uminta Core stopping"
+    ],
+    "failure": "Exact assertion unknown; wallet-controlled staking stage not reached",
+    "original_chain": "/home/lupus/uminta-hybrid-runtime-u06.mAUtNp",
+    "next": "Read-only inspection of existing node logs, startup JSON and expected tip; preserve both copies and original chain; no rebuild or bootstrap repetition"
+  },
+  "production_release": "HELD"
+}
