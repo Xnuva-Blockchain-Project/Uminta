@@ -4,8 +4,12 @@
 #include <consensus/merkle.h>
 #include <txdb.h>
 #include <util/fs.h>
+#include <util/translation.h>
 #include <iostream>
 #include <stdexcept>
+
+// Match the native test harness's non-GUI translation provider.
+const TranslateFn G_TRANSLATION_FUN{nullptr};
 
 using namespace xnuva::founding;
 static void Require(bool value, const char* message)
