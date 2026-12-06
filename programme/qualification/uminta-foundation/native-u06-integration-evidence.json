@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-06",
+  "source": "operator terminal log Pasted text(20261206-203421).txt",
+  "source_commit": "48f1185d3ba71fc2142ba353f16526ae7b821be1",
+  "result": "PASS",
+  "target": "xnuva_founding_hybrid_delta",
+  "flags": {
+    "ENABLE_IPC": true,
+    "XNUVA_NATIVE_CPU_MINING": true,
+    "XNUVA_ENABLE_RANDOMX": true,
+    "XNUVA_ENABLE_QUANTUMSHIELD": true,
+    "ENABLE_WALLET": true,
+    "BUILD_GUI": true,
+    "BUILD_TESTS": true
+  },
+  "module_imports": 9,
+  "output": "PASS: producer reward plans, native hybrid transitions, witness and protected authorization, provenance index reconstruction and UTXO commitment",
+  "database": "/home/lupus/uminta-integrated-u06.NWUhQD/chainstate",
+  "limits": [
+    "isolated integration executable with synthetic historical prefix, not live network admission",
+    "native coinstats index source compiled; reconstruction and commitment tested, not full running index reorg",
+    "candidate reward transaction builders, not live BlockAssembler or wallet scheduler",
+    "experimental regtest-v2 protected spend encoding and resource limits; no production Quantum Shield or protected staking activation",
+    "no real process crash recovery, final fork selection, full daemon link/runtime or production policy"
+  ]
+}
