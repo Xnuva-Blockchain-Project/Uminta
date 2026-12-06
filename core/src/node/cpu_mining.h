@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#ifndef AURZOLA_NODE_CPU_MINING_H
-#define AURZOLA_NODE_CPU_MINING_H
+#ifndef XNUVA_NODE_CPU_MINING_H
+#define XNUVA_NODE_CPU_MINING_H
 #include <consensus/amount.h>
 #include <cstdint>
 #include <optional>

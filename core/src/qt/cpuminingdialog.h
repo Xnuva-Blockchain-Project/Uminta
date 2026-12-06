@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
-#ifndef AURZOLA_QT_CPU_MINING_PAGE_H
-#define AURZOLA_QT_CPU_MINING_PAGE_H
+#ifndef XNUVA_QT_CPU_MINING_PAGE_H
+#define XNUVA_QT_CPU_MINING_PAGE_H
 #include <QWidget>
 #include <QString>
 #include <QElapsedTimer>

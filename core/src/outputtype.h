@@ -30,8 +30,7 @@ static constexpr auto OUTPUT_TYPES = std::array{
     OutputType::BECH32M,
 };
 
-// Wallet address generation must preserve Europa's
-// historical address families without enabling Taproot.
+// Current wallet output-type restriction; pending independent network qualification.
 constexpr bool IsSupportedWalletOutputType(OutputType type)
 {
     return type == OutputType::LEGACY ||

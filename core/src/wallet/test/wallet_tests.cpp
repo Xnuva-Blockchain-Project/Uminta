@@ -549,7 +549,7 @@ BOOST_FIXTURE_TEST_CASE(BasicOutputTypesTest, ListCoinsTest)
     // Earlier transfer outputs remain locked but are included
     // in the accounting query.
 
-    // Aurzola supports the three historical Europa wallet output types.
+    // The inherited wallet policy supports three output types; native qualification remains pending.
     // Keep all generic accounting buckets, including the unsupported type.
     for (const auto out_type : {
              OutputType::LEGACY,

@@ -37,7 +37,7 @@ public:
 
     std::string operator()(const ScriptHash& id) const
     {
-        // Europa historically generates P2SH addresses
+        // The inherited address encoder generates P2SH addresses
         // using the secondary script prefix.
         std::vector<unsigned char> data = m_params.Base58Prefix(CChainParams::SCRIPT_ADDRESS2);
         data.insert(data.end(), id.begin(), id.end());
@@ -101,7 +101,7 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
     // Note this will be false if it is a valid Bech32 address for a different network
     bool is_bech32 = (ToLower(str.substr(0, params.Bech32HRP().size())) == params.Bech32HRP());
 
-    // Historical Europa Base58 addresses can begin with the Bech32 HRP.
+    // A Base58 address can begin with the Bech32 HRP.
     // A valid Base58Check payload must be examined before HRP heuristics.
     if (DecodeBase58Check(str, data, 21)) {
         // base58-encoded Bitcoin addresses.
@@ -120,7 +120,7 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
             return ScriptHash(hash);
         }
 
-        // Europa's secondary historical P2SH encoding.
+        // Inherited secondary P2SH encoding; pending independent qualification.
         // Both prefixes represent the identical script hash.
         const auto& script_prefix2 =
             params.Base58Prefix(CChainParams::SCRIPT_ADDRESS2);
