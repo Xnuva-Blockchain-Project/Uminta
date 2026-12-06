@@ -1,0 +1,28 @@
+{
+  "date": "2026-12-06",
+  "source_commit": "072451ca06420bc1af6b17eb1dcc832961146d56",
+  "source": "operator terminal log",
+  "result": "PASS",
+  "targets": [
+    "xnuva_founding_issuance_delta",
+    "xnuva_core_common",
+    "xnuva_core_node"
+  ],
+  "flags": {
+    "ENABLE_IPC": true,
+    "XNUVA_NATIVE_CPU_MINING": true,
+    "XNUVA_ENABLE_RANDOMX": true,
+    "XNUVA_ENABLE_QUANTUMSHIELD": true,
+    "ENABLE_WALLET": true,
+    "BUILD_GUI": true,
+    "BUILD_TESTS": true
+  },
+  "module_imports": 9,
+  "output": "PASS: proof-specific issuance ceilings, fees-first claims, parent transitions, native Coin/undo provenance and transfer conservation",
+  "warning": "existing nonfatal ignored-attributes warning in profundus_adapter.cpp",
+  "limits": [
+    "component transition checks and serialization, not persistent actual issuance enforcement",
+    "no authenticated PoS validation or reward-originated eligibility",
+    "no actual node startup, chain acceptance, crash/reorg recovery or Quantum Shield runtime"
+  ]
+}
