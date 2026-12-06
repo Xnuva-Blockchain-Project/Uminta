@@ -119,7 +119,7 @@ void WalletModel::pollBalanceChanged()
             transactionTableModel->updateConfirmations();
     }
     const auto duration = elapsed.elapsed();
-    if (duration >= 250) qWarning() << "Aurzola wallet balance/model refresh (ms):" << duration;
+    if (duration >= 250) qWarning() << "Uminta wallet balance/model refresh (ms):" << duration;
 }
 
 void WalletModel::checkBalanceChanged(const interfaces::WalletBalances& new_balances)
@@ -246,7 +246,7 @@ void WalletModel::sendCoins(WalletModelTransaction& transaction)
         std::vector<std::pair<std::string, std::string>> vOrderForm;
         for (const SendCoinsRecipient &rcp : transaction.getRecipients())
         {
-            if (!rcp.message.isEmpty()) // Message from normal aurzola:URI (aurzola:123...?message=example)
+            if (!rcp.message.isEmpty()) // Message from normal uminta:URI (uminta:123...?message=example)
                 vOrderForm.emplace_back("Message", rcp.message.toStdString());
         }
 
