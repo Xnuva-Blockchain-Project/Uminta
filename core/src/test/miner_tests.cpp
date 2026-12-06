@@ -831,10 +831,10 @@ void MinerTestingSetup::TestPrioritisedMining(const CScript& scriptPubKey, const
 }
 
 // NOTE: These tests rely on CreateNewBlock doing its own self-validation!
-BOOST_AUTO_TEST_CASE(aurzola_production_chain_identity)
+BOOST_AUTO_TEST_CASE(production_chain_identity)
 {
-    using aurzola::security::CanCreateProductionBlock;
-    using aurzola::security::ChainIdentityPolicy;
+    using xnuva::security::CanCreateProductionBlock;
+    using xnuva::security::ChainIdentityPolicy;
     const std::string g(64, '1'), b(64, '2'), a(64, '3'), w(64, '0');
     const auto gh = *uint256::FromHex(g);
     const auto bh = *uint256::FromHex(b);
@@ -889,8 +889,8 @@ BOOST_AUTO_TEST_CASE(aurzola_production_chain_identity)
     anchor.nTime = now - 38 * 60 * 60;
     anchor.nStatus = BLOCK_VALID_SCRIPTS;
     const std::string exact_work = w.substr(0, 63) + "3";
-    const aurzola::security::StaleTipRecoveryPolicy recovery{2, a, exact_work};
-    using aurzola::security::CanRecoverStaleTip;
+    const xnuva::security::StaleTipRecoveryPolicy recovery{2, a, exact_work};
+    using xnuva::security::CanRecoverStaleTip;
     BOOST_CHECK(CanRecoverStaleTip(policy, recovery, &anchor, &anchor, false, true, true, now));
     BOOST_CHECK(!CanRecoverStaleTip(policy, recovery, &anchor, &anchor, false, true, false, now));
     BOOST_CHECK(!CanRecoverStaleTip(policy, recovery, &anchor, &anchor, true, true, true, now));

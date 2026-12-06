@@ -34,7 +34,7 @@
 #include <kernel/warning.h>
 #include <logging/timer.h>
 #include <node/blockstorage.h>
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
 #include <node/profundus_adapter.h>
 #endif
 #include <node/utxo_snapshot.h>
@@ -1155,7 +1155,7 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
 
     constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
 
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
     if (m_active_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
         using namespace profundus;
         using D = core_adapter::CandidateDisposition;
@@ -2320,7 +2320,7 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
 
 script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const ChainstateManager& chainman)
 {
-    // Preserve Europa's historical P2SH consensus enforcement.
+    // Inherited P2SH enforcement remains pending native consensus qualification.
     script_verify_flags flags{SCRIPT_VERIFY_P2SH};
 
     if (DeploymentActiveAt(
@@ -2344,7 +2344,7 @@ script_verify_flags GetBlockScriptFlags(const CBlockIndex& block_index, const Ch
         flags |= SCRIPT_VERIFY_NULLDUMMY;
     }
 
-    // Europa did not activate Taproot consensus.
+    // Inherited Taproot restriction remains pending native consensus qualification.
     // No new witness-version rules are activated here.
 
     return flags;
@@ -2560,7 +2560,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     if (lab_check && (!fScriptChecks || !(flags & SCRIPT_VERIFY_WITNESS))) {
         return state.Error("profundus-dry-run-script-checks-required");
     }
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
     // Explicit in-memory regtest fixture, not an assigned production rule.
     // Apply the same check to template validation and actual block connection.
     // No overlapping dry-run callback or assumed-valid shortcut.
@@ -2662,7 +2662,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             break;
         }
 
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
         if (protected_session && !tx.IsCoinBase()) {
             using D = profundus::core_adapter::CandidateDisposition;
             const auto outcome = protected_session->CheckNext(
@@ -5742,12 +5742,12 @@ double ChainstateManager::GuessVerificationProgress(const CBlockIndex* pindex) c
             pindex->GetBlockTime(),
     };
 
-    // Aurzola has no calibrated historical transaction-rate estimate yet.
+    // Uminta has no calibrated historical transaction-rate estimate yet.
     // Use a height/time estimate instead of reporting 100% throughout IBD.
     // This is informational only and does not participate in block validation.
     if (data.dTxRate <= 0.0 && !GetParams().IsMockableChain()) {
         const auto* header = m_best_header ? m_best_header : pindex;
-        return aurzola::EstimateSyncProgress(pindex->nHeight, header->nHeight,
+        return xnuva::EstimateSyncProgress(pindex->nHeight, header->nHeight,
             header->GetBlockTime(), nNow, GetConsensus().nPowTargetSpacing);
     }
 
@@ -6365,7 +6365,7 @@ ChainstateManager::ChainstateManager(const util::SignalInterrupt& interrupt, Opt
       m_validation_cache{m_options.script_execution_cache_bytes, m_options.signature_cache_bytes}
 {
     if (m_options.profundus_regtest_enforcement) {
-#ifndef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
         throw std::invalid_argument("Profundus fixture requires Quantum Shield build");
 #else
         if (m_options.chainparams.GetChainType() != ChainType::REGTEST) {

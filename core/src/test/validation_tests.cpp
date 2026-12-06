@@ -48,9 +48,9 @@ static void TestBlockSubsidyHalvings(int nSubsidyHalvingInterval)
     TestBlockSubsidyHalvings(consensusParams);
 }
 
-BOOST_AUTO_TEST_CASE(aurzola_sync_progress_estimate)
+BOOST_AUTO_TEST_CASE(sync_progress_estimate)
 {
-    using aurzola::EstimateSyncProgress;
+    using xnuva::EstimateSyncProgress;
     BOOST_CHECK_EQUAL(EstimateSyncProgress(0, 100, 1000, 1000, 300), 0.0);
     BOOST_CHECK_EQUAL(EstimateSyncProgress(50, 100, 1000, 1000, 300), 0.5);
     BOOST_CHECK_EQUAL(EstimateSyncProgress(100, 100, 1000, 1000, 300), 1.0);

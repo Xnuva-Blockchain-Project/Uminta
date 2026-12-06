@@ -141,9 +141,7 @@ foreach(pair IN ITEMS "AURZOLA_ENABLE_QUANTUMSHIELD|XNUVA_ENABLE_QUANTUMSHIELD" 
 endforeach()
 option(XNUVA_ENABLE_QUANTUMSHIELD "Build Profundus candidate modules (no consensus activation yet)." ON)
 option(XNUVA_NATIVE_CPU_MINING "Build in-process CPU mining." ON)
-# Keep inherited compile-time source consumers stable until migrated together.
-set(AURZOLA_ENABLE_QUANTUMSHIELD ${XNUVA_ENABLE_QUANTUMSHIELD})
-set(AURZOLA_NATIVE_CPU_MINING ${XNUVA_NATIVE_CPU_MINING})
+
 option(UMINTA_PRODUCTION_CANDIDATE "Declare a production candidate after native qualification." OFF)
 if(UMINTA_PRODUCTION_CANDIDATE)
   message(FATAL_ERROR "Uminta production hold: independent genesis, hybrid consensus, issuance and Quantum Shield enforcement not qualified.")

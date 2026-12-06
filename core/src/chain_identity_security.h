@@ -1,5 +1,5 @@
-#ifndef AURZOLA_CHAIN_IDENTITY_SECURITY_H
-#define AURZOLA_CHAIN_IDENTITY_SECURITY_H
+#ifndef XNUVA_CHAIN_IDENTITY_SECURITY_H
+#define XNUVA_CHAIN_IDENTITY_SECURITY_H
 
 #include <arith_uint256.h>
 #include <chain.h>
@@ -8,7 +8,7 @@
 #include <cstdint>
 #include <string_view>
 
-namespace aurzola::security {
+namespace xnuva::security {
 
 // Local block-template policy, not a new block validity or consensus rule.
 struct ChainIdentityPolicy {
@@ -88,6 +88,6 @@ inline bool CanRecoverStaleTip(const ChainIdentityPolicy& identity,
            CanCreateProductionBlock(identity, tip, /*initial_download=*/false, has_peer);
 }
 
-} // namespace aurzola::security
+} // namespace xnuva::security
 
-#endif // AURZOLA_CHAIN_IDENTITY_SECURITY_H
+#endif // XNUVA_CHAIN_IDENTITY_SECURITY_H

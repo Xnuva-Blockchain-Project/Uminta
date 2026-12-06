@@ -65,8 +65,8 @@ bool MiningReady(NodeContext& node)
     // Preserve the original IBD query short-circuit.
     if (!loading && snapshot.active_tip_is_best_header && snapshot.fresh_tip) {
         snapshot.initial_download = chain.IsInitialBlockDownload();
-        snapshot.chain_identity_valid = aurzola::security::CanCreateProductionBlock(
-            aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
+        snapshot.chain_identity_valid = xnuva::security::CanCreateProductionBlock(
+            xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY, tip,
             snapshot.initial_download, /*has_peer=*/true);
     }
     // Readiness query only; actual parent is checked by acquire/submit.
@@ -75,9 +75,9 @@ bool MiningReady(NodeContext& node)
         resilience::decide(resilience::Intent::mine, snapshot));
     // Retain the existing explicit exact-parent emergency policy; never
     // manufacture shared live corroboration from a connected peer count.
-    return normal_ready || aurzola::security::CanRecoverStaleTip(
-        aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY,
-        aurzola::security::MAINNET_STALE_TIP_RECOVERY, tip, chain.m_best_header,
+    return normal_ready || xnuva::security::CanRecoverStaleTip(
+        xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY,
+        xnuva::security::MAINNET_STALE_TIP_RECOVERY, tip, chain.m_best_header,
         loading, /*has_peer=*/true,
         node.args->GetBoolArg("-recoverstalemainnettip",false), GetTime());
 }

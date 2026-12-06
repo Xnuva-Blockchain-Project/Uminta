@@ -37,7 +37,7 @@ class UnitDisplayStatusBarControl;
 class WalletController;
 class WalletFrame;
 class WalletModel;
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
 class CpuMiningPage;
 #endif
 class HelpMessageDialog;
@@ -123,7 +123,7 @@ private:
     std::unique_ptr<interfaces::Handler> m_handler_question;
     ClientModel* clientModel = nullptr;
     WalletFrame* walletFrame = nullptr;
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     std::unique_ptr<CpuMiningPage> m_cpu_mining;
     QStackedWidget* m_wallet_pages{nullptr};
     QAction* m_mining_action{nullptr};

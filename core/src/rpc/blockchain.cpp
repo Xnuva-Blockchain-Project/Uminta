@@ -5,7 +5,7 @@
 
 #include <rpc/blockchain.h>
 
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
 #include <provider.hpp>
 #endif
 
@@ -3541,17 +3541,17 @@ static RPCHelpMan getquantumshieldinfo()
             }
             result.pushKV("activation_status","not_configured");
             result.pushKV("legacy_outputs_protected",false);
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
             result.pushKV("candidate_native_paths_built",true);
 #else
             result.pushKV("candidate_native_paths_built",false);
 #endif
-#ifdef AURZOLA_QUANTUMSHIELD_WALLET_CANDIDATE
+#ifdef XNUVA_QUANTUMSHIELD_WALLET_CANDIDATE
             result.pushKV("candidate_wallet_built",true);
 #else
             result.pushKV("candidate_wallet_built",false);
 #endif
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
             result.pushKV("candidate_modules_built", true);
             bool provider_available{false};
             try {

@@ -1,12 +1,12 @@
 // Copyright (c) 2026 The XNUVA Blockchain Project developers
 // Distributed under the MIT software license, see COPYING.
-#ifndef AURZOLA_UTIL_SYNC_PROGRESS_H
-#define AURZOLA_UTIL_SYNC_PROGRESS_H
+#ifndef XNUVA_UTIL_SYNC_PROGRESS_H
+#define XNUVA_UTIL_SYNC_PROGRESS_H
 
 #include <algorithm>
 #include <cstdint>
 
-namespace aurzola {
+namespace xnuva {
 // Heuristic for a chain without calibrated transaction statistics.
 // Not a consensus rule or proof of synchronisation. Header heights and
 // elapsed time provide an estimate only; initialblockdownload is authoritative.
@@ -21,5 +21,5 @@ inline double EstimateSyncProgress(int validated_height, int header_height,
     const double extra = spacing > 0 ? std::max(0.0, elapsed / spacing - 1.0) : 0.0;
     return std::clamp(validated / (known + extra), 0.0, 1.0);
 }
-} // namespace aurzola
-#endif // AURZOLA_UTIL_SYNC_PROGRESS_H
+} // namespace xnuva
+#endif // XNUVA_UTIL_SYNC_PROGRESS_H

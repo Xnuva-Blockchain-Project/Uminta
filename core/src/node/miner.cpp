@@ -4,7 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <node/miner.h>
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
 #include <node/profundus_adapter.h>
 #endif
 #include <chain_identity_security.h>
@@ -147,12 +147,12 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
         const bool loading = chainman.m_blockman.LoadingBlocks();
         const bool normal_ready = !loading && pindexPrev &&
             pindexPrev == chainman.m_best_header &&
-            aurzola::security::CanCreateProductionBlock(
-                aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY, pindexPrev,
+            xnuva::security::CanCreateProductionBlock(
+                xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY, pindexPrev,
                 chainman.IsInitialBlockDownload(), has_peer);
-        const bool recovery_ready = aurzola::security::CanRecoverStaleTip(
-            aurzola::security::MAINNET_CHAIN_IDENTITY_POLICY,
-            aurzola::security::MAINNET_STALE_TIP_RECOVERY, pindexPrev,
+        const bool recovery_ready = xnuva::security::CanRecoverStaleTip(
+            xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY,
+            xnuva::security::MAINNET_STALE_TIP_RECOVERY, pindexPrev,
             chainman.m_best_header, loading, has_peer,
             m_options.allow_stale_tip_recovery, GetTime());
         if (chainparams.GetChainType() != ChainType::MAIN ||
@@ -335,7 +335,7 @@ void BlockAssembler::addChunks()
         // before inclusion, including parents in the mempool. No provider
         // work here; completed templates still undergo full validation.
         std::optional<std::uint64_t> candidate_work{m_profundus_fixture_work};
-#ifdef AURZOLA_ENABLE_QUANTUMSHIELD
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
         if (m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
             CCoinsViewMemPool view(&m_chainstate.CoinsTip(),*m_mempool);
             std::uint64_t count=0;

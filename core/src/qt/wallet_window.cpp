@@ -5,7 +5,7 @@
 #include <bitcoin-build-config.h> // IWYU pragma: keep
 
 #include <qt/wallet_window.h>
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
 #include <qt/cpuminingdialog.h>
 #endif
 
@@ -127,7 +127,7 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
             this->message(title, message, style);
         });
         connect(walletFrame, &WalletFrame::currentWalletSet, [this] { updateWalletStatus(); });
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
         m_wallet_pages = new QStackedWidget(this);
         m_wallet_pages->addWidget(walletFrame);
         setCentralWidget(m_wallet_pages);
@@ -246,7 +246,7 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
 
 BitcoinGUI::~BitcoinGUI()
 {
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     m_cpu_mining.reset();
 #endif
     // Unsubscribe from notifications from core
@@ -296,7 +296,7 @@ void BitcoinGUI::createActions()
     historyAction->setCheckable(true);
     historyAction->setShortcut(QKeySequence(QStringLiteral("Alt+4")));
     tabGroup->addAction(historyAction);
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     m_mining_action = new QAction(platformStyle->SingleColorIcon(":/icons/tx_mined"), tr("&Mining"), this);
     m_mining_action->setStatusTip(tr("Manage CPU mining"));
     m_mining_action->setCheckable(true);
@@ -660,7 +660,7 @@ void BitcoinGUI::createToolBars()
         toolbar->addAction(sendCoinsAction);
         toolbar->addAction(receiveCoinsAction);
         toolbar->addAction(historyAction);
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
         toolbar->addAction(m_mining_action);
 #endif
         overviewAction->setChecked(true);
@@ -689,7 +689,7 @@ void BitcoinGUI::createToolBars()
 
 void BitcoinGUI::setClientModel(ClientModel *_clientModel, interfaces::BlockAndHeaderTipInfo* tip_info)
 {
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (!_clientModel) {
         if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
         m_cpu_mining.reset();
@@ -836,7 +836,7 @@ void BitcoinGUI::addWallet(WalletModel* walletModel)
 
 void BitcoinGUI::removeWallet(WalletModel* walletModel)
 {
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (m_cpu_mining) m_cpu_mining->requestStop();
 #endif
     if (!walletFrame) return;
@@ -861,7 +861,7 @@ void BitcoinGUI::removeWallet(WalletModel* walletModel)
 void BitcoinGUI::setCurrentWallet(WalletModel* wallet_model)
 {
     if (!walletFrame || !m_wallet_controller) return;
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (m_cpu_mining && walletFrame->currentWalletModel() != wallet_model) m_cpu_mining->requestStop();
 #endif
     walletFrame->setCurrentWallet(wallet_model);
@@ -882,7 +882,7 @@ void BitcoinGUI::setCurrentWalletBySelectorIndex(int index)
 
 void BitcoinGUI::removeAllWallets()
 {
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (m_cpu_mining) m_cpu_mining->requestStop();
 #endif
     if(!walletFrame)
@@ -898,7 +898,7 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     sendCoinsAction->setEnabled(enabled);
     receiveCoinsAction->setEnabled(enabled);
     historyAction->setEnabled(enabled && !isPrivacyModeActivated());
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     m_mining_action->setEnabled(enabled);
     if (!enabled && m_wallet_pages) {
         m_wallet_pages->setCurrentWidget(walletFrame);
@@ -1054,7 +1054,7 @@ void BitcoinGUI::openClicked()
     }
 }
 
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
 void BitcoinGUI::gotoMiningPage()
 {
     if (!clientModel || !m_wallet_pages || !walletFrame->currentWalletModel()) {
@@ -1079,7 +1079,7 @@ void BitcoinGUI::gotoMiningPage()
 void BitcoinGUI::gotoOverviewPage()
 {
     overviewAction->setChecked(true);
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
 #endif
     if (walletFrame) walletFrame->gotoOverviewPage();
@@ -1088,7 +1088,7 @@ void BitcoinGUI::gotoOverviewPage()
 void BitcoinGUI::gotoHistoryPage()
 {
     historyAction->setChecked(true);
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
 #endif
     if (walletFrame) walletFrame->gotoHistoryPage();
@@ -1097,7 +1097,7 @@ void BitcoinGUI::gotoHistoryPage()
 void BitcoinGUI::gotoReceiveCoinsPage()
 {
     receiveCoinsAction->setChecked(true);
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
 #endif
     if (walletFrame) walletFrame->gotoReceiveCoinsPage();
@@ -1106,7 +1106,7 @@ void BitcoinGUI::gotoReceiveCoinsPage()
 void BitcoinGUI::gotoSendCoinsPage(QString addr)
 {
     sendCoinsAction->setChecked(true);
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
     if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
 #endif
     if (walletFrame) walletFrame->gotoSendCoinsPage(addr);
@@ -1417,7 +1417,7 @@ void BitcoinGUI::changeEvent(QEvent *e)
         sendCoinsAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/send")));
         receiveCoinsAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/receiving_addresses")));
         historyAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/history")));
-#ifdef AURZOLA_NATIVE_CPU_MINING
+#ifdef XNUVA_NATIVE_CPU_MINING
         if (m_mining_action) m_mining_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_mined")));
 #endif
     }
