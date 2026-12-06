@@ -58,5 +58,10 @@ Provisional budgets: ordinary swaps 50m, historical restitution 10m, total ordin
 - Selected smoothing uses 256 deterministic rate steps per epoch (each 29,200 blocks), with extra terminal taper. Proof-specific claim allocation, actual issuance, custody and reorg accounting remain unqualified.
 - Full native checkout/build unavailable in the current execution environment (GitHub DNS/network unavailable; repository connector supports source editing but not compilation). Inherited integration suites intentionally not run while chain factories are on hold. No GitHub Actions enabled, legacy services touched, or production binaries created by this batch.
 
+## Open-source publication policy (6 December 2026)
+- Founder approved public MIT development, subject to publication-readiness audit. Root README and MIT licence prepared; inherited copyright and component licences preserved. The public README states development limitations and migration safeguards.
+- Current tree inventory reviewed: 4,206 entries, not truncated; main is the only returned branch. Filename screening surfaced two inherited certificate PEM paths, not proof of secrets or absence of secrets. Full history/content, tags, submodule licensing and confidential-material review remain outstanding; no public visibility change is authorised until those checks pass. Do not publish private operational evidence, credentials or wallet data.
+- Repository administration/visibility change is not available through the connector; retain private visibility pending local audit and explicit publication action.
+
 ## Safety hold
 Imported source retains other legacy consensus consumers, tests and packaging. Native chain factories now fail closed and recognise no legacy network magic; do not run or publish it as Uminta. The hold is a development safety guard, not an acceptable production build. No genesis, production compilation, or successful Uminta runtime has been established. Inherited Actions were reportedly disabled during import; repository-level settings could not be independently read through the connector. Leave them disabled until the consolidated workflow is ready.
