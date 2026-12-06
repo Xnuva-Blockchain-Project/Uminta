@@ -99,5 +99,9 @@ Provisional budgets: ordinary swaps 50m, historical restitution 10m, total ordin
 - Corrected observed donor-facing Qt wallet and RPC help text, launch arguments, logs and currency-unit labels (9eba017f58d1b8a9a4cbc163995e67ef2357284f). Preserved uppercase feature macros and signed-message hash behavior.
 - Targeted source audit only, not exhaustive repository scan or compiled GUI/runtime test. Historical donor paths and copyright notices remain legitimate matches. The inherited signed-message domain and obsolete build-option rejection are intentionally retained pending protocol and compatibility qualification.
 
+## U02m — active documentation identity correction
+- Replaced misleading donor README, install, security and documentation landing pages in core/; updated localisation identity and contribution guidance. Retained upstream attribution and technical reference material, with explicit distinction from Uminta operating instructions.
+- Corrected the stale statement that the active native client preserves an existing blockchain. Uminta starts independently; the verified offline regtest genesis is not a production genesis. No code, network, mining or feature flags changed.
+
 ## Safety hold
 Imported source retains other legacy consensus consumers, tests and packaging. Native chain factories now fail closed and recognise no legacy network magic; do not run or publish it as Uminta. The hold is a development safety guard, not an acceptable production build. No genesis, production compilation, or successful Uminta runtime has been established. Inherited Actions were reportedly disabled during import; repository-level settings could not be independently read through the connector. Leave them disabled until the consolidated workflow is ready.

@@ -1,14 +1,9 @@
-# Aurzola Core security policy
+# Uminta Core security policy
 
-Transition Release 1 is an unstable experimental pre-release and Transition
-Release 2 is under development. Neither is approved for production wallet use.
+Uminta is foundation-stage software. No production release or live network is established.
 
-For non-sensitive defects use https://github.com/Xnuva-Blockchain-Project/Aurzola/issues.
-For a vulnerability, do not post exploit details, credentials or private
-wallet data publicly. Use GitHub private vulnerability reporting if enabled;
-otherwise request a private reporting channel from the project maintainers
-without disclosing sensitive details in the public request.
+Report non-sensitive defects through [Uminta issues](https://github.com/Xnuva-Blockchain-Project/Uminta/issues). For vulnerabilities, use GitHub private vulnerability reporting if enabled; otherwise request a private channel from the maintainers without publishing sensitive details.
 
-Aurzola is independently maintained. Upstream Bitcoin Core security contacts
-are not Aurzola support contacts. Preserve upstream copyright and licensing;
-assess upstream security fixes independently.
+Do not disclose private keys, recovery phrases, wallet files, RPC credentials or confidential infrastructure information.
+
+The project independently reviews security fixes and shared component updates. Upstream security contacts are not Uminta support channels. Original licences and copyright notices remain applicable.

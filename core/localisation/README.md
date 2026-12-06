@@ -2,7 +2,7 @@
 
 Status: experimental architecture foundation.
 
-Reference implementation: Denzuve Transition Release 1.
+Active application identity: Uminta Core. Previous implementations are historical engineering references; the shared localisation architecture remains currency-neutral.
 
 ## Purpose
 

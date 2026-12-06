@@ -1,7 +1,9 @@
-# Aurzola Core development build
+# Uminta Core — development build
 
-See [repository installation instructions](../INSTALL) and [Linux node staging](../programme/docs/AURZOLA-TR2-NODE.md). Use a new build directory after the source directory rename; CMake caches absolute source paths.
+The active native source is `core/`. Follow the [repository installation instructions](../INSTALL) for the current build configuration and isolated qualification targets.
 
-Upstream platform dependency guidance is available in [doc/](doc/). Some inherited instructions still refer to Bitcoin executable names and are not production Aurzola deployment instructions.
+Use a fresh build directory after a source-path change. CMake caches absolute paths. The inherited [platform dependency references](doc/) are technical guidance, not approved Uminta deployment instructions.
 
-Mainnet mining remains disabled. Use isolated data directories and never overwrite original Europa wallets.
+Native CPU mining, RandomX, Quantum Shield modules, wallet and GUI are required for the production candidate. Their build selection does not establish consensus activation or runtime qualification.
+
+**Do not install or launch against live networks or existing wallet data.** Network startup remains held until independent native consensus is qualified. No production installer or binary is approved.

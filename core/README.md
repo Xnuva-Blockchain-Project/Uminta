@@ -1,74 +1,38 @@
-# Aurzola Core modernised application source
+# Uminta Core — native application source
 
-Development source for Aurzola Transition Release 2.
+**E pluribus unum**
 
-Active source path: `aurzola-core/` within the repository.
+Uminta Core is the independently maintained native client of Uminta (UMTA), developed by the XNUVA Blockchain Project using the Profundus engineering architecture.
 
-NOT APPROVED FOR PRODUCTION DEPLOYMENT.
+**Development software — not approved for production deployment.**
 
-## Historical chain
+The active source directory is `core/`. See the [project specification](../README.md), [build instructions](../INSTALL) and [engineering register](../UMINTA-ENGINEERING-REGISTER.md).
 
-Aurzola preserves the original Europa (ERA) blockchain.
+## Independent blockchain
 
-Authoritative maintained Europa reference:
+Uminta is a new blockchain, not a continuation or reset of a donor blockchain. Its founding design specifies:
 
-https://github.com/Xnuva-Blockchain-Project/Europa
+- Independent genesis, zero genesis issuance and no unrestricted premine.
+- Maximum lifetime issuance of 100 million UMTA, inclusive of conditional migration and restitution allowances.
+- 100 million Prince per UMTA.
+- RandomX V2 CPU mining and selective proof of stake.
+- 180-second target block interval and 256-year nominal ordinary emission.
+- Quantum Shield consensus protection required before production release.
 
-Historical source commit:
+These are design requirements, not a claim that all native consensus rules are implemented. The isolated development regtest genesis proof has been solved and recorded; native parity, full consensus integration and mainnet genesis remain outstanding. Network startup is held pending qualification.
 
-f4ad062b85bf33205c726b4612714b4ea70c41b8
+## Shared engineering
 
-## Modernisation foundation
+Shared RandomX, localisation and Profundus dependencies must remain pinned to reviewed revisions. Changes require targeted qualification.
 
-The application is derived from Bitcoin Core 31.1 and
-the preserved XNUVA Blockchain Project modernisation work.
+## Build and safety
 
-Historical Bitcoin Core reference:
+Use separate build and data directories. Do not open existing production wallets or connect experimental software to live networks. See [INSTALL.md](INSTALL.md) and the [security policy](SECURITY.md).
 
-9be056a8a72b624dae9623b2f7bded92c2a21c91
+## Provenance and licence
 
-Preserved Aurzola functional foundation:
+This native client derives from Bitcoin Core and prior XNUVA modernisation work. Original attribution, licence notices and historical engineering evidence are preserved. Donor histories are not Uminta consensus or deployment instructions.
 
-20fc7ddd5933ffe6770b54f4815f93e368213f85
+See [COPYING](COPYING) and the [repository MIT licence](../LICENSE). Historical source is retained under [legacy evidence](../programme/legacy-evidence/).
 
-## Mainnet compatibility requirements
-
-- Original Europa genesis and blockchain history.
-- Historical Scrypt proof-of-work validation.
-- Original mainnet network identifiers and ports.
-- Original address and private-key compatibility.
-- Historical signature-message compatibility.
-- Original monetary schedule and issuance ceiling.
-- Independently qualified legacy recovery mechanism.
-
-RandomX is enabled for isolated development qualification,
-not mainnet activation.
-
-## Shared components
-
-The RandomX and Localisation dependencies are maintained
-independently and pinned to reviewed Git revisions.
-
-Application builds must not automatically advance
-dependency revisions.
-
-## Development safety
-
-Use isolated development data directories.
-
-Do not open or migrate an original Europa wallet or
-blockchain directory without verified backups and an
-approved migration procedure.
-
-Do not connect experimental builds to the live network
-without explicit qualification authorisation.
-
-## Release qualification
-
-The final branded candidate must satisfy the Golden
-Standard Cryptocurrency Modernisation Handbook.
-
-See the repository-level README for release gates.
-
-Upstream copyright notices and applicable licences
-must be preserved.
+*E pluribus unum.*

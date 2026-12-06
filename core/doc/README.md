@@ -1,14 +1,17 @@
-# Aurzola Core
+# Uminta Core documentation
 
-Aurzola (AUZV) continues the historical Europa (ERA) blockchain under the XNUVA Blockchain Project. Transition Release 2 is development software, not approved for production.
+Uminta (UMTA) is a new independent cryptocurrency developed under the XNUVA Blockchain Project. This native client is under development and is not approved for production.
 
-After following the repository [INSTALL](../../INSTALL) guide, verify the staged binaries:
+Start with the [founding specification](../../README.md), [installation guide](../../INSTALL) and [engineering register](../../UMINTA-ENGINEERING-REGISTER.md).
 
-- `aurzola-qt` — graphical wallet and node.
-- `aurzolad` — headless node.
-- `aurzola-cli` — JSON-RPC client.
-- `aurzola` — wrapper executable where built.
+Planned native executables include:
 
-Use an isolated data directory. Mainnet mining is disabled pending qualification. Windows and macOS packages require independent qualification; no supported installation package is implied here.
+- `uminta-qt` — graphical wallet and node.
+- `umintad` — headless node.
+- `uminta-cli` — JSON-RPC client.
+- `uminta` — command launcher.
+- `uminta-wallet` — wallet utility.
 
-Report non-sensitive Aurzola defects at https://github.com/Xnuva-Blockchain-Project/Aurzola/issues. Do not publish wallets, private keys, RPC credentials or sensitive security details. Upstream Bitcoin Core documentation and attribution remain important technical references, not Aurzola support channels.
+The inherited upstream technical documentation in this directory is provided for reference. It does not establish Uminta compatibility, a supported upgrade procedure, network parameters or production deployment approval.
+
+Report non-sensitive defects at [Uminta issues](https://github.com/Xnuva-Blockchain-Project/Uminta/issues). See the [security policy](../SECURITY.md) for private reporting.
