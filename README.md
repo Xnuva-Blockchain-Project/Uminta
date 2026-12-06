@@ -28,6 +28,10 @@ The design is not a statement of implemented or independently audited consensus.
 
 Independent feature development of the six legacy currency clients has been frozen under the project policy announced on 6 December 2026. Their histories and existing assets are not altered by this repository policy. No network shutdown, forced conversion or guaranteed redemption is announced. Voluntary migration is intended subject to audited liabilities and qualified procedures, including recognised Numoneta historical restitution obligations. No conversion ratios or launch date have been approved for publication. No action is required from holders.
 
+## Native source
+
+The active native source is [core/](core/). Inherited root source and historical donor scripts are evidence only. See [INSTALL](INSTALL) for development build entry points.
+
 ## Development roadmap
 
 1. Independent genesis, addresses, network identifiers and data paths.
@@ -41,7 +45,7 @@ The standalone ordinary emission arithmetic regression is recorded in the engine
 
 ## Source and licensing
 
-The repository preserves donor history and attribution. Uminta-specific project contributions are licensed under the MIT licence; see [LICENSE](LICENSE), [COPYING](COPYING) and [native core notices](aurzola-core/COPYING). Third-party components and submodules remain subject to their own licences and notices. Inherited paths, historical documents and names may still refer to donor currencies; they are not Uminta operating instructions. Do not use inherited deployment scripts as Uminta instructions.
+The repository preserves donor history and attribution. Uminta-specific project contributions are licensed under the MIT licence; see [LICENSE](LICENSE), [COPYING](COPYING) and [native core notices](core/COPYING). Third-party components and submodules remain subject to their own licences and notices. Inherited paths, historical documents and names may still refer to donor currencies; they are not Uminta operating instructions. Do not use inherited deployment scripts as Uminta instructions.
 
 Security-sensitive findings should be reported privately to project maintainers through an available private reporting channel, not posted with credentials or exploitable details.
 

@@ -1,28 +1,21 @@
-Aurzola Core — Transition Release 2 DEVELOPMENT ONLY
+Uminta Core — foundation development, NOT a production release.
 
-The active application source is aurzola-core/, not the inherited root src/.
-Do not build the inherited TaoCoin makefiles for Aurzola deployment.
+Active native application source: core/.
+Historical root src/ and donor scripts are archival, not Uminta build entry points.
+Use a new build directory and never reuse a legacy wallet or data directory.
 
-Linux development build (CMake, compiler and dependency requirements):
+Standalone foundation arithmetic and identity qualification:
+    cmake -S programme/qualification/uminta-foundation -B build/uminta-foundation
+    cmake --build build/uminta-foundation --parallel 2
+    ctest --test-dir build/uminta-foundation --output-on-failure
+
+Native development configuration (requires pinned dependencies and OpenSSL 3.5+):
     git submodule update --init --recursive
-    cmake -S aurzola-core -B build-aurzola -DENABLE_IPC=OFF -DTAO_ENABLE_RANDOMX=ON -DBUILD_GUI=ON
-    cmake --build build-aurzola --parallel 2
-    ctest --test-dir build-aurzola --output-on-failure
+    cmake -S core -B build/uminta-native -DENABLE_WALLET=ON -DBUILD_GUI=ON -DXNUVA_ENABLE_RANDOMX=ON -DXNUVA_NATIVE_CPU_MINING=ON -DXNUVA_ENABLE_QUANTUMSHIELD=ON
+    cmake --build build/uminta-native --parallel 2
 
-See aurzola-core/doc/build-unix.md and aurzola-core/doc/dependencies.md
-for upstream dependency guidance. The full regression qualification also
-requires the pinned external test dataset; see programme/docs/AURZOLA-TR2-REGISTER.md.
-
-Install the build into a disposable staging prefix before system installation:
-    cmake --install build-aurzola --prefix "$HOME/aurzola-tr2-staging"
-
-For a headless build use -DBUILD_GUI=OFF.
-Mainnet P2P: 11342. RPC: 11341 (loopback only by default).
-Default Unix data directory: ~/.aurzola.
-Default PID file: aurzolad.pid; explicit -pid overrides remain supported.
-
-Do not overwrite Europa wallets or data. Do not run development binaries
-against production wallet data. Mainnet mining is disabled. RandomX build
-support does not activate RandomX on mainnet.
-
-See programme/docs/AURZOLA-TR2-NODE.md for isolated node deployment.
+See core/doc/build-unix.md and core/doc/dependencies.md for inherited dependency guidance.
+Native compilation and runtime are not yet qualified. Network startup and production
+candidate declaration intentionally fail closed until independent consensus and genesis
+are integrated. Do not install or launch this source against live wallets or networks.
+Legacy build instructions and evidence are retained for reference only.

@@ -382,7 +382,7 @@ target_link_libraries(xnuva_core_node
     $<TARGET_NAME_IF_EXISTS:USDT::headers>
 )
 # Profundus candidate integration. No new consensus flag or activation.
-if(AURZOLA_ENABLE_QUANTUMSHIELD)
+if(XNUVA_ENABLE_QUANTUMSHIELD)
   include(../cmake/profundus.cmake)
 endif()
 # Phoenix R01: pinned header-only operational resilience policy.
@@ -406,8 +406,7 @@ if(XNUVA_ENABLE_RANDOMX)
 endif()
 
 # Native CPU mining is opt-in at build time and regtest-only at runtime.
-option(AURZOLA_NATIVE_CPU_MINING "Build experimental in-process CPU mining" ON)
-if(AURZOLA_NATIVE_CPU_MINING)
+if(XNUVA_NATIVE_CPU_MINING)
   if(NOT XNUVA_ENABLE_RANDOMX)
     message(FATAL_ERROR "Native CPU mining requires pinned RandomX support")
   endif()

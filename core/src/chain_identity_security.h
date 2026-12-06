@@ -20,17 +20,14 @@ struct ChainIdentityPolicy {
     bool production_block_creation_enabled;
 };
 
-// 2026-12-01 Q07C/Q07D-R2/Q07E-R2: independently maintained legacy Europa
-// (Debian), Frankenstein (VPS1), and Phoenix (T620) agree on these values.
-// Normal synchronized mining is permitted only after the local identity,
-// peer and IBD interlocks pass. Stale-tip recovery is not an override.
+// No inherited network anchor is valid for Uminta. Fail closed until independent qualification.
 inline constexpr ChainIdentityPolicy MAINNET_CHAIN_IDENTITY_POLICY{
-    /* buried_anchor_height = */ 13000,
-    /* genesis_hash = */ "3371d05fac15f3aa5ceb494538e736ea3b9fcb5c78613ef57c0abe3205ac44a3",
-    /* block1_hash = */ "b4bfd0c47191b145e6a74fedc9398cf3b08102418fc23639cca263bb533104e7",
-    /* buried_anchor_hash = */ "fec01c387598a2323026285963474e4d14e990e3b5a9d4cacae6f93bea847e07",
-    /* minimum_chainwork = */ "000000000000000000000000000000000000000000000000000046e2d6b92b7d",
-    /* production_block_creation_enabled = */ true,
+    /* buried_anchor_height = */ -1,
+    /* genesis_hash = */ "",
+    /* block1_hash = */ "",
+    /* buried_anchor_hash = */ "",
+    /* minimum_chainwork = */ "",
+    /* production_block_creation_enabled = */ false,
 };
 
 // Caller holds cs_main when inspecting the live block index.
@@ -69,9 +66,7 @@ struct StaleTipRecoveryPolicy {
     std::string_view chainwork;
 };
 inline constexpr StaleTipRecoveryPolicy MAINNET_STALE_TIP_RECOVERY{
-    14218,
-    "ad8f55f54713dc1540eba5a11fc7bec838550edc94b8ca8ea86be7941340cc45",
-    "00000000000000000000000000000000000000000000000000004726a4d035cc",
+    -1, "", "",
 };
 
 // Caller holds cs_main. The temporary recovery exception applies only to mining

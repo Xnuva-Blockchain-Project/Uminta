@@ -243,7 +243,7 @@ if(ENABLE_WALLET)
   )
 endif()
 
-if(AURZOLA_NATIVE_CPU_MINING AND ENABLE_WALLET)
+if(XNUVA_NATIVE_CPU_MINING AND ENABLE_WALLET)
   target_sources(xnuva_core_gui PRIVATE cpuminingdialog.cpp cpuminingdialog.h)
   target_compile_definitions(xnuva_core_gui PUBLIC AURZOLA_NATIVE_CPU_MINING=1)
 endif()

@@ -1,0 +1,16 @@
+name: Uminta foundation qualification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  foundation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure isolated foundation
+        run: cmake -S programme/qualification/uminta-foundation -B build/uminta-foundation
+      - name: Build isolated foundation
+        run: cmake --build build/uminta-foundation --parallel 2
+      - name: Verify monetary and identity contracts
+        run: ctest --test-dir build/uminta-foundation --output-on-failure

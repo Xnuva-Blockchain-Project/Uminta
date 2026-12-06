@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# Included from aurzola-core/src after xnuva_core_node and xnuva_core_wallet exist.
+# Included from core/src after xnuva_core_node and xnuva_core_wallet exist.
 # Reuse core secp256k1, never add another copy or override its test options.
 find_package(OpenSSL 3.5 REQUIRED COMPONENTS Crypto)
 set(profundus_modules "${PROJECT_SOURCE_DIR}/../programme/modules")

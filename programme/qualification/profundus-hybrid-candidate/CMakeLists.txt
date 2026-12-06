@@ -13,7 +13,7 @@ set(SECP256K1_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(SECP256K1_BUILD_EXHAUSTIVE_TESTS OFF CACHE BOOL "" FORCE)
 set(SECP256K1_BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
 set(SECP256K1_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../aurzola-core/src/secp256k1" secp-lab)
+add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../../core/src/secp256k1" secp-lab)
 FetchContent_Declare(qs_candidate
   GIT_REPOSITORY https://github.com/Xnuva-Blockchain-Project/Xnuva-QuantumShield.git
   GIT_TAG 343daac8f3507248311e9344bd7e8ca9e828a794
