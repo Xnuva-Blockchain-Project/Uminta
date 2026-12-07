@@ -35,6 +35,7 @@
 #include <wallet/receive.h>
 #include <wallet/rpc/wallet.h>
 #include <wallet/spend.h>
+#include <wallet/scriptpubkeyman.h>
 #include <wallet/wallet.h>
 
 #include <memory>
@@ -217,14 +218,25 @@ public:
         if (!dest) return {};
         const auto* hash=std::get_if<PKHash>(&*dest);
         if (!hash) return {};
-        const auto key=m_wallet->GetKey(ToKeyID(*hash));
-        if (!key || !key->IsCompressed()) return {};
-        const CPubKey pub=key->GetPubKey();
+        // The wallet's GetKey lookup finds directly stored descriptor keys,
+        // not the derived children of its ranged HD descriptors. Recover
+        // the child through the owning descriptor's normal signing provider.
+        const auto id=ToKeyID(*hash);
+        const auto solving=m_wallet->GetSolvingProvider(GetScriptForDestination(*dest));
+        CPubKey pub;
+        if (!solving || !solving->GetPubKey(id,pub) ||
+            !pub.IsFullyValid() || !pub.IsCompressed() || pub.GetID()!=id) return {};
+        const auto* manager=dynamic_cast<const DescriptorScriptPubKeyMan*>(
+            m_wallet->GetScriptPubKeyMan(OutputType::LEGACY,false));
+        if (!manager) return {};
+        const auto signing=manager->GetSigningProvider(pub);
+        CKey key;
+        if (!signing || !signing->GetKey(id,key) || key.GetPubKey()!=pub) return {};
         FlatSigningProvider provider;
         std::string error;
         auto descriptors=Parse("pk("+HexStr(pub)+")",provider,error);
         if (descriptors.size()!=1) return {};
-        provider.keys.emplace(pub.GetID(),*key);
+        provider.keys.emplace(pub.GetID(),key);
         WalletDescriptor descriptor(std::move(descriptors.front()),GetTime(),0,1,0);
         if (!m_wallet->AddWalletDescriptor(descriptor,provider,"Uminta staking principal",false)) return {};
         const CScript script=CScript()<<std::vector<unsigned char>(pub.begin(),pub.end())<<OP_CHECKSIG;
