@@ -21,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <type_traits>
@@ -103,6 +104,10 @@ public:
 
     //! Sign isolated founding stake proof inside the wallet; no private key export.
     virtual bool signFoundingStake(const CPubKey&, const uint256&, std::vector<unsigned char>&) { return false; }
+    //! Bounded, nonblocking signing for a specific unlocked wallet output.
+    virtual bool signFoundingStakeForOutput(const COutPoint&, const CPubKey&, const uint256&, std::vector<unsigned char>&) { return false; }
+    //! Public P2PK descriptor from a fresh wallet key, stored internally.
+    virtual std::optional<std::string> getNewFoundingStakeDescriptor() { return {}; }
 
     //! Sign message
     virtual SigningResult signMessage(const std::string& message, const PKHash& pkhash, std::string& str_sig) = 0;
