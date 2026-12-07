@@ -23,10 +23,39 @@ assert all(a[k]==b[k] for k in ("height","bestblock","muhash","total_amount","tx
 print(a["bestblock"])
 PY
 )"
-ROOT="$(mktemp -d "$HOME/uminta-wallet-select-u06.XXXXXX")"
-mkdir "$ROOT/node"
-cp -a "$SOURCE/a/regtest" "$ROOT/node/regtest"
-rm -f "$ROOT/node/regtest/.cookie"
+RESUME="${3:-}"
+if [[ -n "$RESUME" ]]; then
+    ROOT="$(realpath -e "$RESUME")"
+    [[ "$ROOT" == "$HOME"/uminta-wallet-select-u06.* && "$(dirname "$ROOT")" == "$HOME" ]]
+    test ! -e "$ROOT/node/umintad.pid"
+    test ! -e "$ROOT/node/regtest/umintad.pid"
+    test -s "$ROOT/fresh-wallet.json"
+    test ! -e "$ROOT/fresh-mined.json"
+    test ! -e "$ROOT/public-stake-descriptor.txt"
+    EXPECTED="$(python3 - "$ROOT" <<'PY'
+import json,sys
+from pathlib import Path
+from decimal import Decimal
+p=Path(sys.argv[1])
+def read(n): return json.loads((p/n).read_text(),parse_float=Decimal)
+a,b=map(read,("first.json","second.json"))
+assert (a["kernel_txid"],a["kernel_vout"])!=(b["kernel_txid"],b["kernel_vout"])
+before,after,reward=map(read,("principal-before.json","principal-after.json","reward.json"))
+assert before["value"]==after["value"] and before["scriptPubKey"]["hex"]==after["scriptPubKey"]["hex"]
+assert reward["value"]>0
+assert read("fresh-wallet.json")["name"]=="wallet-generated-staking"
+assert (p/"wallet-balances.json").stat().st_size>0
+print(b["hash"])
+PY
+)"
+    cp -p "$ROOT/node/uminta.conf" "$ROOT/uminta.conf.pre-resume-$(date -u +%Y%m%d-%H%M%S)"
+    echo "PASS: preserved prior wallet-selection and stake-reward evidence; resume at fresh descriptor"
+else
+    ROOT="$(mktemp -d "$HOME/uminta-wallet-select-u06.XXXXXX")"
+    mkdir "$ROOT/node"
+    cp -a "$SOURCE/a/regtest" "$ROOT/node/regtest"
+    rm -f "$ROOT/node/regtest/.cookie"
+fi
 PORT="$(python3 - <<'PY'
 import socket
 with socket.socket() as s:
@@ -67,6 +96,7 @@ trap cleanup EXIT
 trap 'echo "FAIL: wallet selection assertion at line $LINENO" >&2' ERR
 "$BUILD/bin/umintad" -datadir="$ROOT/node" -conf="$ROOT/node/uminta.conf" -chain=regtest -pid="$ROOT/node/umintad.pid" -daemonwait
 test "$(rpc getbestblockhash)" = "$EXPECTED"
+if [[ -z "$RESUME" ]]; then
 HEIGHT="$(rpc getblockcount)"
 echo "=== AUTOMATIC WALLET STAKE OUTPUT SELECTION ==="
 rpc createqualificationstake 0 hybrid-qualification >"$ROOT/first.json"
@@ -120,10 +150,15 @@ print("PASS: automatically selected stake accepted, unchanged principal and posi
 PY
 wallet getbalances >"$ROOT/wallet-balances.json"
 echo "PASS: scoped automatic mature P2PK wallet kernel selection and lock exclusion"
+fi
 
 echo "=== FRESH WALLET-OWNED STAKING PRINCIPAL ==="
 FRESH="wallet-generated-staking"
-rpc -named createwallet wallet_name="$FRESH" load_on_startup=true >"$ROOT/fresh-wallet.json"
+if [[ -z "$RESUME" ]]; then
+    rpc -named createwallet wallet_name="$FRESH" load_on_startup=true >"$ROOT/fresh-wallet.json"
+else
+    rpc -rpcwallet="$FRESH" getwalletinfo >"$ROOT/fresh-wallet-resume-info.json"
+fi
 DESC="$(rpc getqualificationstakedescriptor "$FRESH")"
 printf '%s\n' "$DESC" >"$ROOT/public-stake-descriptor.txt"
 python3 - "$ROOT/public-stake-descriptor.txt" <<'PY'
