@@ -94,6 +94,29 @@ rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor false >"$ROOT/pr
 cmp "$ROOT/protected-descriptor.txt" "$ROOT/protected-recovered-descriptor.txt"
 rpc -rpcwallet="$PROTECTED" backupwallet "$ROOT/protected-wallet-backup.dat"
 test -s "$ROOT/protected-wallet-backup.dat"
+echo "=== Q01: ACTUAL ONE-FILE NATIVE ENCRYPTED BACKUP RESTORATION ==="
+RESTORED="batch1-restored-protected"
+rpc -rpcwallet="$PROTECTED" walletlock
+if rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor false >"$ROOT/locked-before-restore.txt" 2>"$ROOT/locked-before-restore.err"; then exit 1; fi
+grep -Fq "Protected record creation/recovery failed" "$ROOT/locked-before-restore.err"
+rpc -named restorewallet wallet_name="$RESTORED" backup_file="$ROOT/protected-wallet-backup.dat" load_on_startup=false >"$ROOT/restored-wallet.json"
+PASS="$(cat "$ROOT/disposable-wallet-password")"
+# Disposable qualification passphrase only; never use production credentials.
+rpc -rpcwallet="$RESTORED" walletpassphrase "$PASS" 86400
+rpc -rpcwallet="$RESTORED" getqualificationprotecteddescriptor false >"$ROOT/restored-descriptor.txt"
+cmp "$ROOT/protected-descriptor.txt" "$ROOT/restored-descriptor.txt"
+NEW_PASS="$(python3 -c 'import secrets;print(secrets.token_hex(32))')"
+rpc -rpcwallet="$RESTORED" walletpassphrasechange "$PASS" "$NEW_PASS"
+rpc -rpcwallet="$RESTORED" walletlock
+rpc -rpcwallet="$RESTORED" walletpassphrase "$NEW_PASS" 86400
+rpc -rpcwallet="$RESTORED" getqualificationprotecteddescriptor false >"$ROOT/restored-after-passphrase-change.txt"
+cmp "$ROOT/protected-descriptor.txt" "$ROOT/restored-after-passphrase-change.txt"
+rpc -rpcwallet="$RESTORED" walletlock
+rpc -named unloadwallet wallet_name="$RESTORED" load_on_startup=false >"$ROOT/restored-unloaded.json"
+rpc -rpcwallet="$PROTECTED" walletpassphrase "$PASS" 86400
+unset PASS NEW_PASS
+touch "$ROOT/Q01-backup-restore.PASS"
+echo "PASS: actual native single-file protected wallet restore, passphrase change and descriptor recovery"
 for kind in classical protected; do
     rpc generatetodescriptor 1 "$(cat "$ROOT/$kind-descriptor.txt")" 1000000 >"$ROOT/$kind-mined.json"
     HASH="$(python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x)==1; print(x[0])' "$ROOT/$kind-mined.json")"
@@ -140,6 +163,8 @@ x=json.load(open(sys.argv[1]));assert x["mature"] and x["eligible"]>0 and not x[
 PY
 echo "=== QUALIFY FRESH CLASSICAL WALLET STAKE ==="
 rpc gettxout "$CT" 0 >"$ROOT/classical-principal-before.json"
+# Wait for native wallet validation callbacks before selection.
+rpc -rpcwallet="$CLASSIC" getwalletinfo >"$ROOT/classical-wallet-before-stake.json"
 rpc createqualificationstake 0 "$CLASSIC" >"$ROOT/classical-stake.json"
 python3 - "$ROOT/classical-stake.json" "$CT" <<'PY'
 import json,sys
@@ -207,6 +232,72 @@ assert block["version"] & (1<<26) and block["tx"][1]["vin"][0]["txid"]==sys.argv
 assert read("pre-protected-stake-chain.json")["chainwork"]==read("post-protected-stake-chain.json")["chainwork"]
 print("PASS: genuinely fresh protected principal matured, dual-signed and staked; preserved eligibility and zero work credit")
 PY
+touch "$ROOT/Q02-fresh-principals.PASS"
+echo "=== Q03: REAL PROTECTED ORDINARY SPEND OF THE NEW STAKE REWARD ==="
+# Spend reward output only, preserving the staked principal.
+# Generate a normal destination in the independent classical wallet.
+DEST="$(rpc -rpcwallet="$CLASSIC" getnewaddress 'Protected reward spend qualification')"
+POINTS="$(python3 - "$ST" <<'PY'
+import json,sys
+print(json.dumps([{"txid":sys.argv[1],"vout":1},{"txid":sys.argv[1],"vout":2}]))
+PY
+)"
+rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutputs "$POINTS" >"$ROOT/protected-inventory-before.json"
+OUTPUTS="$(python3 - "$ROOT/protected-reward.json" "$DEST" <<'PY'
+import json,sys
+from decimal import Decimal
+x=json.load(open(sys.argv[1]),parse_float=Decimal)
+amount=x["amount"]-Decimal("0.01")
+assert amount>0
+print('{"'+sys.argv[2]+'":'+format(amount,'f')+'}')
+PY
+)"
+INPUTS="$(python3 -c 'import json,sys;print(json.dumps([{"txid":sys.argv[1],"vout":2}]))' "$ST")"
+UNSIGNED="$(rpc createrawtransaction "$INPUTS" "$OUTPUTS")"
+printf '%s\n' "$UNSIGNED" >"$ROOT/protected-unsigned.hex"
+rpc -rpcwallet="$PROTECTED" previewqualificationprotectedspend "$UNSIGNED" >"$ROOT/protected-preview.json"
+read -r APPROVED_TIP DIGEST < <(python3 - "$ROOT/protected-preview.json" <<'PY'
+import json,sys
+from decimal import Decimal
+x=json.load(open(sys.argv[1]),parse_float=Decimal)
+assert x["fee"]==Decimal("0.01")
+print(x["tip"],x["digest"])
+PY
+)
+if rpc -rpcwallet="$PROTECTED" signqualificationprotectedspend "$UNSIGNED" "$APPROVED_TIP" "$DIGEST" 0.001 >"$ROOT/fee-cap-unexpected.json" 2>"$ROOT/fee-cap-reject.txt"; then exit 1; fi
+grep -Fq "Protected spend approval, fee, ownership or signing check failed" "$ROOT/fee-cap-reject.txt"
+rpc -rpcwallet="$PROTECTED" signqualificationprotectedspend "$UNSIGNED" "$APPROVED_TIP" "$DIGEST" 0.01 >"$ROOT/protected-signed-spend.json"
+python3 - "$ROOT/protected-signed-spend.json" <<'PY' | rpc -stdin sendrawtransaction >"$ROOT/protected-spend-txid.txt"
+import json,sys
+print(json.load(open(sys.argv[1]))["hex"])
+PY
+TXID="$(cat "$ROOT/protected-spend-txid.txt")"
+rpc getmempoolentry "$TXID" >"$ROOT/protected-mempool.json"
+rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutputs "$POINTS" >"$ROOT/protected-inventory-reserved.json"
+# Advance the mock clock if the preceding test stake used a future slot
+# relative to wall time. No bypass of normal header timestamp validation.
+rpc generatetoaddress 1 "$ADDR" 1000000 >"$ROOT/protected-spend-mined.json"
+MINED="$(python3 -c 'import json,sys;x=json.load(open(sys.argv[1]));assert len(x)==1;print(x[0])' "$ROOT/protected-spend-mined.json")"
+rpc getblock "$MINED" 2 >"$ROOT/protected-spend-block.json"
+rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutputs "$POINTS" >"$ROOT/protected-inventory-after.json"
+rpc -rpcwallet="$CLASSIC" gettransaction "$TXID" >"$ROOT/protected-spend-recipient.json"
+python3 - "$ROOT" "$TXID" <<'PY'
+import json,sys
+from decimal import Decimal
+from pathlib import Path
+p=Path(sys.argv[1])
+def read(n):return json.loads((p/n).read_text(),parse_float=Decimal)
+a,b,c=map(read,("protected-inventory-before.json","protected-inventory-reserved.json","protected-inventory-after.json"))
+reward=read("protected-reward.json")["amount"]
+principal=read("protected-principal-after.json")["amount"]
+assert a["available_verified"]==principal+reward
+assert b["confirmed_reserved"]==reward and b["available_verified"]==principal
+assert c["available_verified"]==principal and c["absent_or_unrelated"]==1
+assert any(t["txid"]==sys.argv[2] for t in read("protected-spend-block.json")["tx"])
+assert read("protected-spend-recipient.json")["amount"]==reward-Decimal("0.01")
+print("PASS: protected reward spend, mempool reservation, actual block inclusion, recipient credit, principal remains")
+PY
+touch "$ROOT/Q03-protected-spend.PASS"
 rpc -rpcwallet="$PROTECTED" walletlock
 if rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor false >"$ROOT/locked-unexpected.txt" 2>"$ROOT/locked-reject.txt"; then exit 1; fi
 grep -Fq "Protected record creation/recovery failed" "$ROOT/locked-reject.txt"
