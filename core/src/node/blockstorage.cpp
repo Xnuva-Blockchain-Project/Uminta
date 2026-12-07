@@ -190,6 +190,14 @@ bool CBlockIndexWorkComparator::operator()(const CBlockIndex* pa, const CBlockIn
     if (a->GetBlockHash()!=b->GetBlockHash()) return a->GetBlockHash()<b->GetBlockHash();
     if (pa->nHeight!=pb->nHeight) return pa->nHeight<pb->nHeight;
 
+    // Isolated candidate: equal-height stakes on the same work anchor
+    // must not depend on message arrival, sequence ID or process address.
+    // Stable ordering is not a production finality or grinding defence.
+    if (xnuva::founding::DeclaresStake(pa->nVersion) &&
+        xnuva::founding::DeclaresStake(pb->nVersion) &&
+        pa->GetBlockHash()!=pb->GetBlockHash())
+        return pa->GetBlockHash()<pb->GetBlockHash();
+
     // ... then by earliest activatable time, ...
     if (pa->nSequenceId < pb->nSequenceId) return false;
     if (pa->nSequenceId > pb->nSequenceId) return true;
