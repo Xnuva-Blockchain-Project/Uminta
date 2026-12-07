@@ -65,46 +65,60 @@ uint256 ProtectedStakeHeaderDigest(const uint256& genesis,const CBlockHeader& bl
 }
 
 namespace {
-bool CheckProtectedHeader(const CBlock& block,const CScript& principal,
+StakeSignatureStatus CheckProtectedHeader(const CBlock& block,const CScript& principal,
     const uint256& genesis,std::span<const unsigned char> signature)
 {
+    using S=StakeSignatureStatus;
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
     using namespace profundus;
     static_assert(PROTECTED_STAKE_WITNESS_BYTES==tx::WITNESS_BYTES);
     // No activation on unapproved networks or an unspecified chain domain.
     if (genesis.IsNull() || !IsProtectedStakeScript(principal) ||
-        signature.size()!=tx::WITNESS_BYTES || !CheckFoundingWitness(block)) return false;
+        signature.size()!=tx::WITNESS_BYTES || !CheckFoundingWitness(block)) return S::Invalid;
     try {
-        if (tx::matches_output({principal.data()+2,32},signature)!=tx::Result::ok) return false;
+        const auto match=tx::matches_output({principal.data()+2,32},signature);
+        if (match==tx::Result::operational_error) return S::LocalError;
+        if (match!=tx::Result::ok) return S::Invalid;
         const auto witness=tx::parse_witness(signature);
-        if (!witness) return false;
+        if (!witness) return S::Invalid;
         std::unique_ptr<secp256k1_context,decltype(&secp256k1_context_destroy)>
             classical(secp256k1_context_create(SECP256K1_CONTEXT_NONE),secp256k1_context_destroy);
         pq::Provider provider;
         const auto digest=ProtectedStakeHeaderDigest(genesis,block);
         const validation::VerificationTask task{Bytes(digest),*witness};
-        return validation::verify_task(Bytes(genesis),task,classical.get(),&provider)==
-            validation::Result::protected_inputs_valid;
-    } catch (...) { return false; }
+        switch (validation::verify_task(Bytes(genesis),task,classical.get(),&provider)) {
+        case validation::Result::protected_inputs_valid: return S::Valid;
+        case validation::Result::invalid_signature_or_key:
+        case validation::Result::malformed: return S::Invalid;
+        default: return S::LocalError;
+        }
+    } catch (...) { return S::LocalError; }
 #else
-    return false;
+    return S::LocalError;
 #endif
 }
 }
 
-bool CheckStoredStakeSignature(const CBlock& block,const uint256& genesis)
+StakeSignatureStatus CheckStoredStakeSignatureStatus(const CBlock& block,const uint256& genesis)
 {
+    using S=StakeSignatureStatus;
     if (!DeclaresStake(block.nVersion) || block.vtx.size()<2 || !block.vtx[1] ||
         block.vtx[1]->vout.size()<3 || block.stake_signature.empty() ||
-        block.stake_signature.size()>PROTECTED_STAKE_WITNESS_BYTES) return false;
-    for (const auto& tx:block.vtx) if (!tx) return false;
+        block.stake_signature.size()>PROTECTED_STAKE_WITNESS_BYTES) return S::Invalid;
+    for (const auto& tx:block.vtx) if (!tx) return S::Invalid;
     bool mutated=false;
-    if (BlockMerkleRoot(block,&mutated)!=block.hashMerkleRoot || mutated) return false;
+    if (BlockMerkleRoot(block,&mutated)!=block.hashMerkleRoot || mutated) return S::Invalid;
     const auto& principal=block.vtx[1]->vout[1].scriptPubKey;
     const auto sig=StoredStakeSignature(block);
     if (IsProtectedStakeScript(principal)) return CheckProtectedHeader(block,principal,genesis,sig);
     const auto key=StakeKey(principal);
-    return sig.size()<=72 && key && key->Verify(block.GetHash(),std::vector<unsigned char>(sig.begin(),sig.end()));
+    return sig.size()<=72 && key && key->Verify(block.GetHash(),std::vector<unsigned char>(sig.begin(),sig.end()))
+        ? S::Valid : S::Invalid;
+}
+
+bool CheckStoredStakeSignature(const CBlock& block,const uint256& genesis)
+{
+    return CheckStoredStakeSignatureStatus(block,genesis)==StakeSignatureStatus::Valid;
 }
 
 CScript StakeMarker(const CBlockHeader& header, int height)
@@ -187,7 +201,7 @@ std::optional<StakeCandidate> CheckStakeCandidate(
         // Authenticate the actual parent UTXO, entire coinstake and the
         // witness-committed header with both keys. No classical fallback.
         if (tx.vout[2].scriptPubKey!=coin->out.scriptPubKey ||
-            !CheckProtectedHeader(block,coin->out.scriptPubKey,genesis,block_signature)) return {};
+            CheckProtectedHeader(block,coin->out.scriptPubKey,genesis,block_signature)!=StakeSignatureStatus::Valid) return {};
         profundus::core_adapter::CandidateQueue queue(2,0);
         const auto authorization=profundus::core_adapter::CheckCandidate(tx,parent_view,genesis,true,
             {0,profundus::core_adapter::REGTEST_PROTECTED_COST,
