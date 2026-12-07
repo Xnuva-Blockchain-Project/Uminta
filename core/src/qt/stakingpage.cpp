@@ -155,6 +155,7 @@ void StakingPage::refresh() try
                         // Do not rescan the entire chainstate every staking slot.
                         const auto inventory=node->executeRpc("getqualificationprotectedwallet",UniValue(UniValue::VARR),uri);
                         if (inventory["tip"].get_str()!=out.parent) { out.waiting=true; return out; }
+                        if (inventory["coverage"].get_str()!="full-rescan") return out;
                         const auto& eligible=inventory["eligible"].getValues();
                         UniValue points(UniValue::VARR);
                         if (!eligible.empty()) {
