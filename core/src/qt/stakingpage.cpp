@@ -117,9 +117,12 @@ void StakingPage::refresh() try
             // authorise the next stage while the same wallet is unlocked.
             auto* node=&m_node;
             m_status->setText(tr("Submitting stake"));
-            m_pending=std::async(std::launch::async,[node,block=std::move(result.block),hash=std::move(result.message)]{
+            m_pending=std::async(std::launch::async,[node,block=std::move(result.block),hash=std::move(result.message),parent=std::move(result.parent)]{
                 Attempt out; out.submitted=true;
                 try {
+                    if (!parent.empty() && node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str()!=parent) {
+                        out.submitted=false; out.waiting=true; return out;
+                    }
                     UniValue params(UniValue::VARR); params.push_back(block);
                     if (node->executeRpc("submitblock",params,"").isNull()) {
                         UniValue query(UniValue::VARR); query.push_back(hash);
@@ -146,6 +149,7 @@ void StakingPage::refresh() try
                 try {
                     UniValue result;
                     if (protected_mode) {
+                        out.parent=node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str();
                         const std::string uri="/wallet/"+QUrl::toPercentEncoding(QString::fromStdString(wallet)).toStdString();
                         UniValue recover(UniValue::VARR); recover.push_back(false);
                         const auto desc=node->executeRpc("getqualificationprotecteddescriptor",recover,uri);
@@ -153,6 +157,7 @@ void StakingPage::refresh() try
                         scan.push_back("start"); objects.push_back(desc.get_str()); scan.push_back(objects);
                         const auto inventory=node->executeRpc("scantxoutset",scan,"");
                         if (!inventory["success"].get_bool()) return out;
+                        if (inventory["bestblock"].get_str()!=out.parent) { out.waiting=true; return out; }
                         UniValue points(UniValue::VARR);
                         for (const auto& entry:inventory["unspents"].getValues()) {
                             if (inventory["height"].getInt<int>()+1-entry["height"].getInt<int>()<512) continue;
@@ -164,7 +169,7 @@ void StakingPage::refresh() try
                         if (points.empty()) { out.waiting=true; return out; }
                         UniValue params(UniValue::VARR); params.push_back(points);
                         result=node->executeRpc("selectqualificationprotectedstake",params,uri);
-                        if (result.isNull()) { out.waiting=true; return out; }
+                        if (result.isNull() || node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str()!=out.parent) { out.waiting=true; return out; }
                     } else {
                         UniValue params(UniValue::VARR); params.push_back(0); params.push_back(wallet); params.push_back(true);
                         result=node->executeRpc("createqualificationstake",params,"");
