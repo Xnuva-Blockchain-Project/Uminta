@@ -119,11 +119,88 @@ assert r["value"]>0
 print("PASS: automatically selected stake accepted, unchanged principal and positive reward")
 PY
 wallet getbalances >"$ROOT/wallet-balances.json"
-rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/direct-after.json"
-rpc stop
-for ((i=0;i<120;i++)); do
-    [[ ! -f "$ROOT/node/umintad.pid" ]] && break
-    sleep 1
-done
-test ! -f "$ROOT/node/umintad.pid"
 echo "PASS: scoped automatic mature P2PK wallet kernel selection and lock exclusion"
+
+echo "=== FRESH WALLET-OWNED STAKING PRINCIPAL ==="
+FRESH="wallet-generated-staking"
+rpc -named createwallet wallet_name="$FRESH" load_on_startup=true >"$ROOT/fresh-wallet.json"
+DESC="$(rpc getqualificationstakedescriptor "$FRESH")"
+printf '%s\n' "$DESC" >"$ROOT/public-stake-descriptor.txt"
+python3 - "$ROOT/public-stake-descriptor.txt" <<'PY'
+import re,sys
+assert re.fullmatch(r"pk\((02|03)[0-9a-f]{64}\)#[a-z0-9]{8}",open(sys.argv[1]).read().strip())
+PY
+rpc generatetodescriptor 1 "$DESC" 1000000 >"$ROOT/fresh-mined.json"
+NEW="$(python3 - "$ROOT/fresh-mined.json" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert len(d)==1
+print(d[0])
+PY
+)"
+test "$(rpc getbestblockhash)" = "$NEW"
+rpc getblock "$NEW" >"$ROOT/fresh-block.json"
+NEW_TX="$(python3 - "$ROOT/fresh-block.json" <<'PY'
+import json,sys
+print(json.load(open(sys.argv[1]))["tx"][0])
+PY
+)"
+rpc -rpcwallet="$FRESH" gettransaction "$NEW_TX" >"$ROOT/fresh-mined-tx.json"
+python3 - "$ROOT/fresh-mined-tx.json" <<'PY'
+import json,sys
+from decimal import Decimal
+d=json.load(open(sys.argv[1]),parse_float=Decimal)
+assert any(x["category"]=="immature" and x["amount"]>0 for x in d["details"])
+print("PASS: fresh wallet-generated P2PK principal receives an actual mining reward")
+PY
+if rpc createqualificationstake 0 "$FRESH" >"$ROOT/immature-stdout.txt" 2>"$ROOT/immature-reject.txt"; then
+    echo "FAIL: immature stake unexpectedly constructed" >&2; exit 1
+fi
+grep -F "No mature eligible P2PK staking kernel" "$ROOT/immature-reject.txt"
+echo "PASS: immature wallet-generated principal cannot stake"
+
+stop_wait() {
+    rpc stop
+    for ((i=0;i<120;i++)); do
+        [[ ! -f "$ROOT/node/umintad.pid" ]] && break
+        sleep 1
+    done
+    test ! -f "$ROOT/node/umintad.pid"
+}
+echo "=== REOPEN FRESH WALLET AND CHECK PERSISTENT OWNERSHIP ==="
+stop_wait
+"$BUILD/bin/umintad" -datadir="$ROOT/node" -conf="$ROOT/node/uminta.conf" -chain=regtest -pid="$ROOT/node/umintad.pid" -daemonwait
+test "$(rpc getbestblockhash)" = "$NEW"
+rpc -rpcwallet="$FRESH" gettransaction "$NEW_TX" >"$ROOT/fresh-reopened-tx.json"
+python3 - "$ROOT" <<'PY'
+import json,sys
+from pathlib import Path
+from decimal import Decimal
+p=Path(sys.argv[1])
+def read(n):return json.loads((p/n).read_text(),parse_float=Decimal)
+a,b=map(read,("fresh-mined-tx.json","fresh-reopened-tx.json"))
+assert a["txid"]==b["txid"] and a["details"]==b["details"]
+print("PASS: wallet-generated principal ownership survives restart")
+PY
+echo "=== LOCKED FRESH WALLET REJECTION ==="
+# Disposable test wallet only; never pass a real wallet passphrase.
+PASS="$(python3 -c 'import secrets;print(secrets.token_hex(32))')"
+rpc -rpcwallet="$FRESH" encryptwallet "$PASS" >"$ROOT/encrypt-result.txt"
+unset PASS
+rpc -rpcwallet="$FRESH" getwalletinfo >"$ROOT/locked-wallet.json"
+python3 - "$ROOT/locked-wallet.json" <<'PY'
+import json,sys
+assert json.load(open(sys.argv[1]))["unlocked_until"]==0
+PY
+if rpc getqualificationstakedescriptor "$FRESH" >"$ROOT/locked-descriptor-stdout.txt" 2>"$ROOT/locked-descriptor-reject.txt"; then
+    echo "FAIL: locked wallet descriptor unexpectedly generated" >&2; exit 1
+fi
+grep -F "Unlocked local descriptor wallet required" "$ROOT/locked-descriptor-reject.txt"
+if rpc createqualificationstake 0 "$FRESH" >"$ROOT/locked-stake-stdout.txt" 2>"$ROOT/locked-stake-reject.txt"; then
+    echo "FAIL: locked wallet stake unexpectedly constructed" >&2; exit 1
+fi
+grep -F "Unlocked local signing wallet required" "$ROOT/locked-stake-reject.txt"
+echo "PASS: locked wallet rejects new staking descriptor and stake signing"
+rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/direct-after.json"
+stop_wait
+echo "PASS: scoped wallet stake selection, fresh principal, restart and locked-wallet campaign"
