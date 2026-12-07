@@ -32,6 +32,27 @@ assert d["height"]==b["blocks"] and d["bestblock"]==b["bestblockhash"]
 print(a["blocks"],a["bestblockhash"],b["blocks"],b["bestblockhash"])
 PY
 )
+# Optional resume of the exact failed pre-admission campaign only.
+RESUME="${4:-}"
+if [[ -n "$RESUME" ]]; then
+    ROOT="$(realpath -e "$RESUME")"
+    [[ "$ROOT" == "$HOME"/uminta-authenticated-side-stake-b1.* && "$(dirname "$ROOT")" == "$HOME" ]]
+    for n in a b; do
+        test -d "$ROOT/$n/regtest"
+        test -f "$ROOT/$n/uminta.conf"
+        test ! -f "$ROOT/$n/umintad.pid"
+        grep -Fx 'chain=regtest' "$ROOT/$n/uminta.conf"
+        grep -Fx 'umintaqualification=1' "$ROOT/$n/uminta.conf"
+        grep -Fx 'networkactive=0' "$ROOT/$n/uminta.conf"
+        grep -Fx 'listen=0' "$ROOT/$n/uminta.conf"
+        grep -Fx 'maxconnections=0' "$ROOT/$n/uminta.conf"
+        grep -Fx 'rpcbind=127.0.0.1' "$ROOT/$n/uminta.conf"
+    done
+    test ! -s "$ROOT/alternate-first.json"
+    test ! -e "$ROOT/alternate-first-local.txt"
+    test ! -e "$ROOT/losing-admission-a-direct.json"
+    echo "Resuming preserved pre-admission copies: $ROOT"
+else
 ROOT="$(mktemp -d "$HOME/uminta-authenticated-side-stake-b1.XXXXXX")"
 for n in a b; do
     mkdir "$ROOT/$n"
@@ -69,6 +90,7 @@ coinstatsindex=1
 persistmempool=0
 EOF
 done
+fi
 rpc() {
     local n="$1"; shift
     "$BUILD/bin/uminta-cli" -datadir="$ROOT/$n" -conf="$ROOT/$n/uminta.conf" -chain=regtest -rpcclienttimeout=120 "$@"
@@ -111,15 +133,58 @@ for k in ("height","bestblock","muhash","total_amount","txouts"):
 print("PASS: matching active tip, provenance-sensitive MuHash, supply and output count")
 PY
 }
+# The historical bootstrap used a deliberately public scalar-one P2PK
+# regtest fixture. This branch test is not a wallet signing qualification.
+# Inspect real eligible, mature, unspent coinbase outputs; never import a
+# key, create replacement funds, or relax consensus.
+fixture_stake() {
+    local label="$1" forbidden="$2" height tip txid hash
+    local script='210279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798ac'
+    tip="$(rpc b getblockcount)"
+    for ((height=1;height<=tip+1-512;height++)); do
+        hash="$(rpc b getblockhash "$height")"
+        rpc b getblock "$hash" 1 >"$ROOT/$label-origin.tmp"
+        txid="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tx"][0])' "$ROOT/$label-origin.tmp")"
+        rpc b gettxout "$txid" 0 false >"$ROOT/$label-utxo.tmp"
+        if ! python3 - "$ROOT/$label-utxo.tmp" "$script" <<'PY'
+import json,sys
+from decimal import Decimal
+s=open(sys.argv[1]).read().strip()
+if not s: sys.exit(1)
+d=json.loads(s,parse_float=Decimal)
+sys.exit(0 if d and d.get("coinbase") and d["confirmations"]>=512
+    and d["value"]>0 and d["scriptPubKey"]["hex"]==sys.argv[2] else 1)
+PY
+        then continue; fi
+        if ! rpc b createqualificationstake "$height" >"$ROOT/$label-candidate.tmp" 2>"$ROOT/$label-last-error.txt"; then
+            grep -Fq 'No mature eligible P2PK staking kernel in the selected window' "$ROOT/$label-last-error.txt" || { cat "$ROOT/$label-last-error.txt" >&2; return 1; }
+            continue
+        fi
+        if ! python3 - "$ROOT/$label-candidate.tmp" "$forbidden" "$txid" <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+assert d["kernel_txid"]==sys.argv[3] and d["kernel_vout"]==0
+sys.exit(0 if d["hash"]!=sys.argv[2] else 1)
+PY
+        then continue; fi
+        mv "$ROOT/$label-candidate.tmp" "$ROOT/$label.json"
+        echo "Selected existing public fixture origin height $height"
+        return 0
+    done
+    echo "No distinct eligible public fixture kernel found; preserve evidence" >&2
+    return 1
+}
 echo "=== REUSE QUALIFIED CHAIN, CREATE ONLY NEW STAKE FORK FIXTURES ==="
 start a
 start b
 test "$(rpc a getbestblockhash)" = "$STAKE_TIP"
-test "$(rpc b getbestblockhash)" = "$STAKE_TIP"
-FIRST_STAKE="$(rpc b getblockhash "$((WORK_HEIGHT+1))")"
-rpc b invalidateblock "$FIRST_STAKE"
+FIRST_STAKE="$(rpc a getblockhash "$((WORK_HEIGHT+1))")"
+if [[ -z "$RESUME" ]]; then
+    test "$(rpc b getbestblockhash)" = "$STAKE_TIP"
+    rpc b invalidateblock "$FIRST_STAKE"
+fi
 test "$(rpc b getbestblockhash)" = "$WORK_TIP"
-rpc b createqualificationstake 0 hybrid-qualification >"$ROOT/alternate-first.json"
+fixture_stake alternate-first "$FIRST_STAKE"
 read -r ALT_FIRST ALT_HEADER ALT_BLOCK < <(python3 - "$ROOT/alternate-first.json" <<'PY'
 import json,sys
 d=json.load(open(sys.argv[1]))
@@ -158,7 +223,7 @@ assert tips[sys.argv[2]]["status"]=="valid-fork",tips
 PY
 echo "PASS: losing stake and undo survived orderly reopen"
 echo "=== AUTHENTICATE DESCENDANT ON NON-ACTIVE PARENT ==="
-rpc b createqualificationstake 0 hybrid-qualification >"$ROOT/alternate-second.json"
+fixture_stake alternate-second "$STAKE_TIP"
 read -r ALT_SECOND ALT_BLOCK < <(python3 - "$ROOT/alternate-second.json" <<'PY'
 import json,sys
 d=json.load(open(sys.argv[1]))
