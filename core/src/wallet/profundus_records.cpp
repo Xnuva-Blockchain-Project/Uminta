@@ -104,6 +104,17 @@ std::optional<CScript> TrackedScript(::wallet::CWallet& owner) noexcept
     } catch(...) {return {};}
 }
 
+bool MarkCoverage(::wallet::CWallet& owner,const uint256& scanned_tip) noexcept
+{
+    try {
+        AssertLockHeld(owner.cs_wallet);
+        const auto script=TrackedScript(owner);
+        if(!script || scanned_tip.IsNull()) return false;
+        auto batch=owner.GetDatabase().MakeBatch();
+        return batch->Write(std::string{"uminta-protected-coverage-v1"},std::make_pair(*script,scanned_tip));
+    } catch(...) {return false;}
+}
+
 std::optional<wallet::PublicPair> CreateRecord(::wallet::CWallet& owner,const uint256& genesis) noexcept
 {
     try {
@@ -878,7 +889,12 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
         const auto balance=InspectOutputs(manager,owner,points);
         if(!balance || balance->tip!=tip->GetBlockHash()) return {};
         std::sort(eligible.begin(),eligible.end());
-        return TrackedInventory{*balance,std::move(eligible),tracked};
+        std::pair<CScript,uint256> coverage;
+        auto batch=owner.GetDatabase().MakeBatch();
+        const auto* covered=batch->Read(std::string{"uminta-protected-coverage-v1"},coverage) &&
+            coverage.first==*script ? manager.m_blockman.LookupBlockIndex(coverage.second):nullptr;
+        return TrackedInventory{*balance,std::move(eligible),tracked,
+            covered && cs.m_chain.Contains(covered)};
     } catch(...) {return {};}
 }
 }
