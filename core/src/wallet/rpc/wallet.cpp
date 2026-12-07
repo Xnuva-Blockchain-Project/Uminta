@@ -1199,6 +1199,50 @@ static RPCHelpMan inspectqualificationprotectedoutputs()
             return out;
         }};
 }
+static RPCHelpMan getqualificationprotectedwallet()
+{
+    return RPCHelpMan{"getqualificationprotectedwallet",
+        "Return native tracked protected inventory and eligible outpoints. Historical coverage requires rescan; not an ordinary wallet balance.",
+        {},
+        RPCResult{RPCResult::Type::OBJ,"","Verified tracked inventory",{
+            {RPCResult::Type::STR_HEX,"tip","Active chain tip"},
+            {RPCResult::Type::STR_AMOUNT,"available_verified","Available tracked value"},
+            {RPCResult::Type::STR_AMOUNT,"confirmed_reserved","Reserved tracked value"},
+            {RPCResult::Type::STR_AMOUNT,"confirmed_immature","Immature tracked value"},
+            {RPCResult::Type::STR_AMOUNT,"pending_incoming","Pending tracked value"},
+            {RPCResult::Type::NUM,"tracked_outputs","Historical output references in native wallet"},
+            {RPCResult::Type::STR,"coverage","History coverage caveat"},
+            {RPCResult::Type::ARR,"eligible","Eligible tracked staking outputs",{
+                {RPCResult::Type::OBJ,"","Outpoint",{
+                    {RPCResult::Type::STR_HEX,"txid","Transaction identifier"},
+                    {RPCResult::Type::NUM,"vout","Output index"}}}}}}},
+        RPCExamples{HelpExampleCli("getqualificationprotectedwallet","")},
+        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto owner=GetWalletForJSONRPCRequest(request);
+            if(!owner) return UniValue::VNULL;
+            auto& manager=ProtectedQualificationManager(*owner);
+            owner->BlockUntilSyncedToCurrentChain();
+            const auto inventory=profundus::wallet_native::InspectTracked(manager,*owner);
+            if(!inventory) throw JSONRPCError(RPC_WALLET_ERROR,"Verified tracked protected inventory unavailable");
+            const auto& balance=inventory->balance;
+            UniValue out(UniValue::VOBJ),eligible(UniValue::VARR);
+            out.pushKV("tip",balance.tip.GetHex());
+            out.pushKV("available_verified",ValueFromAmount(balance.available_verified));
+            out.pushKV("confirmed_reserved",ValueFromAmount(balance.confirmed_reserved));
+            out.pushKV("confirmed_immature",ValueFromAmount(balance.confirmed_immature));
+            out.pushKV("pending_incoming",ValueFromAmount(balance.pending_incoming));
+            out.pushKV("tracked_outputs",static_cast<uint64_t>(inventory->tracked_outputs));
+            out.pushKV("coverage","tracked history; reconcile after full rescan");
+            for(const auto& point:inventory->eligible) {
+                UniValue item(UniValue::VOBJ);
+                item.pushKV("txid",point.hash.ToString());
+                item.pushKV("vout",point.n);
+                eligible.push_back(item);
+            }
+            out.pushKV("eligible",eligible);
+            return out;
+        }};
+}
 #endif
 
 std::span<const CRPCCommand> GetWalletRPCCommands()
@@ -1233,6 +1277,7 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"hidden", &signqualificationprotectedspend},
         {"hidden", &inspectqualificationprotectedoutputs},
         {"hidden", &selectqualificationprotectedstake},
+        {"hidden", &getqualificationprotectedwallet},
 #endif
         {"wallet", &importdescriptors},
         {"wallet", &importprunedfunds},
