@@ -33,6 +33,9 @@ struct Record {
 };
 // Structural startup validation never claims cryptographic ownership.
 [[nodiscard]] bool ValidateRecord(::wallet::DatabaseBatch& batch,bool flagged) noexcept;
+// Public commitment for transaction discovery only. Caller holds cs_wallet.
+// Structural association is not authenticated ownership or spendability.
+[[nodiscard]] std::optional<CScript> TrackedScript(::wallet::CWallet& owner) noexcept;
 // New keys only; atomic record + mandatory immutable format flag.
 // An unlocked encrypted local descriptor wallet is required.
 [[nodiscard]] std::optional<wallet::PublicPair> CreateRecord(
@@ -160,4 +163,13 @@ namespace profundus::wallet_native {
 // Explicit inventory: no claim that the supplied outpoints are exhaustive.
 [[nodiscard]] std::optional<wallet_lab::OwnershipSnapshot> InspectOutputs(
     ChainstateManager& manager,::wallet::CWallet& owner,const std::vector<COutPoint>& points) noexcept;
+struct TrackedInventory {
+    wallet_lab::OwnershipSnapshot balance;
+    std::vector<COutPoint> eligible;
+    size_t tracked_outputs{};
+};
+// Derived from persisted wallet transactions and authenticated active coins.
+// Full historical coverage requires a successful rescan of a marked wallet.
+[[nodiscard]] std::optional<TrackedInventory> InspectTracked(
+    ChainstateManager& manager,::wallet::CWallet& owner) noexcept;
 }
