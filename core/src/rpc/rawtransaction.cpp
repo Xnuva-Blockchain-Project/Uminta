@@ -7,6 +7,7 @@
 #include <chain.h>
 #include <coins.h>
 #include <consensus/amount.h>
+#include <consensus/founding_proof_type.h>
 #include <consensus/validation.h>
 #include <core_io.h>
 #include <index/txindex.h>
@@ -57,7 +58,7 @@ static constexpr decltype(CTransaction::version) DEFAULT_RAWTX_VERSION{CTransact
 
 static void TxToJSON(const CTransaction& tx, const uint256 hashBlock, UniValue& entry,
                      Chainstate& active_chainstate, const CTxUndo* txundo = nullptr,
-                     TxVerbosity verbosity = TxVerbosity::SHOW_DETAILS)
+                     TxVerbosity verbosity = TxVerbosity::SHOW_DETAILS, bool confirmed_coinstake = false)
 {
     CHECK_NONFATAL(verbosity >= TxVerbosity::SHOW_DETAILS);
     // Call into TxToUniv() in bitcoin-common to decode the transaction hex.
@@ -65,7 +66,7 @@ static void TxToJSON(const CTransaction& tx, const uint256 hashBlock, UniValue& 
     // Blockchain contextual information (confirmations and blocktime) is not
     // available to code in bitcoin-common, so we query them here and push the
     // data into the returned UniValue.
-    TxToUniv(tx, /*block_hash=*/uint256(), entry, /*include_hex=*/true, txundo, verbosity);
+    TxToUniv(tx, /*block_hash=*/uint256(), entry, /*include_hex=*/true, txundo, verbosity, {}, confirmed_coinstake);
 
     if (!hashBlock.IsNull()) {
         LOCK(cs_main);
@@ -254,7 +255,9 @@ static RPCHelpMan getrawtransaction()
                         RPCResult::Type::OBJ, "", "",
                         {
                             {RPCResult::Type::ELISION, "", "Same output as verbosity = 1"},
-                            {RPCResult::Type::NUM, "fee", /*optional=*/true, "transaction fee in " + CURRENCY_UNIT + ", omitted if block undo data is not available"},
+                            {RPCResult::Type::NUM, "fee", /*optional=*/true, "transaction fee in " + CURRENCY_UNIT + ", omitted for coinstake or unavailable undo data"},
+                            {RPCResult::Type::BOOL, "coinstake", /*optional=*/true, "Validated coinstake transaction"},
+                            {RPCResult::Type::NUM, "stake_reward", /*optional=*/true, "Gross coinstake increment including redistributed fees, when undo is available"},
                             {RPCResult::Type::ARR, "vin", "",
                             {
                                 {RPCResult::Type::OBJ, "", "utxo being spent",
@@ -368,7 +371,10 @@ static RPCHelpMan getrawtransaction()
         // -1 as blockundo does not have coinbase tx
         undoTX = &blockUndo.vtxundo.at(it - block.vtx.begin() - 1);
     }
-    TxToJSON(*tx, hash_block, result, chainman.ActiveChainstate(), undoTX, TxVerbosity::SHOW_DETAILS_AND_PREVOUT);
+    const bool confirmed_coinstake = block.vtx.size() > 1 && it == block.vtx.begin()+1 &&
+        xnuva::founding::DeclaresStake(block.nVersion) &&
+        WITH_LOCK(::cs_main, return blockindex->IsValid(BLOCK_VALID_SCRIPTS));
+    TxToJSON(*tx, hash_block, result, chainman.ActiveChainstate(), undoTX, TxVerbosity::SHOW_DETAILS_AND_PREVOUT, confirmed_coinstake);
     return result;
 },
     };
