@@ -22,6 +22,7 @@ if(ENABLE_WALLET)
   target_link_libraries(profundus_wallet_keys PUBLIC profundus_validation)
   target_compile_definitions(xnuva_core_node PRIVATE XNUVA_QUANTUMSHIELD_WALLET_CANDIDATE=1)
   target_sources(xnuva_core_wallet PRIVATE wallet/profundus_records.cpp)
+  target_compile_definitions(xnuva_core_wallet PRIVATE XNUVA_NATIVE_PROTECTED_CUSTODY=1)
   target_link_libraries(xnuva_core_wallet PRIVATE profundus_wallet_keys)
 endif()
 
