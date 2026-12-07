@@ -3,6 +3,12 @@
 // ffe6c1d9c6968cf5319c157cfae1ee9950ab9524. No live activation.
 #include <consensus/founding_stake.h>
 #include <consensus/merkle.h>
+#include <consensus/founding_producer.h>
+#include <hash.h>
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+#include <node/profundus_adapter.h>
+#include <memory>
+#endif
 #include <consensus/validation.h>
 #include <arith_uint256.h>
 #include <pow.h>
@@ -45,16 +51,60 @@ std::span<const unsigned char> StoredStakeSignature(const CBlock& block)
     return {reinterpret_cast<const unsigned char*>(block.stake_signature.data()),block.stake_signature.size()};
 }
 
-bool CheckStoredStakeSignature(const CBlock& block)
+bool IsProtectedStakeScript(const CScript& script)
+{
+    return script.size()==34 && script[0]==OP_2 && script[1]==32;
+}
+
+uint256 ProtectedStakeHeaderDigest(const uint256& genesis,const CBlockHeader& block)
+{
+    // Candidate header authorization is separate from ordinary input signing.
+    // The header merkle root also commits the coinbase witness commitment.
+    return (HashWriter{} << std::string{"UMTA-PROTECTED-STAKE-HEADER-V1"} <<
+        genesis << block.GetHash()).GetHash();
+}
+
+namespace {
+bool CheckProtectedHeader(const CBlock& block,const CScript& principal,
+    const uint256& genesis,std::span<const unsigned char> signature)
+{
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+    using namespace profundus;
+    static_assert(PROTECTED_STAKE_WITNESS_BYTES==tx::WITNESS_BYTES);
+    // No activation on unapproved networks or an unspecified chain domain.
+    if (genesis.IsNull() || !IsProtectedStakeScript(principal) ||
+        signature.size()!=tx::WITNESS_BYTES || !CheckFoundingWitness(block)) return false;
+    try {
+        if (tx::matches_output({principal.data()+2,32},signature)!=tx::Result::ok) return false;
+        const auto witness=tx::parse_witness(signature);
+        if (!witness) return false;
+        std::unique_ptr<secp256k1_context,decltype(&secp256k1_context_destroy)>
+            classical(secp256k1_context_create(SECP256K1_CONTEXT_NONE),secp256k1_context_destroy);
+        pq::Provider provider;
+        const auto digest=ProtectedStakeHeaderDigest(genesis,block);
+        const validation::VerificationTask task{Bytes(digest),*witness};
+        return validation::verify_task(Bytes(genesis),task,classical.get(),&provider)==
+            validation::Result::protected_inputs_valid;
+    } catch (...) { return false; }
+#else
+    return false;
+#endif
+}
+}
+
+bool CheckStoredStakeSignature(const CBlock& block,const uint256& genesis)
 {
     if (!DeclaresStake(block.nVersion) || block.vtx.size()<2 || !block.vtx[1] ||
-        block.vtx[1]->vout.size()<3 || block.stake_signature.empty() || block.stake_signature.size()>72) return false;
+        block.vtx[1]->vout.size()<3 || block.stake_signature.empty() ||
+        block.stake_signature.size()>PROTECTED_STAKE_WITNESS_BYTES) return false;
     for (const auto& tx:block.vtx) if (!tx) return false;
     bool mutated=false;
     if (BlockMerkleRoot(block,&mutated)!=block.hashMerkleRoot || mutated) return false;
-    const auto key=StakeKey(block.vtx[1]->vout[1].scriptPubKey);
+    const auto& principal=block.vtx[1]->vout[1].scriptPubKey;
     const auto sig=StoredStakeSignature(block);
-    return key && key->Verify(block.GetHash(),std::vector<unsigned char>(sig.begin(),sig.end()));
+    if (IsProtectedStakeScript(principal)) return CheckProtectedHeader(block,principal,genesis,sig);
+    const auto key=StakeKey(principal);
+    return sig.size()<=72 && key && key->Verify(block.GetHash(),std::vector<unsigned char>(sig.begin(),sig.end()));
 }
 
 CScript StakeMarker(const CBlockHeader& header, int height)
@@ -94,7 +144,7 @@ std::optional<StakeCandidate> CheckStakeCandidate(
     const CCoinsViewCache& parent_view, const IssuanceRecord& issuance,
     const CBlock& block, const CBlockUndo& undo,
     const uint256& authenticated_modifier, uint32_t expected_bits,
-    std::span<const unsigned char> block_signature)
+    std::span<const unsigned char> block_signature, const uint256& genesis)
 {
     using namespace xnuva::amount;
     if (!policy.reward.Valid() || !parent.phashBlock || parent.nHeight < 0 ||
@@ -132,20 +182,37 @@ std::optional<StakeCandidate> CheckStakeCandidate(
     if (!origin || tx.vout[1] != coin->out || tx.vout[1].scriptPubKey == policy.reward.development_script ||
         tx.vout[2].scriptPubKey == policy.reward.development_script ||
         tx.vout[2].scriptPubKey.IsUnspendable()) return {};
-    const auto key = StakeKey(coin->out.scriptPubKey);
-    if (!key) return {};
-    // Require an explicit SIGHASH_ALL signature over the complete coinstake.
-    auto script_it = input.scriptSig.begin();
-    opcodetype opcode;
-    std::vector<unsigned char> signature;
-    if (!input.scriptSig.GetOp(script_it, opcode, signature) ||
-        script_it != input.scriptSig.end() || signature.empty() ||
-        signature.back() != SIGHASH_ALL || !input.scriptWitness.IsNull()) return {};
-    if (!VerifyScript(input.scriptSig, coin->out.scriptPubKey, &input.scriptWitness,
-            SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_STRICTENC | SCRIPT_VERIFY_LOW_S,
-            TransactionSignatureChecker(&tx, 0, coin->out.nValue, MissingDataBehavior::FAIL))) return {};
-    if (block_signature.empty() || block_signature.size() > 72 ||
-        !key->Verify(block.GetHash(), std::vector<unsigned char>(block_signature.begin(), block_signature.end()))) return {};
+    if (IsProtectedStakeScript(coin->out.scriptPubKey)) {
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+        // Authenticate the actual parent UTXO, entire coinstake and the
+        // witness-committed header with both keys. No classical fallback.
+        if (tx.vout[2].scriptPubKey!=coin->out.scriptPubKey ||
+            !CheckProtectedHeader(block,coin->out.scriptPubKey,genesis,block_signature)) return {};
+        profundus::core_adapter::CandidateQueue queue(2,0);
+        const auto authorization=profundus::core_adapter::CheckCandidate(tx,parent_view,genesis,true,
+            {0,profundus::core_adapter::REGTEST_PROTECTED_COST,
+             profundus::core_adapter::REGTEST_PROTECTED_LIMIT},
+            nullptr,nullptr,&queue,profundus::validation::LabEncoding::regtest_v2);
+        if (authorization.result!=profundus::validation::Result::protected_inputs_valid) return {};
+#else
+        return {};
+#endif
+    } else {
+        const auto key = StakeKey(coin->out.scriptPubKey);
+        if (!key) return {};
+        // Require an explicit SIGHASH_ALL signature over the complete coinstake.
+        auto script_it = input.scriptSig.begin();
+        opcodetype opcode;
+        std::vector<unsigned char> signature;
+        if (!input.scriptSig.GetOp(script_it, opcode, signature) ||
+            script_it != input.scriptSig.end() || signature.empty() ||
+            signature.back() != SIGHASH_ALL || !input.scriptWitness.IsNull()) return {};
+        if (!VerifyScript(input.scriptSig, coin->out.scriptPubKey, &input.scriptWitness,
+                SCRIPT_VERIFY_DERSIG | SCRIPT_VERIFY_STRICTENC | SCRIPT_VERIFY_LOW_S,
+                TransactionSignatureChecker(&tx, 0, coin->out.nValue, MissingDataBehavior::FAIL))) return {};
+        if (block_signature.empty() || block_signature.size() > 72 ||
+            !key->Verify(block.GetHash(), std::vector<unsigned char>(block_signature.begin(), block_signature.end()))) return {};
+    }
     const xnuva::pos::Kernel kernel{Bytes(authenticated_modifier), origin->nTime,
         Bytes(input.prevout.hash.ToUint256()), input.prevout.n, block.nTime};
     if (!StakeKernelMeetsTarget(kernel, expected_bits, policy.target_limit, coin->stake_eligible)) return {};
