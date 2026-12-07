@@ -3,6 +3,8 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <core_io.h>
+#include <consensus/founding_proof_type.h>
+#include <primitives/block.h>
 #include <key_io.h>
 #include <policy/rbf.h>
 #include <primitives/transaction_identifier.h>
@@ -17,6 +19,23 @@
 using interfaces::FoundBlock;
 
 namespace wallet {
+// Wallet metadata alone cannot identify a coinstake. Match the confirmed
+// transaction to its position in the active containing block.
+static bool ConfirmedFoundingCoinstake(const CWallet& wallet, const CWalletTx& wtx)
+    EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
+{
+    const auto* confirmed=wtx.state<TxStateConfirmed>();
+    if (!confirmed || confirmed->position_in_block!=1 ||
+        wtx.tx->vin.size()!=1 || wtx.tx->vout.size()<3 ||
+        wtx.tx->vout.size()>4 || wtx.tx->vout[0].nValue!=0 ||
+        !wtx.tx->vout[0].scriptPubKey.IsUnspendable()) return false;
+    CBlock block;
+    bool active{false};
+    return wallet.chain().findBlock(confirmed->confirmed_block_hash, FoundBlock().inActiveChain(active).data(block)) &&
+        active && xnuva::founding::DeclaresStake(block.nVersion) &&
+        block.vtx.size()>=2 && block.vtx[1] && block.vtx[1]->GetHash()==wtx.GetHash();
+}
+
 static void WalletTxToJSON(const CWallet& wallet, const CWalletTx& wtx, UniValue& entry)
     EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
 {
@@ -308,6 +327,26 @@ static void ListTransactions(const CWallet& wallet, const CWalletTx& wtx, int nM
                              bool include_change = false)
     EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet)
 {
+    if (ConfirmedFoundingCoinstake(wallet,wtx)) {
+        if (wallet.GetTxDepthInMainChain(wtx)<nMinDepth) return;
+        CTxDestination dest;
+        const bool has_address=ExtractDestination(wtx.tx->vout[2].scriptPubKey,dest);
+        const auto* book=has_address?wallet.FindAddressBookEntry(dest):nullptr;
+        const std::string label=book?book->GetLabel():std::string{};
+        if (filter_label && *filter_label!=label) return;
+        UniValue entry(UniValue::VOBJ);
+        if (has_address) MaybePushAddress(entry,dest);
+        if (book) entry.pushKV("label",label);
+        const CAmount credit=CachedTxGetCredit(wallet,wtx,/*avoid_reuse=*/false);
+        const CAmount debit=CachedTxGetDebit(wallet,wtx,/*avoid_reuse=*/false);
+        entry.pushKV("category","stake");
+        entry.pushKV("amount",ValueFromAmount(credit-debit));
+        entry.pushKV("vout",2);
+        entry.pushKV("abandoned",wtx.isAbandoned());
+        if (fLong) WalletTxToJSON(wallet,wtx,entry);
+        ret.push_back(std::move(entry));
+        return;
+    }
     CAmount nFee;
     std::list<COutputEntry> listReceived;
     std::list<COutputEntry> listSent;
@@ -741,10 +780,11 @@ RPCHelpMan gettransaction()
     CAmount nCredit = CachedTxGetCredit(*pwallet, wtx, /*avoid_reuse=*/false);
     CAmount nDebit = CachedTxGetDebit(*pwallet, wtx, /*avoid_reuse=*/false);
     CAmount nNet = nCredit - nDebit;
-    CAmount nFee = (CachedTxIsFromMe(*pwallet, wtx) ? wtx.tx->GetValueOut() - nDebit : 0);
+    const bool coinstake=ConfirmedFoundingCoinstake(*pwallet,wtx);
+    CAmount nFee = (!coinstake && CachedTxIsFromMe(*pwallet, wtx) ? wtx.tx->GetValueOut() - nDebit : 0);
 
     entry.pushKV("amount", ValueFromAmount(nNet - nFee));
-    if (CachedTxIsFromMe(*pwallet, wtx))
+    if (!coinstake && CachedTxIsFromMe(*pwallet, wtx))
         entry.pushKV("fee", ValueFromAmount(nFee));
 
     WalletTxToJSON(*pwallet, wtx, entry);
