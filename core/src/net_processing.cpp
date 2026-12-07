@@ -410,6 +410,12 @@ struct Peer {
 
     /** Time of the last getheaders message to this peer */
     NodeClock::time_point m_last_getheaders_timestamp GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    // Founding full-block sync: one bounded request, never an indexed
+    // unverified header. Separate from inherited compact/header queues.
+    uint256 m_founding_requested_hash GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    uint256 m_founding_requested_parent GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    SteadyClock::time_point m_founding_request_deadline GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+
 
     /** Protects m_headers_sync **/
     Mutex m_headers_sync_mutex;
@@ -3261,17 +3267,28 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
                                             bool via_compact_block)
 {
     size_t nCount = headers.size();
-    if (m_chainparams.GetConsensus().founding_issuance_limits && nCount) {
+    if (m_chainparams.GetConsensus().founding_issuance_limits) {
         // Loopback campaign: headers are inventory hints only. Request one
         // full block at a time; no unverified header receives work or stake credit.
         peer.m_last_getheaders_timestamp={};
         if (!pfrom.addr.IsLocal() || via_compact_block || !CheckHeadersAreContinuous(headers)) return;
+        if (!nCount) return;
+        if (!peer.m_founding_requested_hash.IsNull() &&
+            SteadyClock::now()<peer.m_founding_request_deadline) return;
+        peer.m_founding_requested_hash.SetNull();
+        peer.m_founding_requested_parent.SetNull();
         LOCK(cs_main);
         for (const auto& header:headers) {
             const auto* known=m_chainman.m_blockman.LookupBlockIndex(header.GetHash());
             if (known && (known->nStatus & BLOCK_HAVE_DATA)) continue;
             const auto* parent=m_chainman.m_blockman.LookupBlockIndex(header.hashPrevBlock);
             if (!parent || !(parent->nStatus & BLOCK_HAVE_DATA)) return;
+            // Never request a descendant before its full parent is authenticated.
+            if (!parent->IsValid(BLOCK_VALID_SCRIPTS) &&
+                parent->GetBlockHash()!=m_chainparams.GetConsensus().hashGenesisBlock) return;
+            peer.m_founding_requested_hash=header.GetHash();
+            peer.m_founding_requested_parent=header.hashPrevBlock;
+            peer.m_founding_request_deadline=SteadyClock::now()+std::chrono::seconds{30};
             MakeAndPushMessage(pfrom,NetMsgType::GETDATA,std::vector<CInv>{CInv{MSG_WITNESS_BLOCK,header.GetHash()}});
             return;
         }
@@ -3900,6 +3917,12 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
                                      const std::atomic<bool>& interruptMsgProc)
 {
     AssertLockHeld(g_msgproc_mutex);
+    // Enforce the existing founding local-only hold before dispatching ANY
+    // peer message, not merely during SendMessages or BLOCK handling.
+    if (m_chainparams.GetConsensus().founding_issuance_limits && !pfrom.addr.IsLocal()) {
+        pfrom.fDisconnect=true;
+        return;
+    }
 
     LogDebug(BCLog::NET, "received: %s (%u bytes) peer=%d\n", SanitizeString(msg_type), vRecv.size(), pfrom.GetId());
 
@@ -5188,6 +5211,16 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
 
         std::shared_ptr<CBlock> pblock = std::make_shared<CBlock>();
         vRecv >> TX_WITH_WITNESS(*pblock);
+        if (m_chainparams.GetConsensus().founding_issuance_limits) {
+            if (peer.m_founding_requested_hash!=pblock->GetHash() ||
+                peer.m_founding_requested_parent!=pblock->hashPrevBlock ||
+                SteadyClock::now()>=peer.m_founding_request_deadline || !vRecv.empty()) {
+                LogDebug(BCLog::NET,"Ignoring unmatched founding full-block response from peer %d\n",pfrom.GetId());
+                return;
+            }
+            peer.m_founding_requested_hash.SetNull();
+            peer.m_founding_requested_parent.SetNull();
+        }
 
         LogDebug(BCLog::NET, "received block %s peer=%d\n", pblock->GetHash().ToString(), pfrom.GetId());
 
@@ -5222,7 +5255,9 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
             }
         }
         if (m_chainparams.GetConsensus().founding_issuance_limits) {
-            // Full proof authentication in AcceptBlock; no header-only trust.
+            // Exact request binding was verified above. Full proof
+            // authentication still occurs in AcceptBlock; this is not a
+            // header-only work assertion or public network permission.
             forceProcessing=true;
             min_pow_checked=true;
         }
