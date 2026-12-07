@@ -25,6 +25,7 @@ struct CpuMiningNetworkStatus {
     int height{};
     double difficulty{};
     CAmount next_subsidy{};
+    std::string algorithm;
 };
 std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& node);
 // Mainnet requires explicit startup opt-in, a synced chain and connected peers.
