@@ -144,27 +144,24 @@ void StakingPage::refresh() try
         if (slot!=m_last_slot) {
             m_last_slot=slot;
             auto* node=&m_node;
-            m_pending=std::async(std::launch::async,[node,wallet=m_session_wallet,protected_mode=m_protected_session]{
+            m_pending=std::async(std::launch::async,[node,wallet=m_session_wallet,protected_mode=m_protected_session,slot]{
                 Attempt out;
                 try {
                     UniValue result;
                     if (protected_mode) {
                         out.parent=node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str();
                         const std::string uri="/wallet/"+QUrl::toPercentEncoding(QString::fromStdString(wallet)).toStdString();
-                        UniValue recover(UniValue::VARR); recover.push_back(false);
-                        const auto desc=node->executeRpc("getqualificationprotecteddescriptor",recover,uri);
-                        UniValue scan(UniValue::VARR), objects(UniValue::VARR);
-                        scan.push_back("start"); objects.push_back(desc.get_str()); scan.push_back(objects);
-                        const auto inventory=node->executeRpc("scantxoutset",scan,"");
-                        if (!inventory["success"].get_bool()) return out;
-                        if (inventory["bestblock"].get_str()!=out.parent) { out.waiting=true; return out; }
+                        // Native wallet notifications/rescan persist this inventory.
+                        // Do not rescan the entire chainstate every staking slot.
+                        const auto inventory=node->executeRpc("getqualificationprotectedwallet",UniValue(UniValue::VARR),uri);
+                        if (inventory["tip"].get_str()!=out.parent) { out.waiting=true; return out; }
+                        const auto& eligible=inventory["eligible"].getValues();
                         UniValue points(UniValue::VARR);
-                        for (const auto& entry:inventory["unspents"].getValues()) {
-                            if (inventory["height"].getInt<int>()+1-entry["height"].getInt<int>()<512) continue;
-                            UniValue point(UniValue::VOBJ);
-                            point.pushKV("txid",entry["txid"]); point.pushKV("vout",entry["vout"]);
-                            points.push_back(point);
-                            if (points.size()>16) return out; // no silently truncated selection
+                        if (!eligible.empty()) {
+                            const size_t groups=(eligible.size()+15)/16;
+                            const size_t start=16*(static_cast<uint64_t>(slot)%groups);
+                            for (size_t i=start;i<eligible.size() && i<start+16;++i)
+                                points.push_back(eligible[i]);
                         }
                         if (points.empty()) { out.waiting=true; return out; }
                         UniValue params(UniValue::VARR); params.push_back(points);
