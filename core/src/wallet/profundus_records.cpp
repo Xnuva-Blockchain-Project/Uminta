@@ -886,6 +886,18 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
                 if(points.size()>tx::MAX_RECORDS) return {};
             }
         }
+        // Pending credits are read from the actual mempool at this same
+        // snapshot, even if an asynchronous wallet notification is pending.
+        std::set<COutPoint> seen(points.begin(),points.end());
+        for(const auto& ref:pool->entryAll()) {
+            const auto& pending=ref.get().GetTx();
+            for(uint32_t n=0;n<pending.vout.size();++n) {
+                if(pending.vout[n].scriptPubKey!=*script) continue;
+                COutPoint point(pending.GetHash(),n);
+                if(!pool->GetConflictTx(point) && seen.insert(point).second) points.push_back(point);
+                if(points.size()>tx::MAX_RECORDS) return {};
+            }
+        }
         const auto balance=InspectOutputs(manager,owner,points);
         if(!balance || balance->tip!=tip->GetBlockHash()) return {};
         std::sort(eligible.begin(),eligible.end());
