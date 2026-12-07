@@ -67,7 +67,13 @@ BOOST_FIXTURE_TEST_SUITE(profundus_adapter_tests, BasicTestingSetup)
 
 // Changed-path custody test: no mining, blockchain bootstrap, or old sidecar
 // campaign. Exercise one actual encrypted SQLite wallet and one backup file.
-BOOST_AUTO_TEST_CASE(native_protected_record_single_backup)
+struct UmintaProtectedCustodySetup : BasicTestingSetup {
+    UmintaProtectedCustodySetup()
+        : BasicTestingSetup(ChainType::REGTEST,
+            TestOpts{.extra_args={"-umintaqualification=1","-listen=0",
+                                 "-networkactive=0","-maxconnections=0"}}) {}
+};
+BOOST_FIXTURE_TEST_CASE(native_protected_record_single_backup, UmintaProtectedCustodySetup)
 {
     using namespace profundus;
     const auto genesis=uint256::FromHex(xnuva::founding::regtest::BLOCK_ID);
