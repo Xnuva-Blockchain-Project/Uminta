@@ -1146,7 +1146,7 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
         return xnuva::founding::OperationalRegtestPolicy(GetConsensus()).has_value() &&
             index && index->pprev && index->nBits==block.nBits &&
             (!expected_hash || *expected_hash==block_hash) &&
-            xnuva::founding::CheckStoredStakeSignature(block);
+            xnuva::founding::CheckStoredStakeSignature(block,GetConsensus().hashGenesisBlock);
     }
     // Check the header
     // XNUVA_CONTEXTUAL_DISK_READ
