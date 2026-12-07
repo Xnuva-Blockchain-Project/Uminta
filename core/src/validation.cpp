@@ -914,7 +914,16 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
         return false; // state filled in by CheckTxInputs
     }
 
-    if (m_pool.m_opts.require_standard && !AreInputsStandard(tx, m_view)) {
+    // Only this exact qualification profile has a mandatory protected
+    // authorization path in PolicyScriptChecks. Never globally relax
+    // standardness or accept unknown witness versions on other networks.
+    bool protected_regtest=false;
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+    protected_regtest=xnuva::founding::OperationalRegtestPolicy(
+        m_active_chainstate.m_chainman.GetConsensus()).has_value() &&
+        m_active_chainstate.m_chainman.GetParams().GetChainType()==ChainType::REGTEST;
+#endif
+    if (m_pool.m_opts.require_standard && !AreInputsStandard(tx, m_view, protected_regtest)) {
         return state.Invalid(TxValidationResult::TX_INPUTS_NOT_STANDARD, "bad-txns-nonstandard-inputs");
     }
 
