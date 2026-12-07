@@ -1212,6 +1212,7 @@ static RPCHelpMan getqualificationprotectedwallet()
             {RPCResult::Type::STR_AMOUNT,"pending_incoming","Pending tracked value"},
             {RPCResult::Type::NUM,"tracked_outputs","Historical output references in native wallet"},
             {RPCResult::Type::STR,"coverage","History coverage caveat"},
+            {RPCResult::Type::STR_AMOUNT,"eligible_amount","Total authenticated mature unreserved staking-eligible value"},
             {RPCResult::Type::ARR,"eligible","Eligible tracked staking outputs",{
                 {RPCResult::Type::OBJ,"","Outpoint",{
                     {RPCResult::Type::STR_HEX,"txid","Transaction identifier"},
@@ -1239,6 +1240,7 @@ static RPCHelpMan getqualificationprotectedwallet()
                 item.pushKV("vout",point.n);
                 eligible.push_back(item);
             }
+            out.pushKV("eligible_amount",ValueFromAmount(inventory->eligible_amount));
             out.pushKV("eligible",eligible);
             return out;
         }};

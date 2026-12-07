@@ -2047,10 +2047,7 @@ void Chainstate::CheckForkWarningConditions()
 
     // Stake contributes no proof-of-work. Use the most recent work block
     // for the six-work-block warning threshold, not a zero-work stake tip.
-    const CBlockIndex* work_tip = m_chain.Tip();
-    while (work_tip && xnuva::founding::DeclaresStake(work_tip->nVersion)) work_tip = work_tip->pprev;
-    if (work_tip && m_chainman.m_best_invalid &&
-        m_chainman.m_best_invalid->nChainWork > m_chain.Tip()->nChainWork + (GetBlockProof(*work_tip) * 6)) {
+    if (HasExcessInvalidWork(m_chain.Tip(),m_chainman.m_best_invalid)) {
         LogWarning("Found invalid chain more than 6 blocks longer than our best chain. This could be due to database corruption or consensus incompatibility with peers.");
         m_chainman.GetNotifications().warningSet(
             kernel::Warning::LARGE_WORK_INVALID_CHAIN,

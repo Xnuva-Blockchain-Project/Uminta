@@ -106,7 +106,8 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     form->addRow(tr("Session rewards:"),m_rewards);
     form->addRow(tr("Elapsed session time:"),m_duration);
     form->addRow(tr("Last accepted stake:"),m_last_accepted);
-    form->addRow(tr("Eligible protected outputs:"),m_eligible);
+    form->addRow(tr("Eligible protected staking:"),m_eligible);
+    m_eligible->setToolTip(tr("Authenticated eligible value and output count at the last protected inventory observation; not an estimate or ordinary wallet balance."));
     layout->addLayout(form);
     m_protected_mode=new QCheckBox(tr("Use protected staking"),this);
     m_protected_mode->setObjectName("protectedStakingMode");
@@ -162,7 +163,7 @@ void StakingPage::start()
     m_last_accepted->setText(tr("None"));
     m_eligible->setText(tr("Not measured"));
     m_duration->setText(QStringLiteral("0 s"));
-    m_elapsed.restart();
+    m_elapsed.start();
     m_sample_second=0;
     m_chart->clear();
     m_chart->append(0,0);
@@ -196,7 +197,9 @@ void StakingPage::refresh() try
     if (m_enabled && (!available || !model || model->wallet().getWalletName()!=m_session_wallet)) requestStop();
     if (m_pending.valid() && m_pending.wait_for(0s)==std::future_status::ready) {
         Attempt result=m_pending.get();
-        if (result.eligible_count) m_eligible->setText(QString::number(static_cast<qulonglong>(*result.eligible_count)));
+        if (result.eligible_count && result.eligible_amount) {
+            m_eligible->setText(tr("%1 (%2 outputs)").arg(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,*result.eligible_amount)).arg(static_cast<qulonglong>(*result.eligible_count)));
+        }
         if (result.submitted && result.accepted) {
             m_blocks->setText(QString::number(static_cast<qulonglong>(++m_accepted)));
             if (!result.reward || *result.reward<0 ||
@@ -270,6 +273,8 @@ void StakingPage::refresh() try
                         if (inventory["coverage"].get_str()!="full-rescan") return out;
                         const auto& eligible=inventory["eligible"].getValues();
                         out.eligible_count=static_cast<uint64_t>(eligible.size());
+                        CAmount eligible_amount{0};
+                        if (inventory["eligible_amount"].isNum() && BitcoinUnits::parse(BitcoinUnit::BTC,QString::fromStdString(inventory["eligible_amount"].getValStr()),&eligible_amount) && eligible_amount>=0) out.eligible_amount=eligible_amount;
                         UniValue points(UniValue::VARR);
                         if (!eligible.empty()) {
                             const size_t groups=(eligible.size()+15)/16;

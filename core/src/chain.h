@@ -307,6 +307,15 @@ inline arith_uint256 GetBlockProof(const CBlockIndex& block) { return xnuva::fou
 /** Compute how much work a block header corresponds to. */
 inline arith_uint256 GetBlockProof(const CBlockHeader& header) { return xnuva::founding::DeclaresStake(header.nVersion) ? arith_uint256{} : GetBitsProof(header.nBits); }
 
+/** Invalid-chain warning uses the most recent actual work proof, never zero-work stake. */
+inline bool HasExcessInvalidWork(const CBlockIndex* tip,const CBlockIndex* invalid)
+{
+    if (!tip || !invalid) return false;
+    const CBlockIndex* work=tip;
+    while (work && xnuva::founding::DeclaresStake(work->nVersion)) work=work->pprev;
+    return work && invalid->nChainWork>tip->nChainWork+(GetBlockProof(*work)*6);
+}
+
 /** Return the time it would take to redo the work difference between from and to, assuming the current hashrate corresponds to the difficulty at tip, in seconds. */
 int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& from, const CBlockIndex& tip, const Consensus::Params&);
 /** Find the forking point between two chain tips. */

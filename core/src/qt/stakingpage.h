@@ -33,6 +33,7 @@ private:
         bool waiting{false};
         std::optional<CAmount> reward;
         std::optional<uint64_t> eligible_count;
+        std::optional<CAmount> eligible_amount;
         std::string block;
         std::string message;
         std::string parent; // Protected candidate's observed active tip

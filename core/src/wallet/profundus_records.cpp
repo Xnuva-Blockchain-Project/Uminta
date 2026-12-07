@@ -864,6 +864,7 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
         auto* pool=cs.GetMempool();
         if(!tip || !pool || owner.GetLastBlockHash()!=tip->GetBlockHash()) return {};
         std::vector<COutPoint> points,eligible;
+        CAmount eligible_amount{0};
         size_t tracked{};
         LOCK(pool->cs);
         for(const auto& [id,wtx]:owner.mapWallet) {
@@ -878,8 +879,11 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
                     if(coin->ValidStakeEligibility() &&
                         coin->stake_eligible>=xnuva::founding::MINIMUM_STAKE_ATOMS &&
                         int64_t{tip->nHeight}+1-coin->nHeight>=xnuva::founding::STAKE_MATURITY_BLOCKS &&
-                        !owner.IsLockedCoin(point) && !pool->GetConflictTx(point))
+                        !owner.IsLockedCoin(point) && !pool->GetConflictTx(point)) {
+                        if (!MoneyRange(coin->stake_eligible) || coin->stake_eligible>MAX_MONEY-eligible_amount) return {};
+                        eligible_amount+=coin->stake_eligible;
                         eligible.push_back(point);
+                    }
                 } else if(const auto pending=pool->get(id);
                     pending && n<pending->vout.size() && pending->vout[n].scriptPubKey==*script &&
                     !pool->GetConflictTx(point)) points.push_back(point);
@@ -906,7 +910,7 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
         const auto* covered=batch->Read(std::string{"uminta-protected-coverage-v1"},coverage) &&
             coverage.first==*script ? manager.m_blockman.LookupBlockIndex(coverage.second):nullptr;
         return TrackedInventory{*balance,std::move(eligible),tracked,
-            covered && cs.m_chain.Contains(covered)};
+            covered && cs.m_chain.Contains(covered),eligible_amount};
     } catch(...) {return {};}
 }
 }

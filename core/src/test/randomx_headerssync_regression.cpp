@@ -10,6 +10,12 @@
 #include <consensus/pow/pow_seed_tracker.h>
 #include <consensus/pow/pow_contextual_hash.h>
 #include <crypto/pow/randomx.h>
+#include <node/abort.h>
+#include <node/interface_ui.h>
+#include <util/translation.h>
+#include <boost/signals2/connection.hpp>
+#include <atomic>
+#include <cstdlib>
 
 #include <algorithm>
 #include <cstdint>
@@ -782,6 +788,45 @@ void RunSeedBoundaryRegression()
         "Rejected batch cannot alter seed");
 }
 
+void RunRemainingCorrectiveGates()
+{
+    // Real AbortNode notification order, without inducing a production failure
+    // or exposing an injection RPC in the shipped node.
+    std::atomic<int> exit_status{EXIT_SUCCESS};
+    bool shutdown=false, modal=false;
+    boost::signals2::scoped_connection message{uiInterface.ThreadSafeMessageBox_connect(
+        [&](const bilingual_str&,unsigned int style) {
+            Require(shutdown && exit_status.load()==EXIT_FAILURE,
+                "F03 shutdown and failure published before modal notification");
+            Require((style&CClientUIInterface::MODAL)!=0,"F03 actual fatal modal");
+            modal=true;
+            return false;
+        })};
+    node::AbortNode([&] {
+        Require(exit_status.load()==EXIT_FAILURE,"F03 failure published before shutdown request");
+        shutdown=true;
+        return true;
+    },exit_status,Untranslated("isolated corrective regression"),nullptr);
+    Require(modal && shutdown,"F03 actual abort path exercised");
+    // Exercise the exact shared warning predicate with a work ancestor and
+    // multiple stake descendants; this is not a real competing-chain test.
+    CBlockIndex work{}, stake{}, next{}, invalid{};
+    work.nVersion=1; work.nBits=0x207fffff;
+    const auto proof=GetBlockProof(work);
+    Require(proof>arith_uint256{},"F07 actual work proof nonzero");
+    work.nChainWork=proof*100;
+    stake.nVersion=static_cast<int32_t>(xnuva::founding::STAKE_VERSION_BIT);
+    stake.pprev=&work; stake.nChainWork=work.nChainWork;
+    next.nVersion=stake.nVersion; next.pprev=&stake; next.nChainWork=stake.nChainWork;
+    invalid.nChainWork=work.nChainWork+proof;
+    Require(!HasExcessInvalidWork(&next,&invalid),"F07 stake tip does not reduce threshold to zero");
+    invalid.nChainWork=work.nChainWork+proof*6;
+    Require(!HasExcessInvalidWork(&next,&invalid),"F07 six-work boundary does not warn");
+    invalid.nChainWork=work.nChainWork+proof*7;
+    Require(HasExcessInvalidWork(&next,&invalid),"F07 excessive invalid work still warns");
+    Require(HasExcessInvalidWork(&work,&invalid),"F07 ordinary work tip still warns");
+}
+
 void RunCorrectiveDelta()
 {
     Consensus::Params consensus{};
@@ -828,6 +873,11 @@ void RunCorrectiveDelta()
 int main(int argc, char** argv)
 {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--umt-f09-gates") {
+            RunRemainingCorrectiveGates();
+            std::cout << "FOCUSED F03/F07 GATES PASSED\n";
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--umt-f01-f08") {
             RunCorrectiveDelta();
             std::cout << "CORRECTIVE DELTA PASSED\n";
