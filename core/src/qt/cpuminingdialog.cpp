@@ -272,6 +272,7 @@ void CpuMiningPage::refresh()
     if (sample && node_ready) {
         const auto network=node::GetCpuMiningNetworkStatus(*m_node.context());
         if (network) {
+            if (!active) m_algorithm->setText(QString::fromStdString(network->algorithm));
             m_height->setText(QString::number(network->height));
             m_difficulty->setText(QString::number(network->difficulty,'g',6));
             m_subsidy->setText(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,network->next_subsidy));
