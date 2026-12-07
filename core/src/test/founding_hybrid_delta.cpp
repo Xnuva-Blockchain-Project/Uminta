@@ -24,6 +24,7 @@
 #include <array>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 const TranslateFn G_TRANSLATION_FUN{nullptr};
 using namespace xnuva::founding;
@@ -48,7 +49,12 @@ static CTransactionRef Coinbase(int height, CAmount pub, const CScript& script,
 }
 int main(int argc, char** argv) {
     try {
-        Require(argc == 2, "supply a fresh isolated database path");
+        Require(argc==2 || (argc==3 && std::string_view{argv[2]}=="--protected-stake-only"),
+            "supply a fresh isolated database path [--protected-stake-only]");
+        const bool protected_only=argc==3;
+#ifndef UMINTA_TEST_PROTECTED
+        Require(!protected_only,"protected stake delta requires wallet and Quantum Shield");
+#endif
         const auto path = fs::PathFromString(argv[1]);
         Require(!fs::exists(path), "refuse an existing database");
         const DBParams dbparams{.path=path, .cache_bytes=1U<<20,
@@ -136,6 +142,109 @@ int main(int argc, char** argv) {
             Require(protected_key.has_value(),"generate hybrid wallet fixture");
             const auto commitment=protected_key->public_pair.commitment;
             fee_script=CScript()<<OP_2<<std::vector<unsigned char>(commitment.begin(),commitment.end());
+            if (protected_only) {
+                // Synthetic authenticated parent prefix is reused; no new
+                // RandomX bootstrap or repetition of the earlier full delta.
+                namespace ptx=profundus::tx;
+                CCoinsViewCache protected_view(&view);
+                Coin protected_coin{CTxOut{coin.out.nValue,fee_script},coin.nHeight,false};
+                protected_coin.stake_eligible=coin.stake_eligible;
+                Require(protected_view.SpendCoin(kernel_out),"replace fixture principal in disposable view");
+                protected_view.AddCoin(kernel_out,Coin{protected_coin},false);
+                CBlock candidate;
+                candidate.nVersion=static_cast<int32_t>(1|STAKE_VERSION_BIT);
+                candidate.hashPrevBlock=parent_record.block;
+                candidate.nBits=*NextHybridBits(policy,parent_record,HybridProof::Stake);
+                candidate.nTime=(parent.nTime+16)&~uint32_t{15};
+                xnuva::pos::Kernel k{Bytes(parent_record.hybrid.modifier),index[1].nTime,
+                    Bytes(kernel_out.hash.ToUint256()),kernel_out.n,candidate.nTime};
+                bool solved=false;
+                for (int n=0;n<4096;++n,candidate.nTime+=16) {
+                    k.time=candidate.nTime;
+                    if (StakeKernelMeetsTarget(k,candidate.nBits,policy.stake_limit,protected_coin.stake_eligible)) {
+                        solved=true;break;
+                    }
+                }
+                Require(solved,"protected stake fixture kernel");
+                const auto built=BuildStakeReward(policy.reward,parent_record,candidate,HEIGHT,0,
+                    kernel_out,protected_coin,fee_script);
+                Require(built.has_value(),"protected stake reward template");
+                CMutableTransaction signed_tx=*built;
+                const std::array<ptx::Prevout,1> inputs{{{Bytes(kernel_out.hash.ToUint256()),
+                    kernel_out.n,static_cast<uint64_t>(protected_coin.out.nValue),
+                    {fee_script.data(),fee_script.size()},signed_tx.vin[0].nSequence}}};
+                std::vector<ptx::Output> outputs;
+                for (const auto& out:signed_tx.vout)
+                    outputs.push_back({static_cast<uint64_t>(out.nValue),
+                        {out.scriptPubKey.data(),out.scriptPubKey.size()}});
+                ptx::Digest digest{},bound{};
+                Require(ptx::transaction_commitment(chain,signed_tx.version,inputs,outputs,
+                    signed_tx.nLockTime,digest)==ptx::Result::ok &&
+                    ptx::spending_commitment(digest,0,1,bound)==ptx::Result::ok,
+                    "protected coinstake signing commitment");
+                const auto authorization=profundus::wallet::sign_candidate(chain,commitment,bound,
+                    wrapping.bytes,protected_key->encrypted);
+                Require(authorization.has_value(),"dual-sign coinstake");
+                const auto fields=ptx::parse_witness(*authorization);
+                Require(fields.has_value(),"parse coinstake witness");
+                for (const auto field:{fields->classical_key,fields->pq_key,
+                    fields->classical_signature,fields->pq_signature})
+                    signed_tx.vin[0].scriptWitness.stack.emplace_back(field.begin(),field.end());
+                const auto seal=[&](const CMutableTransaction& transaction) {
+                    CBlock result(static_cast<const CBlockHeader&>(candidate));
+                    result.vtx.push_back(Coinbase(HEIGHT,0,CScript()<<OP_RETURN,0,developer));
+                    result.vtx.push_back(MakeTransactionRef(transaction));
+                    Require(PrepareFoundingWitness(result),"protected stake witness commitment");
+                    result.hashMerkleRoot=BlockMerkleRoot(result);
+                    const auto signature=profundus::wallet::sign_candidate(chain,commitment,
+                        Bytes(ProtectedStakeHeaderDigest(params.hashGenesisBlock,result)),
+                        wrapping.bytes,protected_key->encrypted);
+                    Require(signature.has_value(),"dual-sign protected header");
+                    result.stake_signature.assign(signature->begin(),signature->end());
+                    return result;
+                };
+                const auto block=seal(signed_tx);
+                Require(block.stake_signature.size()==PROTECTED_STAKE_WITNESS_BYTES &&
+                    CheckStoredStakeSignature(block,params.hashGenesisBlock) &&
+                    !CheckStoredStakeSignature(block,uint256{1}),"protected header and chain domain");
+                DataStream bytes;
+                bytes<<TX_WITH_WITNESS(block);
+                CBlock decoded;
+                bytes>>TX_WITH_WITNESS(decoded);
+                Require(bytes.empty() && decoded.GetHash()==block.GetHash() &&
+                    decoded.stake_signature==block.stake_signature &&
+                    CheckStoredStakeSignature(decoded,params.hashGenesisBlock),"protected stake wire roundtrip");
+                constexpr auto flags=SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG |
+                    SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY |
+                    SCRIPT_VERIFY_WITNESS | SCRIPT_VERIFY_NULLDUMMY;
+                auto invalid=block;
+                invalid.stake_signature.back()^=1;
+                Require(!CheckStoredStakeSignature(invalid,params.hashGenesisBlock) &&
+                    !ConnectHybridCoins(policy,params,index[HEIGHT-1],protected_view,invalid,
+                        StoredStakeSignature(invalid),flags),"reject altered protected header signature");
+                auto bad_tx=signed_tx;
+                bad_tx.vin[0].scriptWitness.stack[3].back()^=1;
+                const auto bad=seal(bad_tx);
+                Require(CheckStoredStakeSignature(bad,params.hashGenesisBlock) &&
+                    !ConnectHybridCoins(policy,params,index[HEIGHT-1],protected_view,bad,
+                        StoredStakeSignature(bad),flags) &&
+                    protected_view.GetBestBlock()==parent_record.block,
+                    "valid header cannot override invalid protected coinstake");
+                const auto undo=ConnectHybridCoins(policy,params,index[HEIGHT-1],protected_view,decoded,
+                    StoredStakeSignature(decoded),flags);
+                Require(undo.has_value(),"connect protected stake");
+                const auto record=protected_view.GetIssuanceAt(decoded.GetHash());
+                Require(record && record->hybrid.proven_work==parent_record.hybrid.proven_work &&
+                    protected_view.GetCoin(COutPoint(decoded.vtx[1]->GetHash(),1))->out==protected_coin.out &&
+                    protected_view.GetCoin(COutPoint(decoded.vtx[1]->GetHash(),1))->stake_eligible==protected_coin.stake_eligible,
+                    "protected stake preserves principal and zero work credit");
+                Require(DisconnectHybridCoins(policy,params,index[HEIGHT-1],protected_view,decoded,
+                    *undo,StoredStakeSignature(decoded)) &&
+                    ReplayHybridCoins(policy,params,index[HEIGHT-1],protected_view,decoded,
+                    *undo,StoredStakeSignature(decoded)),"protected stake undo and authenticated replay");
+                std::cout<<"PASS: protected stake dual authorization, chain domain, framing, mutation rejection, principal and replay\\n";
+                return 0;
+            }
 #endif
             Coin fee_coin{CTxOut{1000,fee_script},1,false};
             fee_coin.stake_eligible=700;
