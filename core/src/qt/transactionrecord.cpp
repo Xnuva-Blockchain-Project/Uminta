@@ -46,6 +46,22 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const interface
         }
     }
 
+    // Only the wallet interface may attach this marker, after matching
+    // the confirmed transaction against an active, stake-declared block.
+    const auto stake = mapValue.find("uminta_verified_coinstake");
+    if (stake != mapValue.end() && stake->second == "1" &&
+        (all_from_me || !any_from_me)) {
+        TransactionRecord sub(hash,nTime,TransactionRecord::Staked,"",-nDebit,nCredit);
+        sub.idx=2;
+        if (wtx.txout_address.size()>2 && wtx.txout_address_is_mine.size()>2 &&
+            wtx.txout_address_is_mine[2] &&
+            !std::get_if<CNoDestination>(&wtx.txout_address[2])) {
+            sub.address=EncodeDestination(wtx.txout_address[2]);
+        }
+        parts.append(sub);
+        return parts;
+    }
+
     if (all_from_me || !any_from_me) {
         CAmount nTxFee = nDebit - wtx.tx->GetValueOut();
 
