@@ -2463,6 +2463,12 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
             fJustCheck && !xnuva::founding::DeclaresStake(block.nVersion));
         if (!undo) return state.Error("Uminta native hybrid transition rejected or locally deferred");
         if (fJustCheck) return true; // disposable template check never writes undo or state
+        if (pindex->nStatus & BLOCK_HAVE_UNDO) {
+            CBlockUndo stored;
+            if (!m_blockman.ReadBlockUndo(stored,*pindex) ||
+                (HashWriter{} << *undo).GetHash()!=(HashWriter{} << stored).GetHash())
+                return state.Error("Uminta authenticated branch undo mismatch");
+        }
         if (!m_blockman.WriteBlockUndo(*undo,state,*pindex)) return false;
         if (!pindex->IsValid(BLOCK_VALID_SCRIPTS)) {
             pindex->RaiseValidity(BLOCK_VALID_SCRIPTS);
@@ -4649,23 +4655,83 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     CBlockIndex *&pindex = ppindex ? *ppindex : pindexDummy;
 
     bool accepted_header=false;
+    std::optional<CBlockUndo> verified_stake_undo;
+    std::vector<xnuva::founding::IssuanceRecord> verified_branch_records;
     if (xnuva::founding::DeclaresStake(block.nVersion) && !m_blockman.LookupBlockIndex(block.GetHash())) {
         const auto policy=xnuva::founding::OperationalRegtestPolicy(GetConsensus());
-        auto* parent=ActiveChain().Tip();
-        // Initial operational qualification supports new stakes on the fully
-        // authenticated active parent only. No P2P side-branch stake admission.
-        if (!policy || !parent || parent->GetBlockHash()!=block.hashPrevBlock || dbp)
-            return state.Invalid(BlockValidationResult::BLOCK_INVALID_PREV,"stake-parent-not-active");
+        auto* parent=m_blockman.LookupBlockIndex(block.hashPrevBlock);
+        auto* active=ActiveChain().Tip();
+        if (!policy || !parent || !active || dbp ||
+            !parent->IsValid(BLOCK_VALID_SCRIPTS))
+            return state.Invalid(BlockValidationResult::BLOCK_INVALID_PREV,"stake-parent-not-authenticated");
+        // Isolated candidate only. Limit synchronous branch reconstruction
+        // under cs_main; these are resource bounds, NOT production finality.
+        constexpr int MAX_BRANCH_STEPS=8;
+        constexpr size_t MAX_BRANCH_CACHE=32*1024*1024;
+        const auto* fork=LastCommonAncestor(active,parent);
+        if (!fork || active->nHeight-fork->nHeight>MAX_BRANCH_STEPS ||
+            parent->nHeight-fork->nHeight>MAX_BRANCH_STEPS)
+            return state.Error("stake-branch-reconstruction-bound");
+        if (parent!=active && !fRequested)
+            return state.Error("stake-side-branch-request-required");
         if (!CheckBlock(block,state,GetConsensus()) ||
             !ContextualCheckBlockHeader(block,state,m_blockman,*this,parent) ||
             !ContextualCheckBlock(block,state,*this,parent)) return false;
+        auto& active_view=ActiveChainstate().CoinsTip();
+        CCoinsViewCache precheck(&active_view);
+        // Never change the active UTXOs, wallet, mempool, or tip during
+        // branch authentication. Strict undo on the old branch is followed
+        // by full validation (not blind replay) of stored side-branch blocks.
+        for (auto* cursor=active;cursor!=fork;cursor=cursor->pprev) {
+            CBlock previous;
+            CBlockUndo undo;
+            if (!cursor->pprev || !m_blockman.ReadBlock(previous,*cursor) ||
+                !m_blockman.ReadBlockUndo(undo,*cursor) ||
+                !xnuva::founding::DisconnectHybridCoins(*policy,GetConsensus(),
+                    *cursor->pprev,precheck,previous,undo,
+                    xnuva::founding::StoredStakeSignature(previous)))
+                return state.Error("stake-branch-active-undo-unavailable");
+            if (precheck.DynamicMemoryUsage()>MAX_BRANCH_CACHE)
+                return state.Error("stake-branch-cache-bound");
+        }
+        std::vector<CBlockIndex*> side;
+        for (auto* cursor=parent;cursor!=fork;cursor=cursor->pprev) side.push_back(cursor);
+        for (auto it=side.rbegin();it!=side.rend();++it) {
+            auto* cursor=*it;
+            CBlock previous;
+            CBlockUndo stored;
+            if (!cursor->pprev || !cursor->IsValid(BLOCK_VALID_SCRIPTS) ||
+                !m_blockman.ReadBlock(previous,*cursor) ||
+                !m_blockman.ReadBlockUndo(stored,*cursor))
+                return state.Error("stake-branch-history-unavailable");
+            const auto undo=xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),
+                *cursor->pprev,precheck,previous,xnuva::founding::StoredStakeSignature(previous),
+                GetBlockScriptFlags(*cursor,*this));
+            if (!undo || (HashWriter{} << *undo).GetHash()!=(HashWriter{} << stored).GetHash())
+                return state.Error("stake-branch-history-revalidation-failed");
+            const auto record=precheck.GetIssuanceAt(cursor->GetBlockHash());
+            if (!record) return state.Error("stake-branch-record-unavailable");
+            verified_branch_records.push_back(*record);
+            if (precheck.DynamicMemoryUsage()>MAX_BRANCH_CACHE)
+                return state.Error("stake-branch-cache-bound");
+        }
         CBlockIndex candidate(block);
         candidate.pprev=parent;
         candidate.nHeight=parent->nHeight+1;
-        CCoinsViewCache precheck(&ActiveChainstate().CoinsTip());
-        if (!xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
-            xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this)))
-            return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"stake-full-proof-rejected");
+        verified_stake_undo=xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
+            xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this));
+        // This adapter cannot yet distinguish every provider/local failure
+        // from a bad proof. Do not permanently invalidate or punish a peer.
+        if (!verified_stake_undo)
+            return state.Error("stake-full-proof-rejected-or-deferred");
+        const auto record=precheck.GetIssuanceAt(block.GetHash());
+        if (!record || precheck.DynamicMemoryUsage()>MAX_BRANCH_CACHE)
+            return state.Error("stake-branch-record-or-cache-bound");
+        verified_branch_records.push_back(*record);
+        // Refuse unrequested low-work stakes before inserting an index entry.
+        if (!fRequested && (parent->nChainWork<MinimumChainWork() ||
+            parent->nChainWork<active->nChainWork))
+            return state.Error("stake-insufficient-requested-work");
         pindex=m_blockman.AddToBlockIndex(block,m_best_header);
         accepted_header=true;
     } else {
@@ -4742,6 +4808,19 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
             }
         }
         ReceivedBlockTransactions(block, pindex, blockPos);
+        if (verified_stake_undo) {
+            // Even a losing authenticated stake needs its own durable undo
+            // and script-valid status before the normal index flush. Publish
+            // only immutable branch records, never the disposable UTXO view.
+            if (!m_blockman.WriteBlockUndo(*verified_stake_undo,state,*pindex))
+                return FatalError(GetNotifications(),state,_("Unable to persist authenticated stake undo."));
+            for (const auto& record:verified_branch_records) {
+                if (!ActiveChainstate().CoinsTip().StageIssuance(record))
+                    return FatalError(GetNotifications(),state,_("Conflicting authenticated stake branch record."));
+            }
+            pindex->RaiseValidity(BLOCK_VALID_SCRIPTS);
+            m_blockman.m_dirty_blockindex.insert(pindex);
+        }
     } catch (const std::runtime_error& e) {
         return FatalError(GetNotifications(), state, strprintf(_("System error while saving block to disk: %s"), e.what()));
     }
