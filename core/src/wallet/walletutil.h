@@ -54,6 +54,10 @@ enum WalletFlags : uint64_t {
 
     //! Indicates that the wallet needs an external signer
     WALLET_FLAG_EXTERNAL_SIGNER = (1ULL << 35),
+
+    //! Mandatory format marker for an encrypted native protected qualification record.
+    //! Older clients must refuse to open rather than silently ignore the keys.
+    WALLET_FLAG_UMINTA_PROTECTED_RECORD = (1ULL << 36),
 };
 
 //! Get the path of the wallet directory.
