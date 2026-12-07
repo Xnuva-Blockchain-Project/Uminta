@@ -105,8 +105,8 @@ public:
     {
         READWRITE(AsBase<CBlockHeader>(obj), obj.vtx);
         if (xnuva::founding::DeclaresStake(obj.nVersion)) {
-            READWRITE(LIMITED_STRING(obj.stake_signature,72));
-            if (obj.stake_signature.size()>72)
+            READWRITE(LIMITED_STRING(obj.stake_signature,xnuva::founding::PROTECTED_STAKE_WITNESS_BYTES));
+            if (obj.stake_signature.size()>xnuva::founding::PROTECTED_STAKE_WITNESS_BYTES)
                 throw std::ios_base::failure("invalid stake signature length");
         } else {
             SER_READ(obj, obj.stake_signature.clear());
