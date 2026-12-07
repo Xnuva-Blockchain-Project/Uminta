@@ -17,6 +17,7 @@
 #include <coins.h>
 #include <common/args.h>
 #include <consensus/amount.h>
+#include <consensus/founding_proof_type.h>
 #include <consensus/params.h>
 #include <consensus/validation.h>
 #include <core_io.h>
@@ -232,12 +233,14 @@ UniValue blockToJSON(BlockManager& blockman, const CBlock& block, const CBlockIn
             if (have_undo && !blockman.ReadBlockUndo(blockUndo, blockindex)) {
                 throw JSONRPCError(RPC_INTERNAL_ERROR, "Undo data expected but can't be read. This could be due to disk corruption or a conflict with a pruning event.");
             }
+            const bool validated_stake = xnuva::founding::DeclaresStake(block.nVersion) &&
+                WITH_LOCK(::cs_main, return blockindex.IsValid(BLOCK_VALID_SCRIPTS));
             for (size_t i = 0; i < block.vtx.size(); ++i) {
                 const CTransactionRef& tx = block.vtx.at(i);
                 // coinbase transaction (i.e. i == 0) doesn't have undo data
                 const CTxUndo* txundo = (have_undo && i > 0) ? &blockUndo.vtxundo.at(i - 1) : nullptr;
                 UniValue objTx(UniValue::VOBJ);
-                TxToUniv(*tx, /*block_hash=*/uint256(), /*entry=*/objTx, /*include_hex=*/true, txundo, verbosity);
+                TxToUniv(*tx, /*block_hash=*/uint256(), /*entry=*/objTx, /*include_hex=*/true, txundo, verbosity, {}, validated_stake && i == 1);
                 txs.push_back(std::move(objTx));
             }
             break;
@@ -820,7 +823,9 @@ static RPCHelpMan getblock()
                         {RPCResult::Type::OBJ, "", "",
                         {
                             {RPCResult::Type::ELISION, "", "The transactions in the format of the getrawtransaction RPC. Different from verbosity = 1 \"tx\" result"},
-                            {RPCResult::Type::NUM, "fee", /*optional=*/true, "The transaction fee in " + CURRENCY_UNIT + ", omitted if block undo data is not available"},
+                            {RPCResult::Type::NUM, "fee", /*optional=*/true, "The transaction fee in " + CURRENCY_UNIT + ", omitted for coinstake or unavailable undo data"},
+                            {RPCResult::Type::BOOL, "coinstake", /*optional=*/true, "Validated coinstake transaction"},
+                            {RPCResult::Type::NUM, "stake_reward", /*optional=*/true, "Gross coinstake increment including redistributed fees, when undo is available"},
                         }},
                     }},
                 }},
@@ -1986,7 +1991,7 @@ static RPCHelpMan getblockstats()
                 {RPCResult::Type::NUM, "swtotal_weight", /*optional=*/true, "Total weight of all segwit transactions"},
                 {RPCResult::Type::NUM, "swtxs", /*optional=*/true, "The number of segwit transactions"},
                 {RPCResult::Type::NUM, "time", /*optional=*/true, "The block time"},
-                {RPCResult::Type::NUM, "total_out", /*optional=*/true, "Total amount in all outputs (excluding coinbase and thus reward [ie subsidy + totalfee])"},
+                {RPCResult::Type::NUM, "total_out", /*optional=*/true, "Total ordinary transaction outputs, excluding coinbase and coinstake"},
                 {RPCResult::Type::NUM, "total_size", /*optional=*/true, "Total size of all non-coinbase transactions"},
                 {RPCResult::Type::NUM, "total_weight", /*optional=*/true, "Total weight of all non-coinbase transactions"},
                 {RPCResult::Type::NUM, "totalfee", /*optional=*/true, "The fee total"},
@@ -2018,6 +2023,10 @@ static RPCHelpMan getblockstats()
 
     const CBlock& block = GetBlockChecked(chainman.m_blockman, pindex);
     const CBlockUndo& blockUndo = GetUndoChecked(chainman.m_blockman, pindex);
+    const bool validated_stake = xnuva::founding::DeclaresStake(block.nVersion) &&
+        WITH_LOCK(::cs_main, return pindex.IsValid(BLOCK_VALID_SCRIPTS));
+    const size_t ordinary_count = block.vtx.size() - 1 - (validated_stake ? 1 : 0);
+    int64_t ordinary_weight = 0;
 
     const bool do_all = stats.size() == 0; // Calculate everything if nothing selected (default)
     const bool do_mediantxsize = do_all || stats.contains("mediantxsize");
@@ -2081,7 +2090,8 @@ static RPCHelpMan getblockstats()
         }
 
         inputs += tx->vin.size(); // Don't count coinbase's fake input
-        total_out += tx_total_out; // Don't count coinbase reward
+        const bool coinstake = validated_stake && i == 1;
+        if (!coinstake) total_out += tx_total_out; // Ordinary transfers only
 
         int64_t tx_size = 0;
         if (do_calculate_size) {
@@ -2099,6 +2109,7 @@ static RPCHelpMan getblockstats()
         if (do_calculate_weight) {
             weight = GetTransactionWeight(*tx);
             total_weight += weight;
+            if (!coinstake) ordinary_weight += weight;
         }
 
         if (do_calculate_sw && tx->HasWitness()) {
@@ -2119,6 +2130,7 @@ static RPCHelpMan getblockstats()
                 utxo_size_inc_actual -= prevout_size;
             }
 
+            if (coinstake) continue; // UTXO effects counted above; issuance is not a fee.
             CAmount txfee = tx_total_in - tx_total_out;
             CHECK_NONFATAL(MoneyRange(txfee));
             if (do_medianfee) {
@@ -2139,7 +2151,7 @@ static RPCHelpMan getblockstats()
     }
 
     CAmount feerate_percentiles[NUM_GETBLOCKSTATS_PERCENTILES] = { 0 };
-    CalculatePercentilesByWeight(feerate_percentiles, feerate_array, total_weight);
+    CalculatePercentilesByWeight(feerate_percentiles, feerate_array, ordinary_weight);
 
     UniValue feerates_res(UniValue::VARR);
     for (int64_t i = 0; i < NUM_GETBLOCKSTATS_PERCENTILES; i++) {
@@ -2147,8 +2159,8 @@ static RPCHelpMan getblockstats()
     }
 
     UniValue ret_all(UniValue::VOBJ);
-    ret_all.pushKV("avgfee", (block.vtx.size() > 1) ? totalfee / (block.vtx.size() - 1) : 0);
-    ret_all.pushKV("avgfeerate", total_weight ? (totalfee * WITNESS_SCALE_FACTOR) / total_weight : 0); // Unit: sat/vbyte
+    ret_all.pushKV("avgfee", ordinary_count ? totalfee / ordinary_count : 0);
+    ret_all.pushKV("avgfeerate", ordinary_weight ? (totalfee * WITNESS_SCALE_FACTOR) / ordinary_weight : 0); // Unit: sat/vbyte
     ret_all.pushKV("avgtxsize", (block.vtx.size() > 1) ? total_size / (block.vtx.size() - 1) : 0);
     ret_all.pushKV("blockhash", pindex.GetBlockHash().GetHex());
     ret_all.pushKV("feerate_percentiles", std::move(feerates_res));
