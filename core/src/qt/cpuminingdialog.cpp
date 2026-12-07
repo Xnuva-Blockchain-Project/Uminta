@@ -9,6 +9,7 @@
 #include <node/cpu_mining.h>
 #include <util/chaintype.h>
 #include <QFormLayout>
+#include <QDebug>
 #include <QFontMetrics>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -146,6 +147,7 @@ CpuMiningPage::CpuMiningPage(interfaces::Node& node,std::function<WalletModel*()
     m_difficulty=value(network,tr("Tip difficulty:"),tr("Unavailable"));
     m_subsidy=value(network,tr("Next subsidy:"),tr("Unavailable"));
     m_blocks=value(network,tr("Accepted blocks:"),QStringLiteral("0"));
+    m_blocks->setObjectName("cpuMiningAccepted");
     m_rejected=value(network,tr("Rejected blocks:"),QStringLiteral("0"));
     m_rewards=value(network,tr("Session rewards:"),BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,0));
     m_rewards->setToolTip(tr("Gross coinbase value at local acceptance, including fees. Historical session total; not adjusted for reorganisations or a spendable balance."));
@@ -214,6 +216,7 @@ void CpuMiningPage::startMining()
         m_chart->clear();
         m_chart->append(0,0.0);
         m_status->setText(tr("Preparing mining dataset..."));
+        qInfo("Uminta CPU mining: start control accepted");
     } catch(const std::exception&) {
         m_status->setText(tr("Unable to start mining safely."));
     }
@@ -225,6 +228,7 @@ void CpuMiningPage::requestStop()
     try {
         if (!m_stop_elapsed.isValid()) m_stop_elapsed.start();
         m_session->requestStop();
+        qInfo("Uminta CPU mining: stop requested");
         m_status->setText(tr("Stopping safely..."));
     } catch(const std::exception&) {
         // A failure to allocate a stop thread must not leave mining running.
@@ -265,7 +269,11 @@ void CpuMiningPage::refresh()
             .arg(static_cast<qulonglong>(status.stale))
             .arg(m_stop_elapsed.isValid()?tr("%1 s").arg(m_stop_elapsed.elapsed()/1000.0,0,'f',1):tr("Not requested")));
         if(sample || status.finished) m_chart->append(elapsed,status.finished?0.0:status.hashes_per_second,status.finished);
-        if(status.finished) m_session.reset();
+        if(status.finished) {
+            qInfo("Uminta CPU mining: session ended; accepted=%llu hashes=%llu",
+                static_cast<unsigned long long>(status.accepted),static_cast<unsigned long long>(status.hashes));
+            m_session.reset();
+        }
     }
     const bool active=bool(m_session);
     const bool node_ready=m_node.context() && !m_node.shutdownRequested();
