@@ -8,6 +8,8 @@
 #include <univalue.h>
 #include <util/chaintype.h>
 #include <QDateTime>
+#include <QCheckBox>
+#include <QUrl>
 #include <QDebug>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -25,7 +27,7 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     auto* title=new QLabel(tr("Staking"),this);
     auto font=title->font(); font.setBold(true); font.setPointSize(font.pointSize()+3); title->setFont(font);
     layout->addWidget(title);
-    auto* notice=new QLabel(tr("Isolated regtest qualification only. Mature eligible P2PK outputs may stake. Production and protected staking are not yet authorised."),this);
+    auto* notice=new QLabel(tr("Isolated regtest qualification only. Select protected staking to use your encrypted protected record. Production staking is not authorised."),this);
     notice->setWordWrap(true);
     layout->addWidget(notice);
     auto* form=new QFormLayout;
@@ -39,6 +41,9 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     form->addRow(tr("Status:"),m_status);
     form->addRow(tr("Accepted stake blocks:"),m_blocks);
     layout->addLayout(form);
+    m_protected_mode=new QCheckBox(tr("Use protected staking"),this);
+    m_protected_mode->setObjectName("protectedStakingMode");
+    layout->addWidget(m_protected_mode);
     layout->addStretch();
     auto* buttons=new QHBoxLayout;
     m_start=new QPushButton(tr("Start Staking"),this); m_start->setObjectName("stakingStart");
@@ -75,6 +80,7 @@ void StakingPage::start()
 {
     if (m_enabled || m_pending.valid() || !ready()) return;
     m_session_wallet=m_wallet()->wallet().getWalletName();
+    m_protected_session=m_protected_mode->isChecked();
     m_enabled=true;
     m_last_slot=-1;
     m_accepted=0;
@@ -135,11 +141,34 @@ void StakingPage::refresh() try
         if (slot!=m_last_slot) {
             m_last_slot=slot;
             auto* node=&m_node;
-            m_pending=std::async(std::launch::async,[node,wallet=m_session_wallet]{
+            m_pending=std::async(std::launch::async,[node,wallet=m_session_wallet,protected_mode=m_protected_session]{
                 Attempt out;
                 try {
-                    UniValue params(UniValue::VARR); params.push_back(0); params.push_back(wallet); params.push_back(true);
-                    auto result=node->executeRpc("createqualificationstake",params,"");
+                    UniValue result;
+                    if (protected_mode) {
+                        const std::string uri="/wallet/"+QUrl::toPercentEncoding(QString::fromStdString(wallet)).toStdString();
+                        UniValue recover(UniValue::VARR); recover.push_back(false);
+                        const auto desc=node->executeRpc("getqualificationprotecteddescriptor",recover,uri);
+                        UniValue scan(UniValue::VARR), objects(UniValue::VARR);
+                        scan.push_back("start"); objects.push_back(desc.get_str()); scan.push_back(objects);
+                        const auto inventory=node->executeRpc("scantxoutset",scan,"");
+                        if (!inventory["success"].get_bool()) return out;
+                        UniValue points(UniValue::VARR);
+                        for (const auto& entry:inventory["unspents"].getValues()) {
+                            if (inventory["height"].getInt<int>()+1-entry["height"].getInt<int>()<512) continue;
+                            UniValue point(UniValue::VOBJ);
+                            point.pushKV("txid",entry["txid"]); point.pushKV("vout",entry["vout"]);
+                            points.push_back(point);
+                            if (points.size()>16) return out; // no silently truncated selection
+                        }
+                        if (points.empty()) { out.waiting=true; return out; }
+                        UniValue params(UniValue::VARR); params.push_back(points);
+                        result=node->executeRpc("selectqualificationprotectedstake",params,uri);
+                        if (result.isNull()) { out.waiting=true; return out; }
+                    } else {
+                        UniValue params(UniValue::VARR); params.push_back(0); params.push_back(wallet); params.push_back(true);
+                        result=node->executeRpc("createqualificationstake",params,"");
+                    }
                     out.block=result["hex"].get_str(); out.message=result["hash"].get_str();
                     out.accepted=!out.block.empty() && !out.message.empty();
                 } catch (const UniValue& error) {
@@ -149,6 +178,7 @@ void StakingPage::refresh() try
             });
         }
     }
+    m_protected_mode->setEnabled(!m_enabled && !m_pending.valid());
     m_start->setEnabled(!m_enabled && !m_pending.valid() && available);
     m_stop->setEnabled(m_enabled);
 }
