@@ -2139,9 +2139,29 @@ void CWallet::ResubmitWalletTransactions(node::TxBroadcast broadcast_method, boo
         // First filter for the transactions we want to rebroadcast.
         // We use a set with WalletTxOrderComparator so that rebroadcasting occurs in insertion order
         std::set<CWalletTx*, WalletTxOrderComparator> to_submit;
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+        const auto protected_script=profundus::wallet_native::TrackedScript(*this);
+        if (IsWalletFlagSet(WALLET_FLAG_UMINTA_PROTECTED_RECORD) && !protected_script) return;
+#endif
         for (auto& [txid, wtx] : mapWallet) {
             // Only rebroadcast unconfirmed txs
             if (!wtx.isUnconfirmed()) continue;
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+            if (protected_script) {
+                // Discovery is not approval to broadcast. A protected
+                // spend/coinstake needs explicit protected authorization,
+                // not ordinary wallet startup rebroadcast.
+                bool protected_input=false;
+                for (const auto& in:wtx.tx->vin) {
+                    const auto* prev=GetWalletTx(in.prevout.hash);
+                    if (prev && in.prevout.n<prev->tx->vout.size() &&
+                        prev->tx->vout[in.prevout.n].scriptPubKey==*protected_script) {
+                        protected_input=true; break;
+                    }
+                }
+                if (protected_input || (!IsMine(*wtx.tx) && !IsFromMe(*wtx.tx))) continue;
+            }
+#endif
 
             // Attempt to rebroadcast all txes more than 5 minutes older than
             // the last block, or all txs if forcing.
