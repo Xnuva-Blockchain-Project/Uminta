@@ -92,6 +92,18 @@ bool ValidateRecord(::wallet::DatabaseBatch& batch,bool flagged) noexcept
     } catch(...) {return false;}
 }
 
+std::optional<CScript> TrackedScript(::wallet::CWallet& owner) noexcept
+{
+    try {
+        AssertLockHeld(owner.cs_wallet);
+        if (!owner.IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD)) return {};
+        auto batch=owner.GetDatabase().MakeBatch();
+        Record record;
+        if (!batch->Read(RECORD_KEY,record) || !Shape(record)) return {};
+        return CScript()<<OP_2<<std::vector<unsigned char>(record.commitment.begin(),record.commitment.end());
+    } catch(...) {return {};}
+}
+
 std::optional<wallet::PublicPair> CreateRecord(::wallet::CWallet& owner,const uint256& genesis) noexcept
 {
     try {
@@ -823,6 +835,50 @@ std::optional<wallet_lab::OwnershipSnapshot> InspectOutputs(ChainstateManager& m
             } else ++snapshot.absent_or_unrelated;
         }
         return snapshot;
+    } catch(...) {return {};}
+}
+}
+
+namespace profundus::wallet_native {
+std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wallet::CWallet& owner) noexcept
+{
+    try {
+        LOCK(cs_main);
+        TRY_LOCK(owner.cs_wallet,wallet_lock);
+        if(!wallet_lock || owner.IsScanning()) return {};
+        const auto script=TrackedScript(owner);
+        if(!script || owner.IsMine(*script)) return {}; // no overlap with ordinary wallet accounting
+        auto& cs=manager.ActiveChainstate();
+        auto* tip=cs.m_chain.Tip();
+        auto* pool=cs.GetMempool();
+        if(!tip || !pool || owner.GetLastBlockHash()!=tip->GetBlockHash()) return {};
+        std::vector<COutPoint> points,eligible;
+        size_t tracked{};
+        LOCK(pool->cs);
+        for(const auto& [id,wtx]:owner.mapWallet) {
+            if(!wtx.tx) return {};
+            for(uint32_t n=0;n<wtx.tx->vout.size();++n) {
+                if(wtx.tx->vout[n].scriptPubKey!=*script) continue;
+                ++tracked;
+                COutPoint point(id,n);
+                const auto coin=cs.CoinsTip().GetCoin(point);
+                if(coin && !coin->IsSpent() && coin->out.scriptPubKey==*script) {
+                    points.push_back(point);
+                    if(coin->ValidStakeEligibility() &&
+                        coin->stake_eligible>=xnuva::founding::MINIMUM_STAKE_ATOMS &&
+                        int64_t{tip->nHeight}+1-coin->nHeight>=xnuva::founding::STAKE_MATURITY_BLOCKS &&
+                        !owner.IsLockedCoin(point) && !pool->GetConflictTx(point))
+                        eligible.push_back(point);
+                } else if(const auto pending=pool->get(id);
+                    pending && n<pending->vout.size() && pending->vout[n].scriptPubKey==*script &&
+                    !pool->GetConflictTx(point)) points.push_back(point);
+                if(points.size()>tx::MAX_RECORDS) return {};
+            }
+        }
+        const auto balance=InspectOutputs(manager,owner,points);
+        if(!balance || balance->tip!=tip->GetBlockHash()) return {};
+        std::sort(eligible.begin(),eligible.end());
+        return TrackedInventory{*balance,std::move(eligible),tracked};
     } catch(...) {return {};}
 }
 }
