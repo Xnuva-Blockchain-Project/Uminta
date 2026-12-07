@@ -16,6 +16,22 @@ done
 for flag in ENABLE_IPC XNUVA_NATIVE_CPU_MINING XNUVA_ENABLE_RANDOMX XNUVA_ENABLE_QUANTUMSHIELD ENABLE_WALLET BUILD_GUI BUILD_TESTS; do
     grep -Fx "$flag:BOOL=ON" "$BUILD/CMakeCache.txt"
 done
+RESUME="${3:-}"
+if [[ -n "$RESUME" ]]; then
+    ROOT="$(realpath -e "$RESUME")"
+    [[ "$ROOT" == "$HOME"/uminta-fresh-mature-b1.* && "$(dirname "$ROOT")" == "$HOME" ]]
+    test -f "$ROOT/Q01-backup-restore.PASS"
+    test -s "$ROOT/classical-outpoint.json"
+    test -s "$ROOT/protected-outpoint.json"
+    test ! -s "$ROOT/classical-submit.txt"
+    test ! -e "$ROOT/classical-stake.json"
+    test ! -e "$ROOT/Q02-fresh-principals.PASS"
+    test ! -f "$ROOT/node/umintad.pid"
+    for line in chain=regtest umintaqualification=1 networkactive=0 listen=0 maxconnections=0 rpcbind=127.0.0.1; do
+        grep -Fx "$line" "$ROOT/node/uminta.conf"
+    done
+    echo "Resuming verified custody/funding fixture; retain all existing maturity blocks: $ROOT"
+else
 ROOT="$(mktemp -d "$HOME/uminta-fresh-mature-b1.XXXXXX")"
 mkdir "$ROOT/node"
 cp -a "$SOURCE/node/regtest" "$ROOT/node/regtest"
@@ -48,6 +64,7 @@ wallet=hybrid-qualification
 coinstatsindex=1
 persistmempool=0
 EOF
+fi
 rpc() {
     "$BUILD/bin/uminta-cli" -datadir="$ROOT/node" -conf="$ROOT/node/uminta.conf" -chain=regtest -rpcclienttimeout=0 "$@"
 }
@@ -67,6 +84,9 @@ cleanup() {
 trap cleanup EXIT
 trap 'echo "FAIL: maturity campaign at line $LINENO; preserve the new evidence and resume only unfinished stages" >&2' ERR
 "$BUILD/bin/umintad" -datadir="$ROOT/node" -conf="$ROOT/node/uminta.conf" -chain=regtest -pid="$ROOT/node/umintad.pid" -daemonwait
+CLASSIC="batch1-fresh-classical"
+PROTECTED="batch1-fresh-protected"
+if [[ -z "$RESUME" ]]; then
 rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/baseline.json"
 python3 - "$SOURCE/direct-after-staking.json" "$ROOT/baseline.json" <<'PY'
 import json,sys
@@ -77,8 +97,6 @@ for k in ("height","bestblock","muhash","total_amount","txouts"):
     assert a[k]==b[k],k
 PY
 echo "=== TWO FRESH INDEPENDENT WALLET PRINCIPALS ==="
-CLASSIC="batch1-fresh-classical"
-PROTECTED="batch1-fresh-protected"
 rpc -named createwallet wallet_name="$CLASSIC" load_on_startup=true >"$ROOT/classical-wallet.json"
 rpc -named createwallet wallet_name="$PROTECTED" load_on_startup=true >"$ROOT/protected-wallet.json"
 # Disposable test wallet only. Keep its randomly generated password in
@@ -129,6 +147,15 @@ assert b["tx"][0]["vout"][0]["value"]>0
 json.dump({"txid":b["tx"][0]["txid"],"vout":0,"height":b["height"]},open(sys.argv[2],"w"))
 PY
 done
+else
+    BASELINE="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["bestblock"])' "$SOURCE/direct-after-staking.json")"
+    test "$(rpc getblockhash 538)" = "$BASELINE"
+    PASS="$(cat "$ROOT/disposable-wallet-password")"
+    rpc -rpcwallet="$PROTECTED" walletpassphrase "$PASS" 86400
+    unset PASS
+    rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor false >"$ROOT/resumed-descriptor.txt"
+    cmp "$ROOT/resumed-descriptor.txt" "$ROOT/protected-descriptor.txt"
+fi
 read -r CT CH < <(python3 - "$ROOT/classical-outpoint.json" <<'PY'
 import json,sys
 x=json.load(open(sys.argv[1])); print(x["txid"],x["height"])
@@ -139,16 +166,25 @@ import json,sys
 x=json.load(open(sys.argv[1])); print(x["txid"],x["height"])
 PY
 )
+test "$(rpc getblockhash "$CH")" = "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["hash"])' "$ROOT/classical-origin.json")"
+test "$(rpc getblockhash "$PH")" = "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["hash"])' "$ROOT/protected-origin.json")"
+if [[ -z "$RESUME" ]]; then
 rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutput "$PT" 0 >"$ROOT/protected-immature.json"
 python3 - "$ROOT/protected-immature.json" <<'PY'
 import json,sys
 x=json.load(open(sys.argv[1]));assert not x["mature"] and x["eligible"]>0 and not x["reserved"]
 PY
+fi
 echo "=== ONE SHARED ACTUAL RANDOMX MATURITY EXTENSION ==="
 # The protected principal is the later output. A single extension
 # matures both new principals; no previous bootstrap is regenerated.
-ADDR="$(rpc -rpcwallet=hybrid-qualification getnewaddress 'Batch 1 shared maturity extension')"
+if [[ ! -s "$ROOT/maturity-address.txt" ]]; then
+    rpc -rpcwallet=hybrid-qualification getnewaddress 'Batch 1 shared maturity extension' >"$ROOT/maturity-address.txt"
+fi
+ADDR="$(cat "$ROOT/maturity-address.txt")"
 TARGET="$((PH+511))"
+test "$(rpc getblockcount)" -ge "$PH"
+test "$(rpc getblockcount)" -le "$TARGET"
 while (( $(rpc getblockcount) < TARGET )); do
     HEIGHT="$(rpc getblockcount)"
     N="$((TARGET-HEIGHT))"; (( N<=32 )) || N=32
