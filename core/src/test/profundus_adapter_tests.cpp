@@ -12,6 +12,7 @@
 #include <rpc/server.h>
 #include <univalue.h>
 #include <wallet/profundus_records.h>
+#include <kernel/regtest_genesis_vector.h>
 #include <validation.h>
 #include <consensus/consensus.h>
 #include <util/translation.h>
@@ -63,6 +64,85 @@ extern "C" int __wrap_EVP_PKEY_fromdata(EVP_PKEY_CTX* ctx,EVP_PKEY** key,int sel
 #endif
 
 BOOST_FIXTURE_TEST_SUITE(profundus_adapter_tests, BasicTestingSetup)
+
+// Changed-path custody test: no mining, blockchain bootstrap, or old sidecar
+// campaign. Exercise one actual encrypted SQLite wallet and one backup file.
+BOOST_AUTO_TEST_CASE(native_protected_record_single_backup)
+{
+    using namespace profundus;
+    const auto genesis=uint256::FromHex(xnuva::founding::regtest::BLOCK_ID);
+    BOOST_REQUIRE(genesis);
+    ::wallet::WalletContext context;
+    context.args=&m_args;
+    m_args.ForceSetArg("-keypool","2");
+    const auto source=m_path_root/"native-protected-record";
+    const auto restored=m_path_root/"native-protected-restored";
+    const auto damaged=m_path_root/"native-protected-damaged";
+    for(const auto& dir:{source,restored,damaged}) BOOST_REQUIRE(fs::create_directory(dir));
+    ::wallet::DatabaseOptions options;
+    options.require_format=::wallet::DatabaseFormat::SQLITE;
+    options.require_create=true;
+    options.use_unsafe_sync=false;
+    ::wallet::DatabaseStatus status{};
+    bilingual_str error;
+    std::vector<bilingual_str> warnings;
+    auto open=[&](const fs::path& dir) {
+        auto db=::wallet::MakeSQLiteDatabase(dir,options,status,error);
+        BOOST_REQUIRE(db && status==::wallet::DatabaseStatus::SUCCESS);
+        return db;
+    };
+    auto owner=::wallet::CWallet::CreateNew(context,"native-protected-record-test",
+        open(source),::wallet::WALLET_FLAG_DESCRIPTORS,error,warnings);
+    BOOST_REQUIRE(owner);
+    const SecureString password{"disposable candidate wallet passphrase"};
+    const SecureString replacement{"disposable changed wallet passphrase"};
+    BOOST_CHECK(!wallet_native::CreateRecord(*owner,*genesis));
+    BOOST_REQUIRE(owner->EncryptWallet(password));
+    BOOST_CHECK(!wallet_native::CreateRecord(*owner,*genesis));
+    BOOST_REQUIRE(owner->Unlock(password));
+    BOOST_CHECK(!wallet_native::CreateRecord(*owner,uint256{1}));
+    const auto pair=wallet_native::CreateRecord(*owner,*genesis);
+    BOOST_REQUIRE(pair);
+    BOOST_CHECK(owner->IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD));
+    BOOST_CHECK(!wallet_native::CreateRecord(*owner,*genesis));
+    const auto recovered=wallet_native::RecoverRecord(*owner,*genesis);
+    BOOST_REQUIRE(recovered);
+    BOOST_CHECK(recovered->commitment==pair->commitment);
+    BOOST_CHECK(recovered->classical==pair->classical);
+    BOOST_CHECK(recovered->post_quantum==pair->post_quantum);
+    BOOST_REQUIRE(owner->ChangeWalletPassphrase(password,replacement));
+    BOOST_REQUIRE(owner->Lock());
+    BOOST_CHECK(!wallet_native::RecoverRecord(*owner,*genesis));
+    BOOST_REQUIRE(owner->GetDatabase().Backup(fs::PathToString(::wallet::SQLiteDataFile(restored))));
+    BOOST_REQUIRE(owner->GetDatabase().Backup(fs::PathToString(::wallet::SQLiteDataFile(damaged))));
+    owner.reset();
+    options.require_create=false;
+    options.require_existing=true;
+    owner=::wallet::CWallet::LoadExisting(context,"restored-protected-record",
+        open(restored),error,warnings);
+    BOOST_REQUIRE(owner);
+    BOOST_CHECK(owner->IsLocked());
+    BOOST_CHECK(!owner->Unlock(password));
+    BOOST_REQUIRE(owner->Unlock(replacement));
+    const auto reopened=wallet_native::RecoverRecord(*owner,*genesis);
+    BOOST_REQUIRE(reopened);
+    BOOST_CHECK(reopened->commitment==pair->commitment);
+    BOOST_CHECK(reopened->classical==pair->classical);
+    BOOST_CHECK(reopened->post_quantum==pair->post_quantum);
+    BOOST_CHECK(!wallet_native::RecoverRecord(*owner,uint256{1}));
+    BOOST_REQUIRE(owner->Lock());
+    owner.reset();
+    // Tamper only with a disposable backup. The mandatory marker must make
+    // a missing protected record a hard load failure, not a silent omission.
+    auto bad_db=open(damaged);
+    {
+        auto batch=bad_db->MakeBatch();
+        BOOST_REQUIRE(batch->Erase(wallet_native::RECORD_KEY));
+    }
+    auto invalid=::wallet::CWallet::LoadExisting(context,"missing-protected-record",
+        std::move(bad_db),error,warnings);
+    BOOST_CHECK(!invalid);
+}
 BOOST_AUTO_TEST_CASE(native_coins_view_recovery_and_spend)
 {
     using namespace profundus;
