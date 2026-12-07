@@ -1248,6 +1248,29 @@ void BitcoinGUI::setNumBlocks(int count, const QDateTime& blockDate, double nVer
 
     // Acquire current block source
     BlockSource blockSource{clientModel->getBlockSource()};
+    // A deliberately offline, fully loaded regtest chain is not a public
+    // network catching up with wall-clock time. Do not imply live sync.
+    if (Params().GetChainType() == ChainType::REGTEST &&
+        !m_node.getNetworkActive() && !initial_sync &&
+        blockSource == BlockSource::NONE &&
+        synctype == SyncType::BLOCK_SYNC &&
+        clientModel->getHeaderTipHeight() == count) {
+        const QString offline = tr("Offline regtest");
+        const QString detail = tr("Processed %n block(s) of transaction history.", "", count);
+        progressBarLabel->setText(offline);
+        progressBarLabel->setVisible(true);
+        progressBar->setVisible(false);
+        labelBlocksIcon->setThemedPixmap(QStringLiteral(":/icons/synced"), STATUSBAR_ICONSIZE, STATUSBAR_ICONSIZE);
+#ifdef ENABLE_WALLET
+        if (walletFrame) {
+            walletFrame->showOutOfSyncWarning(false);
+            if (modalOverlay) modalOverlay->showHide(true, true);
+        }
+#endif
+        labelBlocksIcon->setToolTip(offline + QStringLiteral(". ") + detail);
+        progressBarLabel->setToolTip(offline + QStringLiteral(". ") + detail);
+        return;
+    }
     switch (blockSource) {
         case BlockSource::NETWORK:
             if (synctype == SyncType::HEADER_PRESYNC) {
