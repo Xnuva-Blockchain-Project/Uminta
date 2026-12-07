@@ -17,15 +17,26 @@ for flag in ENABLE_IPC XNUVA_NATIVE_CPU_MINING XNUVA_ENABLE_RANDOMX XNUVA_ENABLE
     grep -Fx "$flag:BOOL=ON" "$BUILD/CMakeCache.txt"
 done
 RESUME="${3:-}"
+Q03_RESUME=0
 if [[ -n "$RESUME" ]]; then
     ROOT="$(realpath -e "$RESUME")"
     [[ "$ROOT" == "$HOME"/uminta-fresh-mature-b1.* && "$(dirname "$ROOT")" == "$HOME" ]]
     test -f "$ROOT/Q01-backup-restore.PASS"
     test -s "$ROOT/classical-outpoint.json"
     test -s "$ROOT/protected-outpoint.json"
-    test ! -s "$ROOT/classical-submit.txt"
-    test ! -e "$ROOT/classical-stake.json"
-    test ! -e "$ROOT/Q02-fresh-principals.PASS"
+    if [[ -f "$ROOT/Q02-fresh-principals.PASS" ]]; then
+        Q03_RESUME=1
+        for artifact in protected-stake.json post-protected-stake-chain.json protected-unsigned.hex protected-preview.json protected-inventory-before.json protected-principal-after.json protected-reward.json maturity-address.txt fee-cap-reject.txt; do
+            test -s "$ROOT/$artifact"
+        done
+        test ! -s "$ROOT/protected-signed-spend.json"
+        test ! -e "$ROOT/Q03-protected-spend.PASS"
+        test ! -s "$ROOT/protected-spend-txid.txt"
+        grep -Fq "Protected spend approval, fee, ownership or signing check failed" "$ROOT/fee-cap-reject.txt"
+    else
+        test ! -s "$ROOT/classical-submit.txt"
+        test ! -e "$ROOT/classical-stake.json"
+    fi
     test ! -f "$ROOT/node/umintad.pid"
     for line in chain=regtest umintaqualification=1 networkactive=0 listen=0 maxconnections=0 rpcbind=127.0.0.1; do
         grep -Fx "$line" "$ROOT/node/uminta.conf"
@@ -86,6 +97,41 @@ trap 'echo "FAIL: maturity campaign at line $LINENO; preserve the new evidence a
 "$BUILD/bin/umintad" -datadir="$ROOT/node" -conf="$ROOT/node/uminta.conf" -chain=regtest -pid="$ROOT/node/umintad.pid" -daemonwait
 CLASSIC="batch1-fresh-classical"
 PROTECTED="batch1-fresh-protected"
+if [[ "$Q03_RESUME" == 1 ]]; then
+    echo "=== RESUME Q03 ONLY: PRESERVE Q01/Q02 AND ALL MATURITY BLOCKS ==="
+    read -r HASH ST < <(python3 - "$ROOT/protected-stake.json" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1])); print(x["hash"],x["stake_txid"])
+PY
+)
+    test "$(rpc getbestblockhash)" = "$HASH"
+    test "$(rpc getblockcount)" = 1053
+    test "$(rpc getblockhash 538)" = "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["bestblock"])' "$SOURCE/direct-after-staking.json")"
+    PASS="$(cat "$ROOT/disposable-wallet-password")"
+    rpc -rpcwallet="$PROTECTED" walletpassphrase "$PASS" 86400
+    unset PASS
+    rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor false >"$ROOT/q03-resumed-descriptor.txt"
+    cmp "$ROOT/q03-resumed-descriptor.txt" "$ROOT/protected-descriptor.txt"
+    POINTS="$(python3 -c 'import json,sys;print(json.dumps([{"txid":sys.argv[1],"vout":1},{"txid":sys.argv[1],"vout":2}]))' "$ST")"
+    rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutputs "$POINTS" >"$ROOT/q03-resumed-inventory.json"
+    python3 - "$ROOT/protected-inventory-before.json" "$ROOT/q03-resumed-inventory.json" <<'PY'
+import json,sys
+from decimal import Decimal
+a,b=[json.load(open(x),parse_float=Decimal) for x in sys.argv[1:]]
+assert a==b
+PY
+    ADDR="$(cat "$ROOT/maturity-address.txt")"
+    UNSIGNED="$(cat "$ROOT/protected-unsigned.hex")"
+    read -r APPROVED_TIP DIGEST < <(python3 - "$ROOT/protected-preview.json" <<'PY'
+import json,sys
+from decimal import Decimal
+x=json.load(open(sys.argv[1]),parse_float=Decimal)
+assert x["fee"]==Decimal("0.01")
+print(x["tip"],x["digest"])
+PY
+)
+    test "$APPROVED_TIP" = "$HASH"
+else
 if [[ -z "$RESUME" ]]; then
 rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/baseline.json"
 python3 - "$SOURCE/direct-after-staking.json" "$ROOT/baseline.json" <<'PY'
@@ -302,7 +348,34 @@ PY
 )
 if rpc -rpcwallet="$PROTECTED" signqualificationprotectedspend "$UNSIGNED" "$APPROVED_TIP" "$DIGEST" 0.001 >"$ROOT/fee-cap-unexpected.json" 2>"$ROOT/fee-cap-reject.txt"; then exit 1; fi
 grep -Fq "Protected spend approval, fee, ownership or signing check failed" "$ROOT/fee-cap-reject.txt"
+fi
 rpc -rpcwallet="$PROTECTED" signqualificationprotectedspend "$UNSIGNED" "$APPROVED_TIP" "$DIGEST" 0.01 >"$ROOT/protected-signed-spend.json"
+# Newly affected policy boundary: missing or invalid protected authorization
+# must still fail. Use the actual candidate, before broadcast.
+SIGNED="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["hex"])' "$ROOT/protected-signed-spend.json")"
+rpc decoderawtransaction "$SIGNED" >"$ROOT/q03-signed-decoded.json"
+python3 - "$ROOT/q03-signed-decoded.json" "$SIGNED" "$ROOT" <<'PY'
+import json,sys
+from pathlib import Path
+x=json.load(open(sys.argv[1])); raw=sys.argv[2]; root=Path(sys.argv[3])
+w=x["vin"][0]["txinwitness"]
+assert [len(bytes.fromhex(z)) for z in w]==[32,1952,64,3309]
+for i,name in ((2,"classical"),(3,"pq")):
+    old=w[i]
+    assert raw.count(old)==1
+    altered=("%02x"%(int(old[:2],16)^1))+old[2:]
+    (root/("q03-invalid-"+name+".json")).write_text(json.dumps([raw.replace(old,altered,1)]))
+PY
+for kind in classical pq; do
+    rpc testmempoolaccept "$(cat "$ROOT/q03-invalid-$kind.json")" >"$ROOT/q03-rejected-$kind.json"
+    python3 - "$ROOT/q03-rejected-$kind.json" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1]))
+assert len(x)==1 and x[0]["allowed"] is False
+assert "profundus" in x[0].get("reject-reason",""),x
+PY
+done
+echo "PASS: correctly framed but invalid classical or PQ authorization rejected at mempool validation"
 python3 - "$ROOT/protected-signed-spend.json" <<'PY' | rpc -stdin sendrawtransaction >"$ROOT/protected-spend-txid.txt"
 import json,sys
 print(json.load(open(sys.argv[1]))["hex"])
