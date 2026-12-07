@@ -7,6 +7,13 @@
 
 #include <common/args.h>
 #include <consensus/amount.h>
+#include <consensus/founding_proof_type.h>
+#include <primitives/block.h>
+#include <script/descriptor.h>
+#include <script/signingprovider.h>
+#include <util/time.h>
+#include <util/strencodings.h>
+#include <wallet/walletutil.h>
 #include <interfaces/chain.h>
 #include <interfaces/handler.h>
 #include <node/types.h>
@@ -81,6 +88,23 @@ WalletTx MakeWalletTx(CWallet& wallet, const CWalletTx& wtx)
     result.change = CachedTxGetChange(wallet, wtx);
     result.time = wtx.GetTxTime();
     result.value_map = wtx.mapValue;
+    // Transient interface metadata, never trusted from stored wallet mapValue.
+    // Preserve the existing IPC value-map representation.
+    result.value_map.erase("uminta_verified_coinstake");
+    if (const auto* confirmed = wtx.state<TxStateConfirmed>();
+        confirmed && confirmed->position_in_block == 1 &&
+        wtx.tx->vin.size() == 1 && wtx.tx->vout.size() >= 3 &&
+        wtx.tx->vout.size() <= 4 && wtx.tx->vout[0].nValue == 0 &&
+        wtx.tx->vout[0].scriptPubKey.IsUnspendable()) {
+        CBlock block;
+        bool active{false};
+        if (wallet.chain().findBlock(confirmed->confirmed_block_hash, FoundBlock().inActiveChain(active).data(block)) &&
+            active && xnuva::founding::DeclaresStake(block.nVersion) &&
+            block.vtx.size() >= 2 && block.vtx[1] &&
+            block.vtx[1]->GetHash() == wtx.GetHash()) {
+            result.value_map.emplace("uminta_verified_coinstake", "1");
+        }
+    }
     result.is_coinbase = wtx.IsCoinBase();
     return result;
 }
@@ -168,10 +192,44 @@ public:
     }
     bool signFoundingStake(const CPubKey& pub, const uint256& digest, std::vector<unsigned char>& sig) override
     {
-        LOCK(m_wallet->cs_wallet);
-        if (m_wallet->IsLocked() || privateKeysDisabled() || hasExternalSigner() || !pub.IsCompressed()) return false;
+        TRY_LOCK(m_wallet->cs_wallet, lock);
+        if (!lock || m_wallet->IsLocked() || privateKeysDisabled() || hasExternalSigner() || !pub.IsCompressed()) return false;
         const auto key=m_wallet->GetKey(pub.GetID());
         return key && key->GetPubKey()==pub && key->Sign(digest,sig);
+    }
+    bool signFoundingStakeForOutput(const COutPoint& outpoint, const CPubKey& pub,
+                                  const uint256& digest, std::vector<unsigned char>& sig) override
+    {
+        // Called from the active parent view with cs_main held: never wait
+        // for cs_wallet while a wallet callback may be querying the chain.
+        TRY_LOCK(m_wallet->cs_wallet, lock);
+        if (!lock || m_wallet->IsLockedCoin(outpoint) || m_wallet->IsSpent(outpoint)) return false;
+        return signFoundingStake(pub,digest,sig);
+    }
+    std::optional<std::string> getNewFoundingStakeDescriptor() override
+    {
+        LOCK(m_wallet->cs_wallet);
+        if (!m_wallet->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) ||
+            m_wallet->IsLocked() || privateKeysDisabled() || hasExternalSigner()) return {};
+        // Reserve a fresh key from the existing HD wallet. The private key
+        // stays inside the wallet; the RPC returns only the public descriptor.
+        auto dest=m_wallet->GetNewDestination(OutputType::LEGACY,"Uminta staking principal");
+        if (!dest) return {};
+        const auto* hash=std::get_if<PKHash>(&*dest);
+        if (!hash) return {};
+        const auto key=m_wallet->GetKey(ToKeyID(*hash));
+        if (!key || !key->IsCompressed()) return {};
+        const CPubKey pub=key->GetPubKey();
+        FlatSigningProvider provider;
+        std::string error;
+        auto descriptors=Parse("pk("+HexStr(pub)+")",provider,error);
+        if (descriptors.size()!=1) return {};
+        provider.keys.emplace(pub.GetID(),*key);
+        WalletDescriptor descriptor(std::move(descriptors.front()),GetTime(),0,1,0);
+        if (!m_wallet->AddWalletDescriptor(descriptor,provider,"Uminta staking principal",false)) return {};
+        const CScript script=CScript()<<std::vector<unsigned char>(pub.begin(),pub.end())<<OP_CHECKSIG;
+        if (!m_wallet->IsMine(script)) return {};
+        return descriptor.descriptor->ToString();
     }
     SigningResult signMessage(const std::string& message, const PKHash& pkhash, std::string& str_sig) override
     {
