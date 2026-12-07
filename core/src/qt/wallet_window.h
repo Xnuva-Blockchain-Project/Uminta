@@ -39,6 +39,7 @@ class WalletFrame;
 class WalletModel;
 #ifdef XNUVA_NATIVE_CPU_MINING
 class CpuMiningPage;
+class StakingPage;
 #endif
 class HelpMessageDialog;
 class ModalOverlay;
@@ -125,9 +126,12 @@ private:
     WalletFrame* walletFrame = nullptr;
 #ifdef XNUVA_NATIVE_CPU_MINING
     std::unique_ptr<CpuMiningPage> m_cpu_mining;
+    std::unique_ptr<StakingPage> m_staking;
     QStackedWidget* m_wallet_pages{nullptr};
     QAction* m_mining_action{nullptr};
     void gotoMiningPage();
+    QAction* m_staking_action{nullptr};
+    void gotoStakingPage();
 #endif
 
     UnitDisplayStatusBarControl* unitDisplayControl = nullptr;
