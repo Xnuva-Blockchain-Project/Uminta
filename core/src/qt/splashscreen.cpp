@@ -56,6 +56,11 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
+    // Roman mint artwork is a compiled Qt resource, with live status below.
+    const QPixmap romanMint(":/icons/uminta-roman-mint");
+    if (!romanMint.isNull()) {
+        painter.drawPixmap(QRect(0, 0, logicalSize.width(), logicalSize.height()), romanMint);
+    } else {
     // Coordinates are logical pixels, not device pixels.
     const QPixmap mark(":/icons/currency");
     if (!mark.isNull()) {
@@ -86,12 +91,14 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
             QStringLiteral("XNUVA Blockchain Project"));
     }
 
-    // Bottom-left panel, consistent across the wallet family.
-    const QRect statusPanel(18, 418, 410, 116);
+    } // Fallback plain splash if the artwork cannot be loaded.
+
+    // Leave the Roman border visible and keep all runtime text dynamic.
+    const QRect statusPanel(18, 418, 405, 81);
 
     painter.fillRect(
         statusPanel,
-        QColor(5, 13, 26, 245));
+        QColor(10, 17, 27, 255));
 
     QFont versionFont = QApplication::font();
     versionFont.setPixelSize(14);
@@ -101,7 +108,7 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
     painter.setPen(Qt::white);
 
     painter.drawText(
-        QRect(30, 424, 386, 23),
+        QRect(30, 420, 386, 20),
         Qt::AlignLeft | Qt::AlignVCenter,
         QStringLiteral("Version ") + versionText);
 
@@ -117,7 +124,7 @@ SplashScreen::SplashScreen(const NetworkStyle* networkStyle)
             : networkText;
 
     painter.drawText(
-        QRect(30, 449, 386, 20),
+        QRect(30, 440, 386, 17),
         Qt::AlignLeft | Qt::AlignVCenter,
         displayedNetwork);
 
@@ -237,10 +244,10 @@ void SplashScreen::paintEvent(QPaintEvent *event)
     statusFont.setPixelSize(13);
 
     painter.setFont(statusFont);
-    painter.setPen(QColor(235, 245, 255));
+    painter.setPen(QColor(245, 234, 211));
 
     painter.drawText(
-        QRect(30, 472, 386, 56),
+        QRect(30, 458, 386, 43),
         Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap,
         curMessage);
 }
