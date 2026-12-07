@@ -1,0 +1,35 @@
+{
+  "date_reported": "2026-12-07",
+  "source": "Operator terminal output supplied in conversation",
+  "source_commit": "f3dfc43cddd53f31e5f273af647a5c868af16845",
+  "network_correction_commit": "70fa4de66f95f992030fed1f2ee6383825028ac6",
+  "runner_commit": "658161ca6e67c8640de29ce40ce71079944e7dc2",
+  "result": "PASS",
+  "scope": "Isolated loopback regtest, active-parent stake admission, imported disposable mature fixture key in named wallet",
+  "evidence_directory": "/home/lupus/uminta-peer-u06.q8YWgb",
+  "original_chain": "/home/lupus/uminta-hybrid-runtime-u06.mAUtNp",
+  "mandatory_flags": [
+    "ENABLE_IPC",
+    "XNUVA_NATIVE_CPU_MINING",
+    "XNUVA_ENABLE_RANDOMX",
+    "XNUVA_ENABLE_QUANTUMSHIELD",
+    "ENABLE_WALLET",
+    "BUILD_GUI",
+    "BUILD_TESTS"
+  ],
+  "assertions": [
+    "Both independent copies retain expected height-514 tip",
+    "Loopback handshake and matching chain tips",
+    "Named wallet signed mature stake, accepted independently by peer",
+    "Shared CPU session accepted at least two RandomX blocks with nonzero hashes and rewards",
+    "Positive immature wallet credit for final mined coinbase",
+    "Matching peer bestblock, height, MuHash, total amount and UTXO count",
+    "Both node stop commands completed; final campaign PASS"
+  ],
+  "limitations": [
+    "Individual host artifacts not independently inspected; exact final height, rewards, hashes and MuHash not reported",
+    "Actual GUI controls not yet qualified",
+    "Automatic staking, wallet-generated eligible principal, protected staking, production Quantum Shield, public P2P and competing-branch fork choice, interrupted-write recovery and production release gates outstanding"
+  ],
+  "production_release": "HELD"
+}
