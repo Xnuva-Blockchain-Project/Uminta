@@ -17,6 +17,21 @@
 #include <wallet/rpc/wallet.h>
 #include <wallet/wallet.h>
 #include <wallet/walletutil.h>
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+#include <wallet/profundus_records.h>
+#include <consensus/founding_hybrid.h>
+#include <consensus/founding_eligibility.h>
+#include <coins.h>
+#include <interfaces/chain.h>
+#include <net.h>
+#include <limits>
+#include <node/context.h>
+#include <script/descriptor.h>
+#include <streams.h>
+#include <txmempool.h>
+#include <util/strencodings.h>
+#include <validation.h>
+#endif
 
 #include <optional>
 #include <string_view>
@@ -901,6 +916,127 @@ RPCHelpMan abandontransaction();
 RPCHelpMan rescanblockchain();
 RPCHelpMan abortrescan();
 
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+// These endpoints deliberately do not expose general-purpose signing or
+// mainnet receiving addresses. They are scoped to the isolated native
+// qualification profile and an explicitly chosen local wallet.
+static ChainstateManager& ProtectedQualificationManager(CWallet& owner)
+{
+    if (!owner.HaveChain()) throw JSONRPCError(RPC_WALLET_ERROR,"Attached local wallet required");
+    auto* node=owner.chain().context();
+    if (!node || !node->chainman || (node->connman && node->connman->GetNetworkActive()) ||
+        !xnuva::founding::OperationalRegtestPolicy(node->chainman->GetConsensus()))
+        throw JSONRPCError(RPC_MISC_ERROR,"Offline Uminta regtest qualification required");
+    return *node->chainman;
+}
+
+static RPCHelpMan getqualificationprotecteddescriptor()
+{
+    return RPCHelpMan{"getqualificationprotecteddescriptor",
+        "Create or recover the single native encrypted protected qualification record. Back up the wallet after creation. Not a production address.",
+        {{"create",RPCArg::Type::BOOL,RPCArg::Optional::NO,"Explicitly create a new record; false recovers existing record"}},
+        RPCResult{RPCResult::Type::STR,"","Public raw protected descriptor with checksum"},
+        RPCExamples{HelpExampleCli("getqualificationprotecteddescriptor","true")},
+        [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto owner=GetWalletForJSONRPCRequest(request);
+            if (!owner) return UniValue::VNULL;
+            auto& manager=ProtectedQualificationManager(*owner);
+            const auto& genesis=manager.GetConsensus().hashGenesisBlock;
+            const auto pair=self.Arg<bool>("create") ?
+                profundus::wallet_native::CreateRecord(*owner,genesis) :
+                profundus::wallet_native::RecoverRecord(*owner,genesis);
+            if (!pair) throw JSONRPCError(RPC_WALLET_ERROR,"Protected record creation/recovery failed; unlocked encrypted local descriptor wallet and matching record state required");
+            const CScript script=CScript()<<OP_2<<std::vector<unsigned char>(pair->commitment.begin(),pair->commitment.end());
+            const auto descriptor="raw("+HexStr(script)+")";
+            return descriptor+"#"+GetDescriptorChecksum(descriptor);
+        }};
+}
+
+static COutPoint ProtectedQualificationPoint(const RPCHelpMan& self,const JSONRPCRequest& request)
+{
+    const auto txid=Txid::FromUint256(ParseHashV(request.params[0],"txid"));
+    const auto n=self.Arg<int64_t>("vout");
+    if (n<0 || n>std::numeric_limits<uint32_t>::max())
+        throw JSONRPCError(RPC_INVALID_PARAMETER,"Invalid output index");
+    return COutPoint(txid,static_cast<uint32_t>(n));
+}
+
+static RPCHelpMan inspectqualificationprotectedoutput()
+{
+    return RPCHelpMan{"inspectqualificationprotectedoutput",
+        "Inspect one explicit outpoint against the recovered protected record and authenticated active UTXO view. Not a total wallet balance.",
+        {{"txid",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Transaction identifier"},
+         {"vout",RPCArg::Type::NUM,RPCArg::Optional::NO,"Output index"}},
+        RPCResult{RPCResult::Type::OBJ,"","Verified protected output",{
+            {RPCResult::Type::STR_HEX,"tip","Active tip"},
+            {RPCResult::Type::NUM,"height","Active chain height"},
+            {RPCResult::Type::NUM,"origin_height","Output creation height"},
+            {RPCResult::Type::STR_AMOUNT,"amount","Principal value"},
+            {RPCResult::Type::STR_AMOUNT,"eligible","Consensus eligible value"},
+            {RPCResult::Type::BOOL,"mature","Stake maturity satisfied for next block"},
+            {RPCResult::Type::BOOL,"reserved","Locked or mempool-reserved output"}}},
+        RPCExamples{HelpExampleCli("inspectqualificationprotectedoutput","txid 0")},
+        [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto owner=GetWalletForJSONRPCRequest(request);
+            if (!owner) return UniValue::VNULL;
+            const auto point=ProtectedQualificationPoint(self,request);
+            auto& manager=ProtectedQualificationManager(*owner);
+            LOCK2(cs_main,owner->cs_wallet);
+            const auto pair=profundus::wallet_native::RecoverRecord(*owner,manager.GetConsensus().hashGenesisBlock);
+            auto& cs=manager.ActiveChainstate();
+            auto* tip=cs.m_chain.Tip();
+            auto* pool=cs.GetMempool();
+            const auto coin=cs.CoinsTip().GetCoin(point);
+            if (!pair || !tip || !pool || !coin || coin->IsSpent() ||
+                !coin->ValidStakeEligibility() || coin->nHeight>static_cast<uint32_t>(tip->nHeight))
+                throw JSONRPCError(RPC_WALLET_ERROR,"No verified protected output at the selected outpoint");
+            const auto expected=CScript()<<OP_2<<std::vector<unsigned char>(pair->commitment.begin(),pair->commitment.end());
+            if (coin->out.scriptPubKey!=expected)
+                throw JSONRPCError(RPC_WALLET_ERROR,"Output does not belong to the recovered protected record");
+            bool reserved=owner->IsLockedCoin(point);
+            { LOCK(pool->cs); reserved=reserved || pool->GetConflictTx(point)!=nullptr; }
+            UniValue result(UniValue::VOBJ);
+            result.pushKV("tip",tip->GetBlockHash().GetHex());
+            result.pushKV("height",tip->nHeight);
+            result.pushKV("origin_height",static_cast<int64_t>(coin->nHeight));
+            result.pushKV("amount",ValueFromAmount(coin->out.nValue));
+            result.pushKV("eligible",ValueFromAmount(coin->stake_eligible));
+            result.pushKV("mature",int64_t{tip->nHeight}+1-coin->nHeight>=xnuva::founding::STAKE_MATURITY_BLOCKS);
+            result.pushKV("reserved",reserved);
+            return result;
+        }};
+}
+
+static RPCHelpMan createqualificationprotectedstake()
+{
+    return RPCHelpMan{"createqualificationprotectedstake",
+        "Construct and fully validate a current-slot protected stake from an explicit authenticated output in the selected encrypted wallet. Does not submit.",
+        {{"txid",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Transaction identifier"},
+         {"vout",RPCArg::Type::NUM,RPCArg::Optional::NO,"Output index"}},
+        RPCResult{RPCResult::Type::OBJ,"","Signed candidate",{
+            {RPCResult::Type::STR_HEX,"hash","Block identifier"},
+            {RPCResult::Type::STR_HEX,"hex","Full signed candidate"},
+            {RPCResult::Type::STR_HEX,"stake_txid","Coinstake transaction identifier"}}},
+        RPCExamples{HelpExampleCli("createqualificationprotectedstake","txid 0")},
+        [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto owner=GetWalletForJSONRPCRequest(request);
+            if (!owner) return UniValue::VNULL;
+            const auto point=ProtectedQualificationPoint(self,request);
+            auto& manager=ProtectedQualificationManager(*owner);
+            const auto candidate=profundus::wallet_native::BuildStakeCandidate(manager,*owner,point);
+            if (!candidate)
+                throw JSONRPCError(RPC_MISC_ERROR,"No fully validated protected stake in the current slot");
+            DataStream stream;
+            stream<<TX_WITH_WITNESS(*candidate);
+            UniValue result(UniValue::VOBJ);
+            result.pushKV("hash",candidate->GetHash().GetHex());
+            result.pushKV("hex",HexStr(stream));
+            result.pushKV("stake_txid",candidate->vtx[1]->GetHash().ToString());
+            return result;
+        }};
+}
+#endif
+
 std::span<const CRPCCommand> GetWalletRPCCommands()
 {
     static const CRPCCommand commands[]{
@@ -925,6 +1061,11 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &gettransaction},
         {"wallet", &getbalances},
         {"wallet", &getwalletinfo},
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+        {"hidden", &getqualificationprotecteddescriptor},
+        {"hidden", &inspectqualificationprotectedoutput},
+        {"hidden", &createqualificationprotectedstake},
+#endif
         {"wallet", &importdescriptors},
         {"wallet", &importprunedfunds},
         {"wallet", &keypoolrefill},
