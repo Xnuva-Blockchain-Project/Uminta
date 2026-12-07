@@ -22,6 +22,9 @@
 #include <wallet/migrate.h>
 #include <wallet/sqlite.h>
 #include <wallet/wallet.h>
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+#include <wallet/profundus_records.h>
+#endif
 
 #include <atomic>
 #include <optional>
@@ -1142,6 +1145,22 @@ DBErrors WalletBatch::LoadWallet(CWallet* pwallet)
 
         // Load decryption keys
         result = std::max(LoadDecryptionKeys(pwallet, *m_batch), result);
+
+        // Never silently ignore native protected keys, even in a binary
+        // compiled without the candidate provider. A malformed or missing
+        // record under the mandatory format flag is a hard loading failure.
+        const bool protected_record=pwallet->IsWalletFlagSet(WALLET_FLAG_UMINTA_PROTECTED_RECORD);
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+        if (!profundus::wallet_native::ValidateRecord(*m_batch,protected_record) ||
+            (protected_record && (!pwallet->HasEncryptionKeys() ||
+                !pwallet->HaveCryptedKeys() ||
+                pwallet->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
+                pwallet->IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER))))
+            return DBErrors::CORRUPT;
+#else
+        if (protected_record || m_batch->Exists(std::string{"uminta-protected-record-v1"}))
+            return DBErrors::TOO_NEW;
+#endif
 
         // Load tx records
         result = std::max(LoadTxRecords(pwallet, *m_batch, any_unordered), result);
