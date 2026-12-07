@@ -2025,6 +2025,17 @@ CWallet::ScanResult CWallet::ScanForWalletTransactions(const uint256& start_bloc
     } else {
         WalletLogPrintf("Rescan completed in %15dms\n", Ticks<std::chrono::milliseconds>(reserver.now() - start_time));
     }
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+    if (IsWalletFlagSet(WALLET_FLAG_UMINTA_PROTECTED_RECORD) &&
+        start_height==0 && !max_height && fUpdate && result.status==ScanResult::SUCCESS) {
+        LOCK(cs_wallet);
+        if (!result.last_scanned_height || *result.last_scanned_height!=GetLastBlockHeight() ||
+            result.last_scanned_block!=GetLastBlockHash() ||
+            !profundus::wallet_native::MarkCoverage(*this,result.last_scanned_block)) {
+            result.status=ScanResult::FAILURE;
+        }
+    }
+#endif
     return result;
 }
 
