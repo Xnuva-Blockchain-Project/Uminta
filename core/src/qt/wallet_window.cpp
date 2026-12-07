@@ -7,6 +7,7 @@
 #include <qt/wallet_window.h>
 #ifdef XNUVA_NATIVE_CPU_MINING
 #include <qt/cpuminingdialog.h>
+#include <qt/stakingpage.h>
 #endif
 
 #include <qt/currency_units.h>
@@ -247,6 +248,7 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
 BitcoinGUI::~BitcoinGUI()
 {
 #ifdef XNUVA_NATIVE_CPU_MINING
+    m_staking.reset();
     m_cpu_mining.reset();
 #endif
     // Unsubscribe from notifications from core
@@ -303,6 +305,11 @@ void BitcoinGUI::createActions()
     m_mining_action->setShortcut(QKeySequence(QStringLiteral("Alt+5")));
     tabGroup->addAction(m_mining_action);
     connect(m_mining_action, &QAction::triggered, this, &BitcoinGUI::gotoMiningPage);
+    m_staking_action = new QAction(platformStyle->SingleColorIcon(":/icons/tx_mined"), tr("&Staking"), this);
+    m_staking_action->setCheckable(true);
+    m_staking_action->setShortcut(QKeySequence(QStringLiteral("Alt+6")));
+    tabGroup->addAction(m_staking_action);
+    connect(m_staking_action, &QAction::triggered, this, &BitcoinGUI::gotoStakingPage);
 #endif
 
 #ifdef ENABLE_WALLET
@@ -662,6 +669,7 @@ void BitcoinGUI::createToolBars()
         toolbar->addAction(historyAction);
 #ifdef XNUVA_NATIVE_CPU_MINING
         toolbar->addAction(m_mining_action);
+        toolbar->addAction(m_staking_action);
 #endif
         overviewAction->setChecked(true);
 
@@ -692,7 +700,9 @@ void BitcoinGUI::setClientModel(ClientModel *_clientModel, interfaces::BlockAndH
 #ifdef XNUVA_NATIVE_CPU_MINING
     if (!_clientModel) {
         if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
+        m_staking.reset();
         m_cpu_mining.reset();
+        if (m_staking_action) m_staking_action->setEnabled(false);
         if (m_mining_action) m_mining_action->setEnabled(false);
     }
 #endif
@@ -837,6 +847,7 @@ void BitcoinGUI::addWallet(WalletModel* walletModel)
 void BitcoinGUI::removeWallet(WalletModel* walletModel)
 {
 #ifdef XNUVA_NATIVE_CPU_MINING
+    if (m_staking) m_staking->requestStop();
     if (m_cpu_mining) m_cpu_mining->requestStop();
 #endif
     if (!walletFrame) return;
@@ -862,6 +873,7 @@ void BitcoinGUI::setCurrentWallet(WalletModel* wallet_model)
 {
     if (!walletFrame || !m_wallet_controller) return;
 #ifdef XNUVA_NATIVE_CPU_MINING
+    if (m_staking && walletFrame->currentWalletModel() != wallet_model) m_staking->requestStop();
     if (m_cpu_mining && walletFrame->currentWalletModel() != wallet_model) m_cpu_mining->requestStop();
 #endif
     walletFrame->setCurrentWallet(wallet_model);
@@ -883,6 +895,7 @@ void BitcoinGUI::setCurrentWalletBySelectorIndex(int index)
 void BitcoinGUI::removeAllWallets()
 {
 #ifdef XNUVA_NATIVE_CPU_MINING
+    if (m_staking) m_staking->requestStop();
     if (m_cpu_mining) m_cpu_mining->requestStop();
 #endif
     if(!walletFrame)
@@ -900,6 +913,8 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     historyAction->setEnabled(enabled && !isPrivacyModeActivated());
 #ifdef XNUVA_NATIVE_CPU_MINING
     m_mining_action->setEnabled(enabled);
+    m_staking_action->setEnabled(enabled);
+    if (!enabled && m_staking) m_staking->requestStop();
     if (!enabled && m_wallet_pages) {
         m_wallet_pages->setCurrentWidget(walletFrame);
         overviewAction->setChecked(true);
@@ -1073,6 +1088,21 @@ void BitcoinGUI::gotoMiningPage()
     }
     m_mining_action->setChecked(true);
     m_wallet_pages->setCurrentWidget(m_cpu_mining.get());
+}
+
+void BitcoinGUI::gotoStakingPage()
+{
+    if (!clientModel || !m_wallet_pages || !walletFrame->currentWalletModel()) {
+        gotoOverviewPage();
+        return;
+    }
+    if (!m_staking) {
+        m_staking = std::make_unique<StakingPage>(m_node,
+            [this]{ return walletFrame->currentWalletModel(); },m_wallet_pages);
+        m_wallet_pages->addWidget(m_staking.get());
+    }
+    m_staking_action->setChecked(true);
+    m_wallet_pages->setCurrentWidget(m_staking.get());
 }
 #endif
 
@@ -1442,6 +1472,7 @@ void BitcoinGUI::changeEvent(QEvent *e)
         historyAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/history")));
 #ifdef XNUVA_NATIVE_CPU_MINING
         if (m_mining_action) m_mining_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_mined")));
+        if (m_staking_action) m_staking_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_mined")));
 #endif
     }
 
