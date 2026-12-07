@@ -30,6 +30,7 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     layout->addWidget(notice);
     auto* form=new QFormLayout;
     m_selected=new QLabel(this);
+    m_selected->setTextFormat(Qt::PlainText);
     m_status=new QLabel(tr("Stopped"),this); m_status->setWordWrap(true);
     m_status->setTextFormat(Qt::PlainText);
     m_status->setObjectName("stakingStatus");
@@ -90,7 +91,7 @@ void StakingPage::requestStop()
     m_status->setText(m_pending.valid()?tr("Stopping safely..."):tr("Stopped"));
 }
 
-void StakingPage::refresh()
+void StakingPage::refresh() try
 {
     using namespace std::chrono_literals;
     auto* model=m_node.context() && !m_node.shutdownRequested()?m_wallet():nullptr;
@@ -110,11 +111,15 @@ void StakingPage::refresh()
             // authorise the next stage while the same wallet is unlocked.
             auto* node=&m_node;
             m_status->setText(tr("Submitting stake"));
-            m_pending=std::async(std::launch::async,[node,block=std::move(result.block)]{
+            m_pending=std::async(std::launch::async,[node,block=std::move(result.block),hash=std::move(result.message)]{
                 Attempt out; out.submitted=true;
                 try {
                     UniValue params(UniValue::VARR); params.push_back(block);
-                    out.accepted=node->executeRpc("submitblock",params,"").isNull();
+                    if (node->executeRpc("submitblock",params,"").isNull()) {
+                        UniValue query(UniValue::VARR); query.push_back(hash);
+                        auto header=node->executeRpc("getblockheader",query,"");
+                        out.accepted=header["confirmations"].getInt<int>()>0;
+                    }
                 } catch (...) { out.accepted=false; }
                 return out;
             });
@@ -135,7 +140,8 @@ void StakingPage::refresh()
                 try {
                     UniValue params(UniValue::VARR); params.push_back(0); params.push_back(wallet); params.push_back(true);
                     auto result=node->executeRpc("createqualificationstake",params,"");
-                    out.block=result["hex"].get_str(); out.accepted=!out.block.empty();
+                    out.block=result["hex"].get_str(); out.message=result["hash"].get_str();
+                    out.accepted=!out.block.empty() && !out.message.empty();
                 } catch (const UniValue& error) {
                     out.waiting=error["code"].isNum() && error["code"].getInt<int>()==RPC_INVALID_PARAMETER;
                 } catch (...) {}
@@ -145,4 +151,12 @@ void StakingPage::refresh()
     }
     m_start->setEnabled(!m_enabled && !m_pending.valid() && available);
     m_stop->setEnabled(m_enabled);
+}
+catch (...) {
+    // Fail closed on a task launch or result failure. No new attempts until
+    // the operator explicitly starts again and the outstanding task is gone.
+    m_enabled=false;
+    m_status->setText(tr("Staking stopped due to an error."));
+    m_start->setEnabled(false);
+    m_stop->setEnabled(false);
 }
