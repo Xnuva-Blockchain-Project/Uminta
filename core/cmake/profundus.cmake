@@ -23,7 +23,8 @@ if(ENABLE_WALLET)
   target_compile_definitions(xnuva_core_node PRIVATE XNUVA_QUANTUMSHIELD_WALLET_CANDIDATE=1)
   target_sources(xnuva_core_wallet PRIVATE wallet/profundus_records.cpp)
   target_compile_definitions(xnuva_core_wallet PRIVATE XNUVA_NATIVE_PROTECTED_CUSTODY=1)
-  target_link_libraries(xnuva_core_wallet PRIVATE profundus_wallet_keys)
+  # Native protected wallet producer consumes the same pinned PoS API as the node.
+  target_link_libraries(xnuva_core_wallet PRIVATE profundus_wallet_keys xnuva::pos)
 endif()
 
 if(BUILD_TESTS)
