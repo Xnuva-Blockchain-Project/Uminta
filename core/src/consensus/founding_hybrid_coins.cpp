@@ -105,8 +105,15 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     // framed blocks include it in serialized weight; do not count it twice.
     if (!block.stake_signature.empty() && (signature.size()!=block.stake_signature.size() ||
         !std::equal(signature.begin(),signature.end(),StoredStakeSignature(block).begin()))) return {};
-    if (!Shape(block,height) || !NoRewardSpend(block) ||
-        signature.size()>72 || GetBlockWeight(block)+(block.stake_signature.empty()?signature.size():0)>MAX_BLOCK_WEIGHT) return {};
+    if (!Shape(block,height) || !NoRewardSpend(block)) return {};
+    const bool protected_stake=DeclaresStake(block.nVersion) &&
+        block.vtx[1]->vout.size()>=3 &&
+        IsProtectedStakeScript(block.vtx[1]->vout[1].scriptPubKey);
+    const auto signature_limit=protected_stake?PROTECTED_STAKE_WITNESS_BYTES:size_t{72};
+    if (signature.size()>signature_limit ||
+        (protected_stake && (block.stake_signature.empty() ||
+                             signature.size()!=PROTECTED_STAKE_WITNESS_BYTES)) ||
+        GetBlockWeight(block)+(block.stake_signature.empty()?signature.size()*4:0)>MAX_BLOCK_WEIGHT) return {};
     CBlockIndex candidate(block);
     candidate.nHeight=height;
     candidate.pprev=&parent;
@@ -121,7 +128,10 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     // These are existing lab cost/encoding constants, not mainnet rules.
     profundus::core_adapter::CandidateBlockSession shield(
         profundus::core_adapter::REGTEST_PROTECTED_COST,
-        profundus::core_adapter::REGTEST_PROTECTED_LIMIT,
+        // Reserve one logical protected authorization for the separately
+        // verified header; the coinstake consumes another input charge.
+        profundus::core_adapter::REGTEST_PROTECTED_LIMIT-
+            (protected_stake?profundus::core_adapter::REGTEST_PROTECTED_COST:0),
         profundus::validation::LabEncoding::regtest_v2);
     profundus::core_adapter::CandidateQueue shield_queue(2,0);
 #endif
