@@ -63,6 +63,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "generatetoaddress", 0, "nblocks" },
     { "generatetoaddress", 2, "maxtries" },
     { "createqualificationstake", 0, "kernel_height" },
+    { "createqualificationstake", 2, "current_slot" },
     { "qualifycontinuousmining", 1, "blocks" },
     { "generatetodescriptor", 0, "num_blocks" },
     { "generatetodescriptor", 2, "maxtries" },
