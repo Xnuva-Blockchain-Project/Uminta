@@ -28,6 +28,7 @@ private:
         bool waiting{false};
         std::string block;
         std::string message;
+        std::string parent; // Protected candidate's observed active tip
     };
     bool ready() const;
     void start();
