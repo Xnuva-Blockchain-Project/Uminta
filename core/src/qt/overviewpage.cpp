@@ -162,7 +162,8 @@ static QString ShieldStatusText(const UniValue& status)
         if (status["fixture_enforcement_enabled"].isTrue()) {
             if (chain != "regtest" || !status["candidate_native_paths_built"].isTrue() ||
                 !status["candidate_modules_built"].isTrue()) return unknown;
-            return OverviewPage::tr("Quantum Shield: internal regtest fixture only. Production protection is inactive.");
+            if (!status["provider_available"].isTrue()) return OverviewPage::tr("Quantum Shield: regtest fixture configured; provider unavailable. Protection is not verified.");
+            return OverviewPage::tr("Quantum Shield: regtest enforcement configured; provider available. Production protection is inactive.");
         }
         return OverviewPage::tr("Quantum Shield: production protection inactive. Existing holdings are not automatically protected.");
     } catch (...) {

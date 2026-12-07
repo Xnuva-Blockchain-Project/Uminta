@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <stop_token>
 #include <string>
 class QLabel;
 class QCheckBox;
@@ -36,6 +37,7 @@ private:
     interfaces::Node& m_node;
     std::function<WalletModel*()> m_wallet;
     std::future<Attempt> m_pending;
+    std::stop_source m_cancel;
     std::string m_session_wallet;
     int64_t m_last_slot{-1};
     uint64_t m_accepted{0};

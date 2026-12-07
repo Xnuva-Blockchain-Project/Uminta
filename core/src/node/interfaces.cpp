@@ -9,6 +9,8 @@
 #include <chainparams.h>
 #include <common/args.h>
 #include <consensus/merkle.h>
+#include <consensus/founding_hybrid.h>
+#include <core_io.h>
 #include <consensus/validation.h>
 #include <deploymentstatus.h>
 #include <external_signer.h>
@@ -351,6 +353,28 @@ public:
         req.strMethod = command;
         req.URI = uri;
         return ::tableRPC.execute(req);
+    }
+    bool submitLocalQualificationStake(const std::string& hex, std::stop_token stop) override
+    {
+        if (!stop.stop_possible() || stop.stop_requested() || shutdownRequested() ||
+            !m_context || !m_context->chainman ||
+            (m_context->connman && m_context->connman->GetNetworkActive())) return false;
+        auto& chain = *m_context->chainman;
+        if (!xnuva::founding::OperationalRegtestPolicy(chain.GetConsensus())) return false;
+        auto block = std::make_shared<CBlock>();
+        if (!DecodeHexBlk(*block, hex) || !xnuva::founding::DeclaresStake(block->nVersion)) return false;
+        const auto id = block->GetHash();
+        {
+            LOCK(cs_main);
+            if (stop.stop_requested() || chain.m_interrupt) return false;
+            const auto* tip = chain.ActiveChain().Tip();
+            if (!tip || tip->GetBlockHash() != block->hashPrevBlock) return false;
+            chain.UpdateUncommittedBlockStructures(*block, tip);
+        }
+        if (!chain.ProcessNewBlock(block, true, true, nullptr, stop)) return false;
+        LOCK(cs_main);
+        const auto* accepted = chain.m_blockman.LookupBlockIndex(id);
+        return accepted && chain.ActiveChain().Contains(accepted);
     }
     std::vector<std::string> listRpcCommands() override { return ::tableRPC.listCommands(); }
     std::optional<Coin> getUnspentOutput(const COutPoint& output) override

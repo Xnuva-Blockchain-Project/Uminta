@@ -2045,7 +2045,12 @@ void Chainstate::CheckForkWarningConditions()
         return;
     }
 
-    if (m_chainman.m_best_invalid && m_chainman.m_best_invalid->nChainWork > m_chain.Tip()->nChainWork + (GetBlockProof(*m_chain.Tip()) * 6)) {
+    // Stake contributes no proof-of-work. Use the most recent work block
+    // for the six-work-block warning threshold, not a zero-work stake tip.
+    const CBlockIndex* work_tip = m_chain.Tip();
+    while (work_tip && xnuva::founding::DeclaresStake(work_tip->nVersion)) work_tip = work_tip->pprev;
+    if (work_tip && m_chainman.m_best_invalid &&
+        m_chainman.m_best_invalid->nChainWork > m_chain.Tip()->nChainWork + (GetBlockProof(*work_tip) * 6)) {
         LogWarning("Found invalid chain more than 6 blocks longer than our best chain. This could be due to database corruption or consensus incompatibility with peers.");
         m_chainman.GetNotifications().warningSet(
             kernel::Warning::LARGE_WORK_INVALID_CHAIN,
@@ -3604,6 +3609,7 @@ bool Chainstate::ActivateBestChain(BlockValidationState& state, std::shared_ptr<
     // during large connects - and to allow for e.g. the callback queue to drain
     // we use m_chainstate_mutex to enforce mutual exclusion so that only one caller may execute this function at a time
     LOCK(m_chainstate_mutex);
+    if (m_chainman.m_interrupt) return state.Error("shutdown requested");
 
     // Belt-and-suspenders check that we aren't attempting to advance the
     // chainstate past the target block.
@@ -4668,13 +4674,22 @@ void ChainstateManager::ReportHeadersPresync(int64_t height, int64_t timestamp)
 }
 
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
-bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked)
+bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, std::stop_token local_stake_stop)
 {
     const CBlock& block = *pblock;
 
     if (fNewBlock) *fNewBlock = false;
     AssertLockHeld(cs_main);
 
+    // A cancellable local stake must extend the current active tip, must be
+    // new, and cannot use the peer/import side-branch admission path.
+    if (local_stake_stop.stop_possible()) {
+        const auto* tip = ActiveChain().Tip();
+        if (local_stake_stop.stop_requested() || m_interrupt || !tip ||
+            !xnuva::founding::DeclaresStake(block.nVersion) || dbp ||
+            block.hashPrevBlock != tip->GetBlockHash() || m_blockman.LookupBlockIndex(block.GetHash()))
+            return state.Error("local-stake-cancelled-or-stale");
+    }
     CBlockIndex *pindexDummy = nullptr;
     CBlockIndex *&pindex = ppindex ? *ppindex : pindexDummy;
 
@@ -4756,6 +4771,12 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         if (!fRequested && (parent->nChainWork<MinimumChainWork() ||
             parent->nChainWork<active->nChainWork))
             return state.Error("stake-insufficient-requested-work");
+        // Last cancellation boundary after full proof/branch precheck and
+        // before any stake index entry or block data is published. Once
+        // admitted, complete the atomic validation path; do not invalidate
+        // a valid block merely because a local operator stopped staking.
+        if (m_interrupt || local_stake_stop.stop_requested())
+            return state.Error("local-stake-cancelled-before-admission");
         pindex=m_blockman.AddToBlockIndex(block,m_best_header);
         accepted_header=true;
     } else {
@@ -4863,7 +4884,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     return true;
 }
 
-bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block)
+bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block, std::stop_token local_stake_stop)
 {
     AssertLockNotHeld(cs_main);
 
@@ -4875,6 +4896,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         // CheckBlock() does not support multi-threaded block validation because CBlock::fChecked can cause data race.
         // Therefore, the following critical section must include the CheckBlock() call as well.
         LOCK(cs_main);
+        if (m_interrupt || local_stake_stop.stop_requested()) return false;
 
         // Skipping AcceptBlock() for CheckBlock() failures means that we will never mark a block as invalid if
         // CheckBlock() fails.  This is protective against consensus failure if there are any unknown forms of block
@@ -4884,7 +4906,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         bool ret = CheckBlock(*block, state, GetConsensus());
         if (ret) {
             // Store to disk
-            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked);
+            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked, local_stake_stop);
         }
         if (!ret) {
             if (m_options.signals) {
@@ -4895,6 +4917,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         }
     }
 
+    if (m_interrupt) return false;
     NotifyHeaderTip();
 
     BlockValidationState state; // Only used to report errors, not invalidity - ignore it

@@ -8,6 +8,8 @@
 #include <pow.h>
 #include <validation.h>
 #include <consensus/pow/pow_seed_tracker.h>
+#include <consensus/pow/pow_contextual_hash.h>
+#include <crypto/pow/randomx.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -780,11 +782,57 @@ void RunSeedBoundaryRegression()
         "Rejected batch cannot alter seed");
 }
 
+void RunCorrectiveDelta()
+{
+    Consensus::Params consensus{};
+    consensus.randomx_activation_height = 1;
+    consensus.randomx_seed_epoch_length = 16;
+    CBlockHeader parent_header{};
+    parent_header.nVersion = 1;
+    parent_header.nTime = 1700000000;
+    parent_header.nBits = 0x207fffff;
+    const auto parent_hash = parent_header.GetHash();
+    CBlockIndex parent(parent_header);
+    parent.phashBlock = &parent_hash;
+    parent.nHeight = 0;
+    CBlockHeader child{};
+    child.nVersion = 1;
+    child.hashPrevBlock = parent_hash;
+    child.nTime = parent_header.nTime + 16;
+    child.nBits = parent_header.nBits;
+    LOCK(cs_main);
+    Require(parent.RaiseValidity(BLOCK_VALID_TREE), "Previously verified ancestry");
+    using namespace xnuva::consensus_pow;
+    const auto expected = CalculateContextualPoWHash(child, &parent, consensus);
+    Require(expected.has_value(), "Live contextual proof computed");
+    parent.nStatus |= BLOCK_FAILED_VALID;
+    Require(!CalculateContextualPoWHash(child, &parent, consensus), "Failed ancestor rejected by live path");
+    Require(CalculateContextualPoWHash(child, &parent, consensus, PoWContext::StoredHistory) == expected,
+            "Stored historical proof retains exact seed and digest");
+    Require(xnuva::pow::RandomXHeaderHashV2(child, parent_hash) == *expected, "Exact cached input returns same digest");
+    child.nNonce++;
+    const auto changed = xnuva::pow::RandomXHeaderHashV2(child, parent_hash);
+    Require(changed == xnuva::pow::RandomXLightHasher(std::as_bytes(std::span<const unsigned char>{parent_hash.data(), parent_hash.size()})).HashHeader(child),
+            "Changed header cannot reuse previous digest");
+    child.hashPrevBlock.SetNull();
+    Require(!CalculateContextualPoWHash(child, &parent, consensus, PoWContext::StoredHistory),
+            "Historical mode still rejects mismatched ancestry");
+    parent.nStatus = BLOCK_VALID_RESERVED | BLOCK_FAILED_VALID;
+    child.hashPrevBlock = parent_hash;
+    Require(!CalculateContextualPoWHash(child, &parent, consensus, PoWContext::StoredHistory),
+            "Historical mode requires prior tree validation");
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     try {
+        if (argc == 2 && std::string(argv[1]) == "--umt-f01-f08") {
+            RunCorrectiveDelta();
+            std::cout << "CORRECTIVE DELTA PASSED\n";
+            return 0;
+        }
         RunTwoPhaseRegression();
         RunInvalidPresyncRegression();
         RunInvalidRedownloadRegression();

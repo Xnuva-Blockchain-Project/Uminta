@@ -81,6 +81,7 @@ void StakingPage::start()
     if (m_enabled || m_pending.valid() || !ready()) return;
     m_session_wallet=m_wallet()->wallet().getWalletName();
     m_protected_session=m_protected_mode->isChecked();
+    m_cancel=std::stop_source{};
     m_enabled=true;
     m_last_slot=-1;
     m_accepted=0;
@@ -93,8 +94,10 @@ void StakingPage::start()
 void StakingPage::requestStop()
 {
     if (m_enabled) qInfo("Uminta staking qualification: stop requested");
+    m_cancel.request_stop();
     m_enabled=false;
-    m_status->setText(m_pending.valid()?tr("Stopping safely..."):tr("Stopped"));
+    m_stop->setEnabled(false);
+    m_status->setText(m_pending.valid()?tr("Stopping: waiting for outstanding work..."):tr("Stopped"));
 }
 
 void StakingPage::refresh() try
@@ -109,6 +112,7 @@ void StakingPage::refresh() try
         if (result.submitted && result.accepted) {
             m_blocks->setText(QString::number(static_cast<qulonglong>(++m_accepted)));
             qInfo("Uminta staking qualification: stake accepted");
+            if (!m_enabled) qInfo("Uminta staking qualification: previously admitted stake settled during stopping");
         }
         if (!m_enabled) {
             m_status->setText(tr("Stopped"));
@@ -117,18 +121,19 @@ void StakingPage::refresh() try
             // authorise the next stage while the same wallet is unlocked.
             auto* node=&m_node;
             m_status->setText(tr("Submitting stake"));
-            m_pending=std::async(std::launch::async,[node,block=std::move(result.block),hash=std::move(result.message),parent=std::move(result.parent)]{
+            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),block=std::move(result.block),parent=std::move(result.parent)]{
                 Attempt out; out.submitted=true;
                 try {
                     if (!parent.empty() && node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str()!=parent) {
                         out.submitted=false; out.waiting=true; return out;
                     }
-                    UniValue params(UniValue::VARR); params.push_back(block);
-                    if (node->executeRpc("submitblock",params,"").isNull()) {
-                        UniValue query(UniValue::VARR); query.push_back(hash);
-                        auto header=node->executeRpc("getblockheader",query,"");
-                        out.accepted=header["confirmations"].getInt<int>()>0;
+                    if (stop.stop_requested() || node->shutdownRequested()) {
+                        out.submitted=false; out.waiting=true; return out;
                     }
+                    // Cancellation now reaches native validation, including
+                    // its post-proof, pre-index-admission boundary.
+                    out.accepted=node->submitLocalQualificationStake(block,stop);
+                    if (!out.accepted && stop.stop_requested()) out.waiting=true;
                 } catch (...) { out.accepted=false; }
                 return out;
             });
@@ -144,9 +149,10 @@ void StakingPage::refresh() try
         if (slot!=m_last_slot) {
             m_last_slot=slot;
             auto* node=&m_node;
-            m_pending=std::async(std::launch::async,[node,wallet=m_session_wallet,protected_mode=m_protected_session,slot]{
+            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),wallet=m_session_wallet,protected_mode=m_protected_session,slot]{
                 Attempt out;
                 try {
+                    if (stop.stop_requested() || node->shutdownRequested()) { out.waiting=true; return out; }
                     UniValue result;
                     if (protected_mode) {
                         out.parent=node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str();
@@ -172,6 +178,7 @@ void StakingPage::refresh() try
                         UniValue params(UniValue::VARR); params.push_back(0); params.push_back(wallet); params.push_back(true);
                         result=node->executeRpc("createqualificationstake",params,"");
                     }
+                    if (stop.stop_requested() || node->shutdownRequested()) { out.waiting=true; return out; }
                     out.block=result["hex"].get_str(); out.message=result["hash"].get_str();
                     out.accepted=!out.block.empty() && !out.message.empty();
                 } catch (const UniValue& error) {
@@ -188,6 +195,7 @@ void StakingPage::refresh() try
 catch (...) {
     // Fail closed on a task launch or result failure. No new attempts until
     // the operator explicitly starts again and the outstanding task is gone.
+    m_cancel.request_stop();
     m_enabled=false;
     m_status->setText(tr("Staking stopped due to an error."));
     m_start->setEnabled(false);

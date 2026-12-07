@@ -50,6 +50,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
+#include <future>
+#include <thread>
+#include <vector>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -478,7 +481,16 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
               CBlockIndexHeightOnlyComparator());
 
     // XNUVA_STARTUP_POW_VERIFICATION
-    // Verify ancestry and PoW before accepting chainwork.
+    // Stage immutable headers and seed identities from structurally checked
+    // ancestry. No chainwork is published until every proof has passed.
+    struct StartupProof {
+        CBlockHeader header;
+        xnuva::consensus_pow::PoWAlgorithm algorithm;
+        std::optional<uint256> seed;
+        int height;
+    };
+    std::vector<StartupProof> proofs;
+    proofs.reserve(vSortedByHeight.size());
     std::unordered_set<const CBlockIndex*> verified_indices;
     CBlockIndex* previous_index{nullptr};
     for (CBlockIndex* pindex : vSortedByHeight) {
@@ -540,17 +552,47 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             seed = ancestor->GetBlockHash();
         }
 
-        const auto pow_hash = xnuva::consensus_pow::CalculatePoWHash(
-            header, algorithm, seed);
-        if (!pow_hash ||
-            !CheckProofOfWork(*pow_hash, pindex->nBits, GetConsensus())) {
-            LogError("Uminta startup: contextual PoW failed at height %d", pindex->nHeight);
-            return false;
-        }
-
+        proofs.push_back({header, *algorithm, seed, pindex->nHeight});
         }
         verified_indices.insert(pindex);
         previous_index = pindex;
+        if (pindex->pprev) pindex->BuildSkip();
+    }
+
+    // Independent hashing of immutable inputs is safe in parallel. Each
+    // worker retains the existing shared RandomX adapter's private VM.
+    // Bound worker count to cap memory, and keep contiguous seed runs.
+    const size_t workers = std::min<size_t>(4, std::max(1u, std::thread::hardware_concurrency()));
+    const size_t chunk = (proofs.size() + workers - 1) / workers;
+    std::vector<std::future<bool>> pending;
+    try {
+        for (size_t first = 0; first < proofs.size(); first += chunk) {
+            const size_t last = std::min(first + chunk, proofs.size());
+            pending.push_back(std::async(std::launch::async, [&, first, last] {
+                for (size_t i = first; i < last; ++i) {
+                    if (m_interrupt) return false;
+                    const auto& proof = proofs[i];
+                    const auto digest = xnuva::consensus_pow::CalculatePoWHash(
+                        proof.header, proof.algorithm, proof.seed);
+                    if (!digest || !CheckProofOfWork(*digest, proof.header.nBits, GetConsensus())) {
+                        LogError("Uminta startup: contextual PoW failed at height %d", proof.height);
+                        return false;
+                    }
+                }
+                return true;
+            }));
+        }
+        bool success = true;
+        for (auto& task : pending) if (!task.get()) success = false;
+        if (!success || m_interrupt) return false;
+    } catch (const std::exception& e) {
+        LogError("Uminta startup: proof verification failed: %s", e.what());
+        return false;
+    }
+    LogInfo("Uminta startup: verified %u work proofs using up to %u workers", proofs.size(), workers);
+
+    for (CBlockIndex* pindex : vSortedByHeight) {
+        if (m_interrupt) return false;
         pindex->nChainWork = (pindex->pprev ? pindex->pprev->nChainWork : 0) + GetBlockProof(*pindex);
         pindex->nTimeMax = (pindex->pprev ? std::max(pindex->pprev->nTimeMax, pindex->nTime) : pindex->nTime);
 
@@ -1176,8 +1218,16 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
                     pow_hash = block.GetPoWHash();
                 }
             } else {
+                // An indexed block being disconnected may have a failed
+                // ancestor. Only an exact, previously connected disk record
+                // may use historical proof context; admission stays strict.
+                const bool stored_history = expected_hash && *expected_hash == block_hash &&
+                    (index->nStatus & BLOCK_VALID_MASK) >= BLOCK_VALID_SCRIPTS &&
+                    (index->nStatus & BLOCK_HAVE_DATA) && (index->nStatus & BLOCK_HAVE_UNDO);
                 pow_hash = xnuva::consensus_pow::CalculateContextualPoWHash(
-                    block, index->pprev, GetConsensus());
+                    block, index->pprev, GetConsensus(), stored_history
+                        ? xnuva::consensus_pow::PoWContext::StoredHistory
+                        : xnuva::consensus_pow::PoWContext::LiveAdmission);
             }
         } else if (GetConsensus().randomx_activation_height == -1) {
             pow_hash = block.GetPoWHash();

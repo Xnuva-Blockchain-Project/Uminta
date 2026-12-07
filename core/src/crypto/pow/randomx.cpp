@@ -7,7 +7,10 @@
 #include <streams.h>
 #include <xnuva_randomx/engine.h>
 
+#include <array>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -64,6 +67,24 @@ uint256 RandomXHashV2(std::span<const std::byte> input,
 uint256 RandomXHeaderHashV2(const CBlockHeader& header,
                            const uint256& seed_block_id)
 {
+    // Process-local bounded memoization of the deterministic digest, NOT
+    // a validity verdict. Exact 80 serialized bytes plus full seed identity
+    // are required; callers still independently enforce target and ancestry.
+    DataStream serialized{};
+    serialized << header;
+    if (serialized.size() != 80) throw std::runtime_error("RandomX header must be exactly 80 bytes");
+    std::array<unsigned char, 80> bytes{};
+    std::memcpy(bytes.data(), serialized.data(), bytes.size());
+    using Key = std::pair<std::array<unsigned char, 80>, uint256>;
+    const Key key{bytes, seed_block_id};
+    static std::mutex digest_mutex;
+    static std::map<Key, uint256> digests;
+    {
+        const std::lock_guard lock(digest_mutex);
+        const auto it = digests.find(key);
+        if (it != digests.end()) return it->second;
+    }
+
     // Each calling thread owns its own VM and cache.
     // Never share a mutable RandomX VM between threads.
     struct SeedHasher {
@@ -94,9 +115,14 @@ uint256 RandomXHeaderHashV2(const CBlockHeader& header,
         cached.seed = seed_block_id;
     }
 
-    // Only the engine allocation is reused.
-    // Every header is independently serialised and hashed.
-    return cached.hasher->HashHeader(header);
+    const auto digest = cached.hasher->HashHeader(header);
+    {
+        const std::lock_guard lock(digest_mutex);
+        // A bounded process-only cache cannot become persistent trust.
+        if (digests.size() >= 8192) digests.clear();
+        digests.emplace(key, digest);
+    }
+    return digest;
 }
 
 
