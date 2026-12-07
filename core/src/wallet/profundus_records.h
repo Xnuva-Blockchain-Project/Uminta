@@ -16,7 +16,7 @@ namespace profundus::wallet_native {
 // First native custody candidate: exactly one independent keypair in an
 // encrypted descriptor wallet DB. Regtest genesis only. No receiving
 // address or spending RPC, automatic migration, or balance registration.
-inline constexpr char RECORD_KEY[]="uminta-protected-record-v1";
+inline const std::string RECORD_KEY{"uminta-protected-record-v1"};
 struct Record {
     std::uint32_t version{1};
     tx::Digest chain{},commitment{};
