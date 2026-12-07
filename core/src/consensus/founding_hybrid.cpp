@@ -208,7 +208,7 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
         const auto reward = CheckStakeCandidate(
             StakePolicy{policy.reward, policy.stake_limit, policy.stake_timestamp_mask},
             parent, parent_view, *issuance, block, undo, issuance->hybrid.modifier,
-            *expected, stake_signature);
+            *expected, stake_signature, params.hashGenesisBlock);
         if (!reward) return {};
         record = reward->record;
         eligibility = reward->eligible;
