@@ -1245,12 +1245,35 @@ static RPCHelpMan submitheader()
 
 // Deliberately public scalar-one fixture, restricted to isolated regtest.
 // Not a wallet API, production staking scheduler, or real asset key.
+static RPCHelpMan getqualificationstakedescriptor()
+{
+    return RPCHelpMan{"getqualificationstakedescriptor",
+        "Reserve a fresh wallet-owned P2PK descriptor for isolated Uminta staking qualification. No private key is returned.",
+        {{"wallet_name",RPCArg::Type::STR,RPCArg::Optional::NO,"Loaded local signing wallet"}},
+        RPCResult{RPCResult::Type::STR,"","Public P2PK descriptor with checksum"},
+        RPCExamples{HelpExampleCli("getqualificationstakedescriptor","qualification-wallet")},
+        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            if (!xnuva::founding::OperationalRegtestPolicy(EnsureChainman(node).GetConsensus()))
+                throw JSONRPCError(RPC_MISC_ERROR,"Qualification only");
+            if (!node.wallet_loader) throw JSONRPCError(RPC_WALLET_ERROR,"Wallet loader unavailable");
+            for (auto& wallet:node.wallet_loader->getWallets()) {
+                if (wallet->getWalletName()!=request.params[0].get_str()) continue;
+                const auto descriptor=wallet->getNewFoundingStakeDescriptor();
+                if (!descriptor) throw JSONRPCError(RPC_WALLET_ERROR,"Unlocked local descriptor wallet required");
+                return UniValue(*descriptor);
+            }
+            throw JSONRPCError(RPC_WALLET_ERROR,"Named wallet unavailable");
+        }};
+}
+
 static RPCHelpMan createqualificationstake()
 {
     return RPCHelpMan{"createqualificationstake",
         "Construct a signed isolated Uminta regtest stake block from a mature P2PK output. Height zero selects a wallet-owned eligible output. Does not submit it.",
         {{"kernel_height",RPCArg::Type::NUM,RPCArg::Optional::NO,"Height of mature P2PK coinbase, or zero for wallet selection"},
-         {"wallet_name",RPCArg::Type::STR,RPCArg::Optional::OMITTED,"Loaded wallet for local signing; omit for historical fixture only"}},
+         {"wallet_name",RPCArg::Type::STR,RPCArg::Optional::OMITTED,"Loaded wallet for local signing; omit for historical fixture only"},
+         {"current_slot",RPCArg::Type::BOOL,RPCArg::Default{false},"Search only the current aligned slot; automatic named-wallet mode only"}},
         RPCResult{RPCResult::Type::OBJ,"","",{
             {RPCResult::Type::STR_HEX,"hash","Candidate block identifier"},
             {RPCResult::Type::STR_HEX,"header","Header-only encoding (not admissible)"},
@@ -1275,7 +1298,8 @@ static RPCHelpMan createqualificationstake()
             using namespace xnuva::founding;
             const auto policy=OperationalRegtestPolicy(chainman.GetConsensus());
             const int origin_height=self.Arg<int>("kernel_height");
-            if (!policy || origin_height<0 || (origin_height==0 && !wallet_signer))
+            const bool current_slot=self.Arg<bool>("current_slot");
+            if (!policy || origin_height<0 || (origin_height==0 && !wallet_signer) || (current_slot && origin_height!=0))
                 throw JSONRPCError(RPC_INVALID_PARAMETER,"Isolated staking qualification and named wallet required for automatic selection");
             // Take the wallet snapshot outside cs_main. Never use wallet balances
             // as consensus provenance; recheck each output against the parent UTXO view.
@@ -1307,9 +1331,24 @@ static RPCHelpMan createqualificationstake()
                     throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing fixture origin block");
                 candidates.emplace_back(source.vtx[0]->GetHash(),0);
             }
+            const auto issued=coins.GetIssuanceAt(parent->GetBlockHash());
+            if (!issued) throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing parent issuance");
+            const auto bits=NextHybridBits(*policy,*issued,HybridProof::Stake);
+            if (!bits) throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing expected stake target");
+            auto bytes=[](const uint256& id) {
+                xnuva::pos::Hash result{};
+                std::copy(id.begin(),id.end(),result.begin());
+                return result;
+            };
+            const int64_t now=TicksSinceEpoch<std::chrono::seconds>(NodeClock::now());
+            const int64_t first_time=current_slot ? (now&~int64_t{15}) :
+                ((std::max(now,parent->GetMedianTimePast()+1)+15)&~int64_t{15});
+            const int64_t last_time=current_slot ? first_time : now+3600;
             COutPoint kernel_out;
             std::optional<Coin> principal;
             const CBlockIndex* origin=nullptr;
+            uint32_t selected_time{0};
+            size_t examined{0};
             for (const auto& candidate : candidates) {
                 const auto coin=coins.GetCoin(candidate);
                 if (!coin || !coin->ValidStakeEligibility() || coin->stake_eligible<MINIMUM_STAKE_ATOMS ||
@@ -1318,16 +1357,26 @@ static RPCHelpMan createqualificationstake()
                     coin->out.scriptPubKey==policy->reward.development_script) continue;
                 const auto& script=coin->out.scriptPubKey;
                 if (script.size()!=35 || script[0]!=33 || script[34]!=OP_CHECKSIG) continue;
-                if (wallet_signer && (wallet_signer->isLocked() || wallet_signer->isLockedCoin(candidate))) continue;
-                origin=parent->GetAncestor(static_cast<int>(coin->nHeight));
-                if (!origin) continue;
-                kernel_out=candidate;
-                principal=coin;
-                break;
+                if (++examined>4096) break;
+                const auto* candidate_origin=parent->GetAncestor(static_cast<int>(coin->nHeight));
+                if (!candidate_origin) continue;
+                // For live qualification sessions, never generate a future-dated
+                // stake. The historical bounded search remains fixture-only.
+                for (int64_t time=first_time;time<=last_time;time+=16) {
+                    if (time<=parent->GetMedianTimePast()) continue;
+                    xnuva::pos::Kernel kernel{bytes(issued->hybrid.modifier),candidate_origin->nTime,
+                        bytes(candidate.hash.ToUint256()),candidate.n,static_cast<uint32_t>(time)};
+                    if (!StakeKernelMeetsTarget(kernel,*bits,policy->stake_limit,coin->stake_eligible)) continue;
+                    kernel_out=candidate;
+                    principal=coin;
+                    origin=candidate_origin;
+                    selected_time=static_cast<uint32_t>(time);
+                    break;
+                }
+                if (principal) break;
             }
             if (!principal || !origin)
-                throw JSONRPCError(RPC_INVALID_PARAMETER,"No mature unlocked eligible P2PK staking output");
-            const auto issued=coins.GetIssuanceAt(parent->GetBlockHash());
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"No mature eligible P2PK staking kernel in the selected window");
             std::array<unsigned char,32> scalar{};
             scalar.back()=1;
             CKey key;
@@ -1343,35 +1392,17 @@ static RPCHelpMan createqualificationstake()
             const CScript producer=CScript()<<std::vector<unsigned char>(pub.begin(),pub.end())<<OP_CHECKSIG;
             auto sign=[&](const uint256& digest,std::vector<unsigned char>& sig) {
                 if (!wallet_signer) return key.Sign(digest,sig);
-                if (wallet_signer->isLockedCoin(kernel_out)) return false;
-                return wallet_signer->signFoundingStake(pub,digest,sig);
+                return wallet_signer->signFoundingStakeForOutput(kernel_out,pub,digest,sig);
             };
             if (!principal || !issued || principal->out.scriptPubKey!=producer ||
                 principal->stake_eligible<MINIMUM_STAKE_ATOMS)
                 throw JSONRPCError(RPC_INVALID_PARAMETER,"Fixture kernel missing or not eligible");
-            const auto bits=NextHybridBits(*policy,*issued,HybridProof::Stake);
-            if (!bits) throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing expected stake target");
-            auto bytes=[](const uint256& id) {
-                xnuva::pos::Hash result{};
-                std::copy(id.begin(),id.end(),result.begin());
-                return result;
-            };
             CBlock block;
             block.nVersion=static_cast<int32_t>(0x20000000U|STAKE_VERSION_BIT);
             block.hashPrevBlock=parent->GetBlockHash();
             block.nBits=*bits;
             const int height=parent->nHeight+1;
-            const int64_t now=TicksSinceEpoch<std::chrono::seconds>(NodeClock::now());
-            int64_t time=(std::max(now,parent->GetMedianTimePast()+1)+15)&~int64_t{15};
-            bool found=false;
-            for (;time<=now+3600;time+=16) {
-                xnuva::pos::Kernel kernel{bytes(issued->hybrid.modifier),origin->nTime,
-                    bytes(kernel_out.hash.ToUint256()),kernel_out.n,static_cast<uint32_t>(time)};
-                if (StakeKernelMeetsTarget(kernel,*bits,policy->stake_limit,principal->stake_eligible)) {
-                    block.nTime=static_cast<uint32_t>(time);found=true;break;
-                }
-            }
-            if (!found) throw JSONRPCError(RPC_MISC_ERROR,"No eligible fixture kernel in bounded test window");
+            block.nTime=selected_time;
             CMutableTransaction cb;
             cb.vin.resize(1);cb.vin[0].prevout.SetNull();
             cb.vin[0].scriptSig=CScript()<<height<<OP_0;
@@ -1463,6 +1494,7 @@ void RegisterMiningRPCCommands(CRPCTable& t)
         {"mining", &submitheader},
 
         {"hidden", &createqualificationstake},
+        {"hidden", &getqualificationstakedescriptor},
 #ifdef XNUVA_NATIVE_CPU_MINING
         {"hidden", &qualifycontinuousmining},
 #endif
