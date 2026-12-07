@@ -776,6 +776,14 @@ Signing is only possible with addresses of the type &apos;legacy&apos;.</source>
         <source>Original message:</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Offline regtest</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&amp;Staking</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>CoinControlDialog</name>
@@ -3943,6 +3951,10 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
         <source>Amount removed from or added to balance.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Staked</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>TransactionView</name>
@@ -4098,6 +4110,10 @@ Note:  Since the fee is calculated on a per-byte basis, a fee rate of &quot;100 
     </message>
     <message>
         <source>to</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Staked</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -5338,6 +5354,61 @@ Please try running the latest software version.
     </message>
     <message>
         <source>The %s developers</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>StakingPage</name>
+    <message>
+        <source>Staking</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Isolated regtest qualification only. Mature eligible P2PK outputs may stake. Production and protected staking are not yet authorised.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopped</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Wallet:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Status:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Accepted stake blocks:</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start Staking</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stop Staking</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Waiting for eligible stake</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Stopping safely...</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No wallet loaded</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Submitting stake</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Staking stopped due to an error.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
