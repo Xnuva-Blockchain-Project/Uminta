@@ -981,7 +981,9 @@ static RPCHelpMan inspectqualificationprotectedoutput()
             if (!owner) return UniValue::VNULL;
             const auto point=ProtectedQualificationPoint(self,request);
             auto& manager=ProtectedQualificationManager(*owner);
-            LOCK2(cs_main,owner->cs_wallet);
+            LOCK(cs_main);
+            TRY_LOCK(owner->cs_wallet,wallet_lock);
+            if (!wallet_lock) throw JSONRPCError(RPC_WALLET_ERROR,"Wallet busy; retry protected output inspection");
             const auto pair=profundus::wallet_native::RecoverRecord(*owner,manager.GetConsensus().hashGenesisBlock);
             auto& cs=manager.ActiveChainstate();
             auto* tip=cs.m_chain.Tip();
