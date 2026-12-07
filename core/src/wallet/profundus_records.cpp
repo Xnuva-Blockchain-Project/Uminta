@@ -303,7 +303,7 @@ std::optional<std::vector<std::uint8_t>> Sign(::wallet::DatabaseBatch& batch,
 std::optional<SpendPreview> PreviewSpend(
     const CTransaction& transaction,const CCoinsViewCache& coins,
     const uint256& genesis,int spend_height,const tx::Digest& commitment,
-    validation::LabEncoding encoding) noexcept {
+    validation::LabEncoding encoding,bool allow_mature_coinbase) noexcept {
     try {
         if(genesis.IsNull() || spend_height<=0 || !validation::known_encoding(encoding) ||
            transaction.IsCoinBase() || transaction.vin.empty() || transaction.vout.empty() ||
@@ -319,7 +319,7 @@ std::optional<SpendPreview> PreviewSpend(
         for(const auto& input:transaction.vin) {
             if(!input.scriptSig.empty() || !input.scriptWitness.IsNull()) return std::nullopt;
             const auto coin=coins.GetCoin(input.prevout);
-            if(!coin || coin->IsSpent() || coin->IsCoinBase() ||
+            if(!coin || coin->IsSpent() || (coin->IsCoinBase() && !allow_mature_coinbase) ||
                coin->nHeight>=static_cast<unsigned>(spend_height) ||
                !MoneyRange(coin->out.nValue)) return std::nullopt;
             const auto& script=coin->out.scriptPubKey;
@@ -678,5 +678,151 @@ std::optional<CMutableTransaction> SignMigration(ChainstateManager& manager,::wa
         if(!after || *after!=approved) return std::nullopt;
         return signed_tx;
     } catch(...) { return std::nullopt; }
+}
+}
+
+namespace profundus::wallet_native {
+namespace {
+// Caller holds cs_main and a successfully acquired wallet lock. Use
+// the existing preview implementation; only native custody opts into
+// spending mature coinbases, still checked by Consensus::CheckTxInputs.
+std::optional<wallet_lab::SpendPreview> NativePreview(ChainstateManager& manager,
+    ::wallet::CWallet& owner,const CTransaction& transaction,const Record& record)
+{
+    AssertLockHeld(cs_main);
+    AssertLockHeld(owner.cs_wallet);
+    auto& cs=manager.ActiveChainstate();
+    auto* tip=cs.m_chain.Tip();
+    auto* pool=cs.GetMempool();
+    if(!tip || !pool || tip->nHeight==std::numeric_limits<int>::max() ||
+        !CheckFinalTxAtTip(*tip,transaction) ||
+        transaction.vin.size()>2) return {};
+    {
+        LOCK(pool->cs);
+        for(const auto& in:transaction.vin)
+            if(owner.IsLockedCoin(in.prevout) || pool->GetConflictTx(in.prevout)) return {};
+    }
+    const auto preview=wallet_lab::PreviewSpend(transaction,cs.CoinsTip(),
+        manager.GetConsensus().hashGenesisBlock,tip->nHeight+1,record.commitment,
+        validation::LabEncoding::regtest_v2,true);
+    if(!preview) return {};
+    const auto locks=CalculateLockPointsAtTip(tip,cs.CoinsTip(),transaction);
+    if(!locks || !CheckSequenceLocksAtTip(tip,*locks)) return {};
+    return preview;
+}
+std::optional<Record> NativeRecord(ChainstateManager& manager,::wallet::CWallet& owner)
+{
+    AssertLockHeld(cs_main);
+    AssertLockHeld(owner.cs_wallet);
+    if(!xnuva::founding::OperationalRegtestPolicy(manager.GetConsensus()) ||
+        !LocalEncryptedWallet(owner) || !owner.HaveChain() ||
+        !owner.IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD) ||
+        owner.chain().getBlockHash(0)!=manager.GetConsensus().hashGenesisBlock) return {};
+    auto batch=owner.GetDatabase().MakeBatch();
+    Record record;
+    if(!batch->Read(RECORD_KEY,record) || !Shape(record) ||
+        record.chain!=Raw(manager.GetConsensus().hashGenesisBlock)) return {};
+    return record;
+}
+}
+std::optional<wallet_lab::SpendPreview> PreviewSpend(ChainstateManager& manager,
+    ::wallet::CWallet& owner,const CTransaction& transaction) noexcept
+{
+    try {
+        LOCK(cs_main);
+        TRY_LOCK(owner.cs_wallet,wallet_lock);
+        if(!wallet_lock) return {};
+        const auto record=NativeRecord(manager,owner);
+        if(!record) return {};
+        const bool verified=owner.WithEncryptionKey([&](const ::wallet::CKeyingMaterial& master){
+            ::wallet::CKeyingMaterial wrap;
+            return Unwrap(*record,master,wrap).has_value();
+        });
+        return verified?NativePreview(manager,owner,transaction,*record):std::nullopt;
+    } catch(...) {return {};}
+}
+std::optional<CMutableTransaction> SignSpend(ChainstateManager& manager,
+    ::wallet::CWallet& owner,const CTransaction& transaction,const uint256& approved_tip,
+    const tx::Digest& approved_digest,CAmount max_fee) noexcept
+{
+    try {
+        LOCK(cs_main);
+        TRY_LOCK(owner.cs_wallet,wallet_lock);
+        if(!wallet_lock || !MoneyRange(max_fee)) return {};
+        const auto record=NativeRecord(manager,owner);
+        if(!record) return {};
+        const auto preview=NativePreview(manager,owner,transaction,*record);
+        if(!preview || preview->tip!=approved_tip ||
+            preview->transaction_digest!=approved_digest || preview->fee>max_fee) return {};
+        CMutableTransaction staged(transaction);
+        const bool signed_all=owner.WithEncryptionKey([&](const ::wallet::CKeyingMaterial& master){
+            ::wallet::CKeyingMaterial wrap;
+            if(!Unwrap(*record,master,wrap)) return false;
+            for(uint32_t i=0;i<staged.vin.size();++i) {
+                tx::Digest bound{};
+                if(tx::spending_commitment(preview->transaction_digest,i,
+                    static_cast<uint32_t>(staged.vin.size()),bound)!=tx::Result::ok) return false;
+                const auto witness=wallet::sign_candidate(record->chain,record->commitment,
+                    bound,wrap,record->encrypted);
+                if(!witness) return false;
+                const auto fields=tx::parse_witness(*witness);
+                if(!fields) return false;
+                for(const auto field:{fields->classical_key,fields->pq_key,
+                    fields->classical_signature,fields->pq_signature})
+                    staged.vin[i].scriptWitness.stack.emplace_back(field.begin(),field.end());
+            }
+            return true;
+        });
+        if(!signed_all || owner.IsLocked() ||
+            NativePreview(manager,owner,transaction,*record)!=preview) return {};
+        // Release no partial signature; the caller separately checks native
+        // mempool policy before returning the complete transaction.
+        return staged;
+    } catch(...) {return {};}
+}
+std::optional<wallet_lab::OwnershipSnapshot> InspectOutputs(ChainstateManager& manager,
+    ::wallet::CWallet& owner,const std::vector<COutPoint>& points) noexcept
+{
+    try {
+        LOCK(cs_main);
+        TRY_LOCK(owner.cs_wallet,wallet_lock);
+        if(!wallet_lock || points.size()>tx::MAX_RECORDS) return {};
+        const auto record=NativeRecord(manager,owner);
+        if(!record) return {};
+        const bool verified=owner.WithEncryptionKey([&](const ::wallet::CKeyingMaterial& master){
+            ::wallet::CKeyingMaterial wrap;
+            return Unwrap(*record,master,wrap).has_value();
+        });
+        if(!verified) return {};
+        auto& cs=manager.ActiveChainstate();
+        auto* tip=cs.m_chain.Tip();
+        auto* pool=cs.GetMempool();
+        if(!tip || !pool) return {};
+        const auto script=CScript()<<OP_2<<std::vector<unsigned char>(record->commitment.begin(),record->commitment.end());
+        wallet_lab::OwnershipSnapshot snapshot{tip->GetBlockHash()};
+        std::set<COutPoint> seen;
+        CAmount total{};
+        auto add=[&](CAmount& bucket,CAmount value){
+            if(!MoneyRange(value) || value>MAX_MONEY-total) return false;
+            total+=value;bucket+=value;return true;
+        };
+        LOCK(pool->cs);
+        for(const auto& point:points) {
+            if(!seen.insert(point).second) return {};
+            const bool reserved=pool->GetConflictTx(point)!=nullptr;
+            const auto coin=cs.CoinsTip().GetCoin(point);
+            if(coin && !coin->IsSpent() && coin->out.scriptPubKey==script) {
+                auto* bucket=&snapshot.available_verified;
+                if(coin->IsCoinBase() && int64_t{tip->nHeight}+1-coin->nHeight<COINBASE_MATURITY)
+                    bucket=&snapshot.confirmed_immature;
+                else if(reserved || owner.IsLockedCoin(point)) bucket=&snapshot.confirmed_reserved;
+                if(!add(*bucket,coin->out.nValue)) return {};
+            } else if(const auto pending=pool->get(point.hash);
+                pending && point.n<pending->vout.size() && pending->vout[point.n].scriptPubKey==script && !reserved) {
+                if(!add(snapshot.pending_incoming,pending->vout[point.n].nValue)) return {};
+            } else ++snapshot.absent_or_unrelated;
+        }
+        return snapshot;
+    } catch(...) {return {};}
 }
 }
