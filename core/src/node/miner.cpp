@@ -250,7 +250,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     pblock->nNonce         = 0;
     pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
 
-    if (m_options.test_block_validity || m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
+    if (m_options.test_block_validity || policy || m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
         // if nHeight <= 16, and include_dummy_extranonce=false this will fail due to bad-cb-length.
         if (BlockValidationState state{TestBlockValidity(m_chainstate, *pblock, /*check_pow=*/false, /*check_merkle_root=*/false)}; !state.IsValid()) {
             throw std::runtime_error(strprintf("TestBlockValidity failed: %s", state.ToString()));
@@ -340,7 +340,8 @@ void BlockAssembler::addChunks()
         // work here; completed templates still undergo full validation.
         std::optional<std::uint64_t> candidate_work{m_profundus_fixture_work};
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-        if (m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
+        if (xnuva::founding::OperationalRegtestPolicy(m_chainstate.m_chainman.GetConsensus()) ||
+            m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
             CCoinsViewMemPool view(&m_chainstate.CoinsTip(),*m_mempool);
             std::uint64_t count=0;
             bool missing=false;
