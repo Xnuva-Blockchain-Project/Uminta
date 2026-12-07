@@ -212,6 +212,11 @@ static bool CheckSigopsBIP54(const CTransaction& tx, const CCoinsViewCache& inpu
  */
 bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
 {
+    return AreInputsStandard(tx,mapInputs,false);
+}
+
+bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs, bool protected_regtest)
+{
     if (tx.IsCoinBase()) {
         return true; // Coinbases don't use vin normally
     }
@@ -225,6 +230,19 @@ bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs)
 
         std::vector<std::vector<unsigned char> > vSolutions;
         TxoutType whichType = Solver(prev.scriptPubKey, vSolutions);
+        if (protected_regtest && whichType == TxoutType::WITNESS_UNKNOWN &&
+            prev.scriptPubKey.size()==34 && prev.scriptPubKey[0]==OP_2 &&
+            prev.scriptPubKey[1]==32) {
+            // Exact experimental v2/32 program only. Reject malformed
+            // framing here; the existing shared validator must subsequently
+            // authenticate BOTH signatures and enforce the work budget.
+            const auto& input=tx.vin[i];
+            const auto& stack=input.scriptWitness.stack;
+            if (!input.scriptSig.empty() || stack.size()!=4 ||
+                stack[0].size()!=32 || stack[1].size()!=1952 ||
+                stack[2].size()!=64 || stack[3].size()!=3309) return false;
+            continue;
+        }
         if (whichType == TxoutType::NONSTANDARD || whichType == TxoutType::WITNESS_UNKNOWN) {
             // WITNESS_UNKNOWN failures are typically also caught with a policy
             // flag in the script interpreter, but it can be helpful to catch
