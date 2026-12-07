@@ -94,7 +94,7 @@ struct SpendPreview {
 [[nodiscard]] std::optional<SpendPreview> PreviewSpend(
     const CTransaction& unsigned_tx,const CCoinsViewCache& coins,
     const uint256& genesis,int spend_height,const tx::Digest& commitment,
-    validation::LabEncoding encoding) noexcept;
+    validation::LabEncoding encoding,bool allow_mature_coinbase=false) noexcept;
 // Recompute from the current authenticated view. Never return a partially
 // signed transaction; keep the caller's unsigned transaction unchanged.
 // Approval covers all inputs/outputs, amounts, scripts, sequences, locktime,
@@ -147,4 +147,17 @@ struct MigrationPreview {
 [[nodiscard]] std::optional<CMutableTransaction> SignMigration(
     ChainstateManager& manager,::wallet::CWallet& owner,::wallet::WalletDatabase& sidecar,
     const CTransaction& unsigned_tx,const MigrationPreview& approved,CAmount max_fee) noexcept;
+}
+
+namespace profundus::wallet_native {
+// Offline candidate only. Explicit transaction preview and approval bind
+// chain, active tip, all input/output data and the fee. No broadcast.
+[[nodiscard]] std::optional<wallet_lab::SpendPreview> PreviewSpend(
+    ChainstateManager& manager,::wallet::CWallet& owner,const CTransaction& transaction) noexcept;
+[[nodiscard]] std::optional<CMutableTransaction> SignSpend(
+    ChainstateManager& manager,::wallet::CWallet& owner,const CTransaction& transaction,
+    const uint256& approved_tip,const tx::Digest& approved_digest,CAmount max_fee) noexcept;
+// Explicit inventory: no claim that the supplied outpoints are exhaustive.
+[[nodiscard]] std::optional<wallet_lab::OwnershipSnapshot> InspectOutputs(
+    ChainstateManager& manager,::wallet::CWallet& owner,const std::vector<COutPoint>& points) noexcept;
 }
