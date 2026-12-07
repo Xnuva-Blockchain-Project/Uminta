@@ -354,6 +354,7 @@ QString TransactionTableModel::lookupAddress(const std::string &address, bool to
 {
     QString label = walletModel->getAddressTableModel()->labelForAddress(QString::fromStdString(address));
     QString description;
+    if (address.empty()) return label;
     if(!label.isEmpty())
     {
         description += label;
@@ -379,7 +380,7 @@ QString TransactionTableModel::formatTxType(const TransactionRecord *wtx) const
     case TransactionRecord::Generated:
         return tr("Mined");
     case TransactionRecord::Staked:
-        return tr("Staked");
+        return wtx->protected_stake?tr("Protected stake"):tr("Staked");
     default:
         return QString();
     }
@@ -390,8 +391,9 @@ QVariant TransactionTableModel::txAddressDecoration(const TransactionRecord *wtx
     switch(wtx->type)
     {
     case TransactionRecord::Generated:
-    case TransactionRecord::Staked:
         return QIcon(":/icons/tx_mined");
+    case TransactionRecord::Staked:
+        return QIcon(wtx->protected_stake?":/icons/tx_protected_stake":":/icons/tx_staked");
     case TransactionRecord::RecvWithAddress:
     case TransactionRecord::RecvFromOther:
         return QIcon(":/icons/tx_input");
@@ -411,9 +413,15 @@ QString TransactionTableModel::formatTxToAddress(const TransactionRecord *wtx, b
         return QString::fromStdString(wtx->address);
     case TransactionRecord::RecvWithAddress:
     case TransactionRecord::SendToAddress:
-    case TransactionRecord::Generated:
-    case TransactionRecord::Staked:
         return lookupAddress(wtx->address, tooltip);
+    case TransactionRecord::Generated:
+    case TransactionRecord::Staked: {
+        const auto label=walletModel->getAddressTableModel()->labelForAddress(QString::fromStdString(wtx->address));
+        if (!label.isEmpty()) return lookupAddress(wtx->address,tooltip);
+        const auto fallback=wtx->type==TransactionRecord::Generated?tr("Mining reward"):
+            (wtx->protected_stake?tr("Protected staking reward"):tr("Staking reward"));
+        return tooltip && !wtx->address.empty()?fallback+QStringLiteral(" (")+QString::fromStdString(wtx->address)+QStringLiteral(")"):fallback;
+    }
     case TransactionRecord::SendToOther:
         return QString::fromStdString(wtx->address);
     default:
@@ -582,8 +590,13 @@ QVariant TransactionTableModel::data(const QModelIndex &index, int role) const
         return priv->describe(walletModel->node(), walletModel->wallet(), rec, walletModel->getOptionsModel()->getDisplayUnit());
     case AddressRole:
         return QString::fromStdString(rec->address);
-    case LabelRole:
-        return walletModel->getAddressTableModel()->labelForAddress(QString::fromStdString(rec->address));
+    case LabelRole: {
+        const auto label=walletModel->getAddressTableModel()->labelForAddress(QString::fromStdString(rec->address));
+        if (!label.isEmpty()) return label;
+        if (rec->type==TransactionRecord::Generated) return tr("Mining reward");
+        if (rec->type==TransactionRecord::Staked) return rec->protected_stake?tr("Protected staking reward"):tr("Staking reward");
+        return label;
+    }
     case AmountRole:
         return qint64(rec->credit + rec->debit);
     case TxHashRole:

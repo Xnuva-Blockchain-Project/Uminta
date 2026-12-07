@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include <qt/stakingpage.h>
+#include <qt/bitcoinunits.h>
+#include <QPainter>
+#include <QPainterPath>
+#include <QGroupBox>
+#include <QSizePolicy>
+#include <algorithm>
+#include <deque>
+#include <limits>
 #include <qt/walletmodel.h>
 #include <chainparams.h>
 #include <interfaces/node.h>
@@ -19,6 +27,56 @@
 #include <QVBoxLayout>
 #include <chrono>
 #include <utility>
+
+// Cumulative, bounded session history; no artificial hash rate or estimated yield.
+class StakeHistoryChart final : public QWidget {
+    std::deque<std::pair<qint64,uint64_t>> m_samples;
+public:
+    explicit StakeHistoryChart(QWidget* parent):QWidget(parent) {
+        setMinimumHeight(100);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+        setAccessibleName(tr("Accepted stake history"));
+    }
+    void clear() { m_samples.clear(); update(); }
+    void append(qint64 elapsed,uint64_t accepted) {
+        if (!m_samples.empty() && m_samples.back().first==elapsed) m_samples.back().second=accepted;
+        else m_samples.emplace_back(elapsed,accepted);
+        while(m_samples.size()>1 && (m_samples.size()>1801 || elapsed-m_samples.front().first>1800)) m_samples.pop_front();
+        update();
+    }
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const qint64 end=m_samples.empty()?0:m_samples.back().first;
+        const qint64 begin=m_samples.empty()?0:m_samples.front().first;
+        const double span=double(std::max<qint64>(1,end-begin));
+        const uint64_t ceiling=m_samples.empty()?1:std::max<uint64_t>(1,m_samples.back().second);
+        const QRectF plot=QRectF(rect()).adjusted(48,12,-12,-25);
+        if(plot.width()<=0 || plot.height()<=0) return;
+        p.setPen(palette().color(QPalette::Mid));
+        p.drawLine(plot.bottomLeft(),plot.bottomRight());
+        p.drawLine(plot.topLeft(),plot.bottomLeft());
+        p.setPen(palette().color(QPalette::Text));
+        p.drawText(QRectF(0,0,43,24),Qt::AlignRight|Qt::AlignVCenter,QString::number(static_cast<qulonglong>(ceiling)));
+        p.drawText(QRectF(0,plot.bottom()-12,43,24),Qt::AlignRight|Qt::AlignVCenter,QStringLiteral("0"));
+        p.drawText(QRectF(plot.left(),plot.bottom()+3,plot.width(),20),Qt::AlignLeft,begin==0?tr("Session start"):tr("Earlier"));
+        p.drawText(QRectF(plot.left(),plot.bottom()+3,plot.width(),20),Qt::AlignRight,tr("%1 s").arg(end));
+        QPainterPath line;
+        QPointF previous;
+        bool first=true;
+        for(const auto& sample:m_samples) {
+            const QPointF point(plot.left()+plot.width()*double(sample.first-begin)/span,
+                plot.bottom()-plot.height()*double(sample.second)/double(ceiling));
+            if(first) { line.moveTo(point); first=false; }
+            else { line.lineTo(point.x(),previous.y()); line.lineTo(point); }
+            previous=point;
+        }
+        p.setPen(QPen(palette().color(QPalette::Highlight),2));
+        p.drawPath(line);
+        if(m_samples.size()==1) p.drawPoint(previous);
+    }
+};
 
 StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wallet,QWidget* parent)
     : QWidget(parent),m_node(node),m_wallet(std::move(wallet))
@@ -40,11 +98,24 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     form->addRow(tr("Wallet:"),m_selected);
     form->addRow(tr("Status:"),m_status);
     form->addRow(tr("Accepted stake blocks:"),m_blocks);
+    m_rewards=new QLabel(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,0),this);
+    m_rewards->setToolTip(tr("Gross public reward output of locally accepted stakes, including fees; excludes returned principal and development output. Not a spendable balance or reorg-adjusted total."));
+    m_duration=new QLabel(QStringLiteral("0 s"),this);
+    m_last_accepted=new QLabel(tr("None"),this);
+    m_eligible=new QLabel(tr("Not measured"),this);
+    form->addRow(tr("Session rewards:"),m_rewards);
+    form->addRow(tr("Elapsed session time:"),m_duration);
+    form->addRow(tr("Last accepted stake:"),m_last_accepted);
+    form->addRow(tr("Eligible protected outputs:"),m_eligible);
     layout->addLayout(form);
     m_protected_mode=new QCheckBox(tr("Use protected staking"),this);
     m_protected_mode->setObjectName("protectedStakingMode");
     layout->addWidget(m_protected_mode);
-    layout->addStretch();
+    auto* history=new QGroupBox(tr("Accepted stake history"),this);
+    auto* history_layout=new QVBoxLayout(history);
+    m_chart=new StakeHistoryChart(history);
+    history_layout->addWidget(m_chart);
+    layout->addWidget(history,1);
     auto* buttons=new QHBoxLayout;
     m_start=new QPushButton(tr("Start Staking"),this); m_start->setObjectName("stakingStart");
     m_stop=new QPushButton(tr("Stop Staking"),this); m_stop->setObjectName("stakingStop");
@@ -85,6 +156,16 @@ void StakingPage::start()
     m_enabled=true;
     m_last_slot=-1;
     m_accepted=0;
+    m_session_rewards=0;
+    m_rewards_known=true;
+    m_rewards->setText(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,0));
+    m_last_accepted->setText(tr("None"));
+    m_eligible->setText(tr("Not measured"));
+    m_duration->setText(QStringLiteral("0 s"));
+    m_elapsed.restart();
+    m_sample_second=0;
+    m_chart->clear();
+    m_chart->append(0,0);
     m_blocks->setText(QStringLiteral("0"));
     m_status->setText(tr("Waiting for eligible stake"));
     qInfo("Uminta staking qualification: start control accepted");
@@ -95,6 +176,12 @@ void StakingPage::requestStop()
 {
     if (m_enabled) qInfo("Uminta staking qualification: stop requested");
     m_cancel.request_stop();
+    if (m_enabled && m_elapsed.isValid()) {
+        const qint64 elapsed=m_elapsed.elapsed()/1000;
+        m_duration->setText(tr("%1 s").arg(elapsed));
+        m_sample_second=elapsed;
+        m_chart->append(elapsed,m_accepted);
+    }
     m_enabled=false;
     m_stop->setEnabled(false);
     m_status->setText(m_pending.valid()?tr("Stopping: waiting for outstanding work..."):tr("Stopped"));
@@ -109,8 +196,15 @@ void StakingPage::refresh() try
     if (m_enabled && (!available || !model || model->wallet().getWalletName()!=m_session_wallet)) requestStop();
     if (m_pending.valid() && m_pending.wait_for(0s)==std::future_status::ready) {
         Attempt result=m_pending.get();
+        if (result.eligible_count) m_eligible->setText(QString::number(static_cast<qulonglong>(*result.eligible_count)));
         if (result.submitted && result.accepted) {
             m_blocks->setText(QString::number(static_cast<qulonglong>(++m_accepted)));
+            if (!result.reward || *result.reward<0 ||
+                *result.reward>std::numeric_limits<CAmount>::max()-m_session_rewards) m_rewards_known=false;
+            else m_session_rewards+=*result.reward;
+            m_rewards->setText(m_rewards_known?BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,m_session_rewards):tr("Incomplete — reward lookup unavailable"));
+            m_last_accepted->setText(QDateTime::currentDateTime().toString(Qt::ISODate));
+            m_chart->append(std::max<qint64>(0,m_elapsed.elapsed()/1000),m_accepted);
             qInfo("Uminta staking qualification: stake accepted");
             if (!m_enabled) qInfo("Uminta staking qualification: previously admitted stake settled during stopping");
         }
@@ -121,7 +215,7 @@ void StakingPage::refresh() try
             // authorise the next stage while the same wallet is unlocked.
             auto* node=&m_node;
             m_status->setText(tr("Submitting stake"));
-            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),block=std::move(result.block),parent=std::move(result.parent)]{
+            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),block=std::move(result.block),parent=std::move(result.parent),hash=std::move(result.message)]{
                 Attempt out; out.submitted=true;
                 try {
                     if (!parent.empty() && node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str()!=parent) {
@@ -133,6 +227,18 @@ void StakingPage::refresh() try
                     // Cancellation now reaches native validation, including
                     // its post-proof, pre-index-admission boundary.
                     out.accepted=node->submitLocalQualificationStake(block,stop);
+                    if (out.accepted) {
+                        // Keep acceptance independent of optional display accounting.
+                        try {
+                            UniValue args(UniValue::VARR); args.push_back(hash); args.push_back(2);
+                            const auto accepted=node->executeRpc("getblock",args,"");
+                            const auto& tx=accepted["tx"].getValues().at(1);
+                            const auto& reward=tx["vout"].getValues().at(2)["value"];
+                            CAmount amount{0};
+                            if (accepted["hash"].get_str()==hash && reward.isNum() &&
+                                BitcoinUnits::parse(BitcoinUnit::BTC,QString::fromStdString(reward.getValStr()),&amount) && amount>=0) out.reward=amount;
+                        } catch (...) {} // The block is already accepted.
+                    }
                     if (!out.accepted && stop.stop_requested()) out.waiting=true;
                 } catch (...) { out.accepted=false; }
                 return out;
@@ -163,6 +269,7 @@ void StakingPage::refresh() try
                         if (inventory["tip"].get_str()!=out.parent) { out.waiting=true; return out; }
                         if (inventory["coverage"].get_str()!="full-rescan") return out;
                         const auto& eligible=inventory["eligible"].getValues();
+                        out.eligible_count=static_cast<uint64_t>(eligible.size());
                         UniValue points(UniValue::VARR);
                         if (!eligible.empty()) {
                             const size_t groups=(eligible.size()+15)/16;
@@ -186,6 +293,14 @@ void StakingPage::refresh() try
                 } catch (...) {}
                 return out;
             });
+        }
+    }
+    if (m_enabled && m_elapsed.isValid()) {
+        const qint64 elapsed=m_elapsed.elapsed()/1000;
+        if (elapsed!=m_sample_second) {
+            m_sample_second=elapsed;
+            m_duration->setText(tr("%1 s").arg(elapsed));
+            m_chart->append(elapsed,m_accepted);
         }
     }
     m_protected_mode->setEnabled(!m_enabled && !m_pending.valid());

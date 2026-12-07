@@ -147,13 +147,15 @@ TransactionView::TransactionView(const PlatformStyle *platformStyle, QWidget *pa
     transactionView->verticalHeader()->hide();
 
     QSettings settings;
-    if (!transactionView->horizontalHeader()->restoreState(settings.value("TransactionViewHeaderState-2025").toByteArray())) {
+    if (!transactionView->horizontalHeader()->restoreState(settings.value("TransactionViewHeaderState-UMT-2026").toByteArray())) {
         transactionView->setColumnWidth(TransactionTableModel::Status, STATUS_COLUMN_WIDTH);
         transactionView->setColumnWidth(TransactionTableModel::Date, DATE_COLUMN_WIDTH);
         transactionView->setColumnWidth(TransactionTableModel::Type, TYPE_COLUMN_WIDTH);
         transactionView->setColumnWidth(TransactionTableModel::Amount, AMOUNT_MINIMUM_COLUMN_WIDTH);
         transactionView->horizontalHeader()->setMinimumSectionSize(MINIMUM_COLUMN_WIDTH);
-        transactionView->horizontalHeader()->setStretchLastSection(true);
+        transactionView->horizontalHeader()->setStretchLastSection(false);
+        transactionView->horizontalHeader()->setSectionResizeMode(TransactionTableModel::ToAddress,QHeaderView::Stretch);
+        transactionView->setWordWrap(false);
     }
 
     contextMenu = new QMenu(this);
@@ -194,7 +196,7 @@ TransactionView::~TransactionView()
 {
     QSettings settings;
     // Rename this cache when adding or removing columns.
-    settings.setValue("TransactionViewHeaderState-2025", transactionView->horizontalHeader()->saveState());
+    settings.setValue("TransactionViewHeaderState-UMT-2026", transactionView->horizontalHeader()->saveState());
 }
 
 void TransactionView::setModel(WalletModel *_model)

@@ -108,6 +108,7 @@ public:
     std::string address;
     CAmount debit;
     CAmount credit;
+    bool protected_stake{false}; // transient verified reward-output classification
     /**@}*/
 
     /** Subtransaction index, for sort key */

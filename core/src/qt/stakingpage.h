@@ -2,6 +2,9 @@
 #ifndef XNUVA_QT_STAKING_PAGE_H
 #define XNUVA_QT_STAKING_PAGE_H
 #include <QWidget>
+#include <QElapsedTimer>
+#include <consensus/amount.h>
+#include <optional>
 #include <QString>
 #include <cstdint>
 #include <functional>
@@ -12,6 +15,7 @@ class QLabel;
 class QCheckBox;
 class QPushButton;
 class WalletModel;
+class StakeHistoryChart;
 namespace interfaces { class Node; }
 
 // Explicit isolated-regtest session. A pending candidate is discarded on
@@ -27,6 +31,8 @@ private:
         bool submitted{false};
         bool accepted{false};
         bool waiting{false};
+        std::optional<CAmount> reward;
+        std::optional<uint64_t> eligible_count;
         std::string block;
         std::string message;
         std::string parent; // Protected candidate's observed active tip
@@ -41,12 +47,21 @@ private:
     std::string m_session_wallet;
     int64_t m_last_slot{-1};
     uint64_t m_accepted{0};
+    CAmount m_session_rewards{0};
+    bool m_rewards_known{true};
+    QElapsedTimer m_elapsed;
+    qint64 m_sample_second{-1};
     bool m_enabled{false};
     bool m_protected_session{false};
     QCheckBox* m_protected_mode;
     QLabel* m_status;
     QLabel* m_selected;
     QLabel* m_blocks;
+    QLabel* m_rewards;
+    QLabel* m_duration;
+    QLabel* m_last_accepted;
+    QLabel* m_eligible;
+    StakeHistoryChart* m_chart;
     QPushButton* m_start;
     QPushButton* m_stop;
 };

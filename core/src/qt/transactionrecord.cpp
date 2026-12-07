@@ -53,6 +53,8 @@ QList<TransactionRecord> TransactionRecord::decomposeTransaction(const interface
         (all_from_me || !any_from_me)) {
         TransactionRecord sub(hash,nTime,TransactionRecord::Staked,"",-nDebit,nCredit);
         sub.idx=2;
+        const auto protected_marker=mapValue.find("uminta_verified_protected_coinstake");
+        sub.protected_stake=protected_marker!=mapValue.end() && protected_marker->second=="1";
         if (wtx.txout_address.size()>2 && wtx.txout_address_is_mine.size()>2 &&
             wtx.txout_address_is_mine[2] &&
             !std::get_if<CNoDestination>(&wtx.txout_address[2])) {

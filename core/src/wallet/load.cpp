@@ -7,6 +7,7 @@
 
 #include <common/args.h>
 #include <interfaces/chain.h>
+#include <logging.h>
 #include <scheduler.h>
 #include <util/check.h>
 #include <util/fs.h>
@@ -88,7 +89,8 @@ bool VerifyWallets(WalletContext& context)
         const fs::path path = fsbridge::AbsPathJoin(GetWalletDir(), fs::PathFromString(wallet_file));
 
         if (!wallet_paths.insert(path).second) {
-            chain.initWarning(strprintf(_("Ignoring duplicate -wallet %s."), wallet_file));
+            // Exact repeated startup settings are harmless; retain diagnostic without a modal dialog.
+            LogInfo("Ignoring duplicate -wallet %s.", wallet_file);
             continue;
         }
 

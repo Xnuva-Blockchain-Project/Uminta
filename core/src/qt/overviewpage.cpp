@@ -159,6 +159,14 @@ static QString ShieldStatusText(const UniValue& status)
             ((height == -1) != (tip == std::string(64, '0')))) return unknown;
         if (status["candidate_wallet_built"].isTrue() && !status["candidate_native_paths_built"].isTrue()) return unknown;
         if (status["provider_available"].isTrue() && !status["candidate_modules_built"].isTrue()) return unknown;
+        // Optional additive v1 field: older nodes remain compatible.
+        if (!status["operational_regtest_enforcement"].isNull() && !status["operational_regtest_enforcement"].isBool()) return unknown;
+        if (status["operational_regtest_enforcement"].isTrue()) {
+            if (chain!="regtest" || !status["candidate_native_paths_built"].isTrue() ||
+                !status["candidate_modules_built"].isTrue()) return unknown;
+            if (!status["provider_available"].isTrue()) return OverviewPage::tr("Quantum Shield: operational regtest configured; provider unavailable. Protection is not verified.");
+            return OverviewPage::tr("Quantum Shield: operational regtest configured; provider available. Production protection inactive.");
+        }
         if (status["fixture_enforcement_enabled"].isTrue()) {
             if (chain != "regtest" || !status["candidate_native_paths_built"].isTrue() ||
                 !status["candidate_modules_built"].isTrue()) return unknown;

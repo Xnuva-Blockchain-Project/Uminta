@@ -305,7 +305,7 @@ void BitcoinGUI::createActions()
     m_mining_action->setShortcut(QKeySequence(QStringLiteral("Alt+5")));
     tabGroup->addAction(m_mining_action);
     connect(m_mining_action, &QAction::triggered, this, &BitcoinGUI::gotoMiningPage);
-    m_staking_action = new QAction(platformStyle->SingleColorIcon(":/icons/tx_mined"), tr("&Staking"), this);
+    m_staking_action = new QAction(platformStyle->SingleColorIcon(":/icons/tx_staked"), tr("&Staking"), this);
     m_staking_action->setCheckable(true);
     m_staking_action->setShortcut(QKeySequence(QStringLiteral("Alt+6")));
     tabGroup->addAction(m_staking_action);
@@ -1472,7 +1472,7 @@ void BitcoinGUI::changeEvent(QEvent *e)
         historyAction->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/history")));
 #ifdef XNUVA_NATIVE_CPU_MINING
         if (m_mining_action) m_mining_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_mined")));
-        if (m_staking_action) m_staking_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_mined")));
+        if (m_staking_action) m_staking_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_staked")));
 #endif
     }
 

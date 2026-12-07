@@ -18,6 +18,7 @@
 #include <common/args.h>
 #include <consensus/amount.h>
 #include <consensus/founding_proof_type.h>
+#include <consensus/founding_hybrid.h>
 #include <consensus/params.h>
 #include <consensus/validation.h>
 #include <core_io.h>
@@ -3537,6 +3538,7 @@ static RPCHelpMan getquantumshieldinfo()
             {RPCResult::Type::BOOL, "candidate_native_paths_built", "Whether the candidate native validation and mining paths are compiled"},
             {RPCResult::Type::BOOL, "candidate_wallet_built", "Whether the candidate wallet bridge is compiled"},
             {RPCResult::Type::BOOL, "fixture_enforcement_enabled", "Disposable internal regtest fixture enforcement only"},
+            {RPCResult::Type::BOOL, "operational_regtest_enforcement", "Native operational regtest protected consensus path configured (not production activation)"},
             {RPCResult::Type::STR, "activation_status", "Production activation status"},
             {RPCResult::Type::BOOL, "legacy_outputs_protected", "Whether existing ordinary wallet outputs acquire hybrid protection automatically"},
             {RPCResult::Type::BOOL, "candidate_modules_built", "Whether the candidate modules are included in this build"},
@@ -3561,6 +3563,12 @@ static RPCHelpMan getquantumshieldinfo()
                 result.pushKV("fixture_enforcement_enabled",
                     chainman.GetParams().GetChainType()==ChainType::REGTEST &&
                     chainman.m_options.profundus_regtest_enforcement);
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+                result.pushKV("operational_regtest_enforcement",chainman.GetParams().GetChainType()==ChainType::REGTEST &&
+                    xnuva::founding::OperationalRegtestPolicy(chainman.GetConsensus()).has_value());
+#else
+                result.pushKV("operational_regtest_enforcement",false);
+#endif
             }
             result.pushKV("activation_status","not_configured");
             result.pushKV("legacy_outputs_protected",false);

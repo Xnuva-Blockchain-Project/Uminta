@@ -92,6 +92,7 @@ WalletTx MakeWalletTx(CWallet& wallet, const CWalletTx& wtx)
     // Transient interface metadata, never trusted from stored wallet mapValue.
     // Preserve the existing IPC value-map representation.
     result.value_map.erase("uminta_verified_coinstake");
+    result.value_map.erase("uminta_verified_protected_coinstake");
     if (const auto* confirmed = wtx.state<TxStateConfirmed>();
         confirmed && confirmed->position_in_block == 1 &&
         wtx.tx->vin.size() == 1 && wtx.tx->vout.size() >= 3 &&
@@ -104,6 +105,12 @@ WalletTx MakeWalletTx(CWallet& wallet, const CWalletTx& wtx)
             block.vtx.size() >= 2 && block.vtx[1] &&
             block.vtx[1]->GetHash() == wtx.GetHash()) {
             result.value_map.emplace("uminta_verified_coinstake", "1");
+            // The authenticated coinstake's returned principal uses the reserved
+            // protected witness encoding. Never infer from a stored wallet label.
+            const auto& script=wtx.tx->vout[1].scriptPubKey;
+            if (script.size()==34 && script[0]==OP_2 && script[1]==32) {
+                result.value_map.emplace("uminta_verified_protected_coinstake","1");
+            }
         }
     }
     result.is_coinbase = wtx.IsCoinBase();
