@@ -4221,7 +4221,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
 
     if (xnuva::founding::DeclaresStake(block.nVersion)) {
         if (!xnuva::founding::OperationalRegtestPolicy(consensusParams) ||
-            !xnuva::founding::CheckStoredStakeSignature(block))
+            !xnuva::founding::CheckStoredStakeSignature(block,consensusParams.hashGenesisBlock))
             return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"bad-stake-framing-signature");
     } else if (!block.stake_signature.empty()) {
         return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"unexpected-stake-signature");
