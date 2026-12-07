@@ -4,6 +4,7 @@
 #include <wallet_keys.hpp>
 #include <consensus/amount.h>
 #include <primitives/transaction.h>
+#include <primitives/block.h>
 #include <uint256.h>
 
 class CCoinsViewCache;
@@ -38,6 +39,11 @@ struct Record {
     ::wallet::CWallet& owner,const uint256& genesis) noexcept;
 [[nodiscard]] std::optional<wallet::PublicPair> RecoverRecord(
     ::wallet::CWallet& owner,const uint256& genesis) noexcept;
+// Internal one-shot producer; explicit eligible outpoint, current slot,
+// authenticated active parent, locked/reserved output exclusion, no submission.
+// No arbitrary digest signing API or private-key export.
+[[nodiscard]] std::optional<CBlock> BuildStakeCandidate(
+    ChainstateManager& manager,::wallet::CWallet& owner,const COutPoint& point) noexcept;
 } // namespace profundus::wallet_native
 
 namespace profundus::wallet_lab {
