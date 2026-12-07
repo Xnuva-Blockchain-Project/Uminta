@@ -70,6 +70,7 @@ public:
         SendToOther,
         RecvWithAddress,
         RecvFromOther,
+        Staked,
     };
 
     /** Number of confirmation recommended for accepting a transaction */
