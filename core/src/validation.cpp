@@ -1159,14 +1159,12 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
 
     constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
 
+    const auto& manager=m_active_chainstate.m_chainman;
+    const bool operational_shield=xnuva::founding::OperationalRegtestPolicy(manager.GetConsensus()).has_value();
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-    if (m_active_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
+    if (operational_shield || manager.m_options.profundus_regtest_enforcement) {
         using namespace profundus;
         using D = core_adapter::CandidateDisposition;
-        const auto& manager=m_active_chainstate.m_chainman;
-        if (manager.GetParams().GetChainType()!=ChainType::REGTEST ||
-            !(GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(),manager) & SCRIPT_VERIFY_WITNESS))
-            return state.Error("profundus-regtest-mempool-prerequisite");
         auto is_protected=[](const CScript& script) {
             return validation::protected_script({script.data(),script.size()},
                                                 validation::LabEncoding::regtest_v2);
@@ -1174,6 +1172,9 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
         const bool protected_spend=std::any_of(tx.vin.begin(),tx.vin.end(),
             [&](const CTxIn& input) { return is_protected(m_view.AccessCoin(input.prevout).out.scriptPubKey); });
         if (protected_spend) {
+            if (manager.GetParams().GetChainType()!=ChainType::REGTEST ||
+                !(GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(),manager) & SCRIPT_VERIFY_WITNESS))
+                return state.Error("profundus-regtest-mempool-prerequisite");
             try {
                 core_adapter::CandidateQueue queue(2,0);
                 const auto outcome=core_adapter::CheckCandidate(tx,m_view,
@@ -1215,6 +1216,16 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
             } catch (...) {
                 return state.Error("profundus-regtest-mempool-local-error");
             }
+        }
+    }
+#else
+    // Match the hybrid block adapter's fail-closed reservation of v2 when
+    // Quantum Shield is unavailable. This is not a production witness policy.
+    if (operational_shield) {
+        for (const auto& input:tx.vin) {
+            const auto& script=m_view.AccessCoin(input.prevout).out.scriptPubKey;
+            if (script.size()==34 && script[0]==OP_2 && script[1]==32)
+                return state.Error("profundus-protected-provider-unavailable");
         }
     }
 #endif
