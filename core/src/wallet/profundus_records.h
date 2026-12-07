@@ -12,6 +12,34 @@ namespace wallet { class CWallet; }
 #include <ios>
 #include <utility>
 
+namespace profundus::wallet_native {
+// First native custody candidate: exactly one independent keypair in an
+// encrypted descriptor wallet DB. Regtest genesis only. No receiving
+// address or spending RPC, automatic migration, or balance registration.
+inline constexpr char RECORD_KEY[]="uminta-protected-record-v1";
+struct Record {
+    std::uint32_t version{1};
+    tx::Digest chain{},commitment{};
+    std::array<unsigned char,48> wrapped{};
+    wallet::Envelope encrypted{};
+    template<typename Stream> void Serialize(Stream& s) const {
+        s << version << chain << commitment << wrapped << encrypted;
+    }
+    template<typename Stream> void Unserialize(Stream& s) {
+        s >> version >> chain >> commitment >> wrapped >> encrypted;
+        if(version!=1 || !s.empty()) throw std::ios_base::failure("invalid native protected record");
+    }
+};
+// Structural startup validation never claims cryptographic ownership.
+[[nodiscard]] bool ValidateRecord(::wallet::DatabaseBatch& batch,bool flagged) noexcept;
+// New keys only; atomic record + mandatory immutable format flag.
+// An unlocked encrypted local descriptor wallet is required.
+[[nodiscard]] std::optional<wallet::PublicPair> CreateRecord(
+    ::wallet::CWallet& owner,const uint256& genesis) noexcept;
+[[nodiscard]] std::optional<wallet::PublicPair> RecoverRecord(
+    ::wallet::CWallet& owner,const uint256& genesis) noexcept;
+} // namespace profundus::wallet_native
+
 namespace profundus::wallet_lab {
 // Disposable database adapter only. Never write to a real wallet.dat. This record is deliberately outside production wallet loading,
 // feature flags, address generation and migration. No KDF or key source
