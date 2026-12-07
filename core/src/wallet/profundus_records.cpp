@@ -164,7 +164,9 @@ std::optional<CBlock> BuildStakeCandidate(ChainstateManager& manager,
 {
     using namespace xnuva::founding;
     try {
-        LOCK2(cs_main,owner.cs_wallet);
+        LOCK(cs_main);
+        TRY_LOCK(owner.cs_wallet,wallet_lock);
+        if (!wallet_lock) return {};
         const auto& params=manager.GetConsensus();
         const auto policy=OperationalRegtestPolicy(params);
         if(!policy || manager.GetParams().GetChainType()!=ChainType::REGTEST ||
