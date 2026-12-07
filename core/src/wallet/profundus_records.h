@@ -36,6 +36,8 @@ struct Record {
 // Public commitment for transaction discovery only. Caller holds cs_wallet.
 // Structural association is not authenticated ownership or spendability.
 [[nodiscard]] std::optional<CScript> TrackedScript(::wallet::CWallet& owner) noexcept;
+// Record successful full historical rescan coverage in the same wallet DB.
+[[nodiscard]] bool MarkCoverage(::wallet::CWallet& owner,const uint256& scanned_tip) noexcept;
 // New keys only; atomic record + mandatory immutable format flag.
 // An unlocked encrypted local descriptor wallet is required.
 [[nodiscard]] std::optional<wallet::PublicPair> CreateRecord(
@@ -167,6 +169,7 @@ struct TrackedInventory {
     wallet_lab::OwnershipSnapshot balance;
     std::vector<COutPoint> eligible;
     size_t tracked_outputs{};
+    bool full_rescan_covered{false};
 };
 // Derived from persisted wallet transactions and authenticated active coins.
 // Full historical coverage requires a successful rescan of a marked wallet.
