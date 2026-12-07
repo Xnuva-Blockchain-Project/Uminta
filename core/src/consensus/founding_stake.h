@@ -37,6 +37,8 @@ bool StakeKernelMeetsTarget(const xnuva::pos::Kernel& kernel,
 // principal key, not UTXO eligibility. Full parent-view check remains required.
 bool IsProtectedStakeScript(const CScript& script);
 uint256 ProtectedStakeHeaderDigest(const uint256& genesis,const CBlockHeader& block);
+enum class StakeSignatureStatus { Valid, Invalid, LocalError };
+StakeSignatureStatus CheckStoredStakeSignatureStatus(const CBlock& block,const uint256& genesis);
 bool CheckStoredStakeSignature(const CBlock& block,const uint256& genesis=uint256{});
 std::span<const unsigned char> StoredStakeSignature(const CBlock& block);
 uint256 NextStakeModifier(const uint256& kernel, const uint256& previous);
