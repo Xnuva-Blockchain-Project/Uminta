@@ -25,6 +25,7 @@
 #include <interfaces/chain.h>
 #include <net.h>
 #include <limits>
+#include <set>
 #include <node/context.h>
 #include <script/descriptor.h>
 #include <streams.h>
@@ -1107,6 +1108,54 @@ static RPCHelpMan signqualificationprotectedspend()
         }};
 }
 
+// The existing GUI/headless lifecycle can call this once per aligned
+// slot. Bound the candidate inventory; never fall back to a classical key
+// or auto-submit a signed block.
+static RPCHelpMan selectqualificationprotectedstake()
+{
+    return RPCHelpMan{"selectqualificationprotectedstake",
+        "Try a bounded explicit inventory for a protected current-slot stake. Returns null if no candidate. Does not submit.",
+        {{"outputs",RPCArg::Type::ARR,RPCArg::Optional::NO,"Up to 16 distinct candidate outpoints",{
+            {"output",RPCArg::Type::OBJ,RPCArg::Optional::OMITTED,"Outpoint",{
+                {"txid",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Transaction identifier"},
+                {"vout",RPCArg::Type::NUM,RPCArg::Optional::NO,"Output index"}}}}}},
+        {RPCResult{"No candidate",RPCResult::Type::NONE,"","None"},
+         RPCResult{"Signed candidate",RPCResult::Type::OBJ,"","",{
+            {RPCResult::Type::STR_HEX,"hash","Block identifier"},
+            {RPCResult::Type::STR_HEX,"hex","Full signed candidate"},
+            {RPCResult::Type::STR_HEX,"stake_txid","Coinstake transaction identifier"}}}},
+        RPCExamples{HelpExampleCli("selectqualificationprotectedstake","'[]'")},
+        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto owner=GetWalletForJSONRPCRequest(request);
+            if (!owner) return UniValue::VNULL;
+            auto& manager=ProtectedQualificationManager(*owner);
+            const auto& entries=request.params[0].get_array();
+            if(entries.size()>16) throw JSONRPCError(RPC_INVALID_PARAMETER,"Too many stake output references");
+            std::set<COutPoint> points;
+            for(const auto& entry:entries.getValues()) {
+                const auto txid=Txid::FromUint256(ParseHashV(entry["txid"],"txid"));
+                const auto n=entry["vout"].getInt<int64_t>();
+                if(n<0 || n>std::numeric_limits<uint32_t>::max() ||
+                    !points.emplace(txid,static_cast<uint32_t>(n)).second)
+                    throw JSONRPCError(RPC_INVALID_PARAMETER,"Invalid or duplicate output reference");
+            }
+            if (!profundus::wallet_native::RecoverRecord(*owner,manager.GetConsensus().hashGenesisBlock))
+                throw JSONRPCError(RPC_WALLET_ERROR,"Unlocked verified protected record required");
+            for(const auto& point:points) {
+                const auto candidate=profundus::wallet_native::BuildStakeCandidate(manager,*owner,point);
+                if(!candidate) continue;
+                DataStream stream;
+                stream<<TX_WITH_WITNESS(*candidate);
+                UniValue out(UniValue::VOBJ);
+                out.pushKV("hash",candidate->GetHash().GetHex());
+                out.pushKV("hex",HexStr(stream));
+                out.pushKV("stake_txid",candidate->vtx[1]->GetHash().ToString());
+                return out;
+            }
+            return UniValue::VNULL;
+        }};
+}
+
 static RPCHelpMan inspectqualificationprotectedoutputs()
 {
     return RPCHelpMan{"inspectqualificationprotectedoutputs",
@@ -1183,6 +1232,7 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"hidden", &previewqualificationprotectedspend},
         {"hidden", &signqualificationprotectedspend},
         {"hidden", &inspectqualificationprotectedoutputs},
+        {"hidden", &selectqualificationprotectedstake},
 #endif
         {"wallet", &importdescriptors},
         {"wallet", &importprunedfunds},
