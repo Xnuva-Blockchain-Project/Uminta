@@ -427,7 +427,7 @@ void ScriptToUniv(const CScript& script, UniValue& out, bool include_hex, bool i
     out.pushKV("type", GetTxnOutputType(type));
 }
 
-void TxToUniv(const CTransaction& tx, const uint256& block_hash, UniValue& entry, bool include_hex, const CTxUndo* txundo, TxVerbosity verbosity, std::function<bool(const CTxOut&)> is_change_func)
+void TxToUniv(const CTransaction& tx, const uint256& block_hash, UniValue& entry, bool include_hex, const CTxUndo* txundo, TxVerbosity verbosity, std::function<bool(const CTxOut&)> is_change_func, bool confirmed_coinstake)
 {
     CHECK_NONFATAL(verbosity >= TxVerbosity::SHOW_DETAILS);
 
@@ -518,7 +518,18 @@ void TxToUniv(const CTransaction& tx, const uint256& block_hash, UniValue& entry
     }
     entry.pushKV("vout", std::move(vout));
 
-    if (have_undo) {
+    // Only a caller with validated containing-block context may classify
+    // a coinstake. Never infer a reward from a negative ordinary fee.
+    if (confirmed_coinstake) {
+        entry.pushKV("coinstake", true);
+        if (have_undo) {
+            const CAmount reward = amt_total_out - amt_total_in;
+            CHECK_NONFATAL(MoneyRange(reward));
+            // Gross coinstake increment, including any redistributed fees
+            // and development output; not necessarily newly minted supply.
+            entry.pushKV("stake_reward", ValueFromAmount(reward));
+        }
+    } else if (have_undo) {
         const CAmount fee = amt_total_in - amt_total_out;
         CHECK_NONFATAL(MoneyRange(fee));
         entry.pushKV("fee", ValueFromAmount(fee));
