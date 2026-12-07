@@ -1248,14 +1248,16 @@ static RPCHelpMan submitheader()
 static RPCHelpMan createqualificationstake()
 {
     return RPCHelpMan{"createqualificationstake",
-        "Construct a signed isolated Uminta regtest stake block from a matured scalar-one P2PK mining output. Does not submit it.",
-        {{"kernel_height",RPCArg::Type::NUM,RPCArg::Optional::NO,"Height of mature P2PK coinbase"},
+        "Construct a signed isolated Uminta regtest stake block from a mature P2PK output. Height zero selects a wallet-owned eligible output. Does not submit it.",
+        {{"kernel_height",RPCArg::Type::NUM,RPCArg::Optional::NO,"Height of mature P2PK coinbase, or zero for wallet selection"},
          {"wallet_name",RPCArg::Type::STR,RPCArg::Optional::OMITTED,"Loaded wallet for local signing; omit for historical fixture only"}},
         RPCResult{RPCResult::Type::OBJ,"","",{
             {RPCResult::Type::STR_HEX,"hash","Candidate block identifier"},
             {RPCResult::Type::STR_HEX,"header","Header-only encoding (not admissible)"},
             {RPCResult::Type::STR_HEX,"hex","Full signed block encoding"},
-            {RPCResult::Type::STR_HEX,"kernel_txid","Consumed fixture coinbase transaction"},
+            {RPCResult::Type::STR_HEX,"kernel_txid","Selected staking transaction"},
+            {RPCResult::Type::NUM,"kernel_vout","Selected output index"},
+            {RPCResult::Type::NUM,"kernel_height","Selected output origin height"},
             {RPCResult::Type::STR_HEX,"stake_txid","Coinstake transaction"}
         }},
         RPCExamples{HelpExampleCli("createqualificationstake","1")},
@@ -1270,21 +1272,61 @@ static RPCHelpMan createqualificationstake()
                 if (!wallet_signer || wallet_signer->isLocked() || wallet_signer->privateKeysDisabled() || wallet_signer->hasExternalSigner())
                     throw JSONRPCError(RPC_WALLET_ERROR,"Unlocked local signing wallet required");
             }
-            LOCK(cs_main);
             using namespace xnuva::founding;
             const auto policy=OperationalRegtestPolicy(chainman.GetConsensus());
-            auto* parent=chainman.ActiveChain().Tip();
             const int origin_height=self.Arg<int>("kernel_height");
-            if (!policy || !parent || origin_height<1 || origin_height>parent->nHeight ||
-                int64_t{parent->nHeight}+1-origin_height<STAKE_MATURITY_BLOCKS)
+            if (!policy || origin_height<0 || (origin_height==0 && !wallet_signer))
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Isolated staking qualification and named wallet required for automatic selection");
+            // Take the wallet snapshot outside cs_main. Never use wallet balances
+            // as consensus provenance; recheck each output against the parent UTXO view.
+            std::vector<COutPoint> candidates;
+            if (origin_height==0) {
+                for (const auto& group : wallet_signer->listCoins()) {
+                    for (const auto& entry : group.second) {
+                        const auto& [outpoint, output]=entry;
+                        const auto& script=output.txout.scriptPubKey;
+                        if (!output.is_spent && output.depth_in_main_chain>=STAKE_MATURITY_BLOCKS &&
+                            script.size()==35 && script[0]==33 && script[34]==OP_CHECKSIG &&
+                            !wallet_signer->isLockedCoin(outpoint)) candidates.push_back(outpoint);
+                    }
+                }
+                std::sort(candidates.begin(),candidates.end());
+                candidates.erase(std::unique(candidates.begin(),candidates.end()),candidates.end());
+            }
+            LOCK(cs_main);
+            auto* parent=chainman.ActiveChain().Tip();
+            if (!parent || origin_height>parent->nHeight)
                 throw JSONRPCError(RPC_INVALID_PARAMETER,"Isolated mature staking fixture required");
-            const auto* origin=parent->GetAncestor(origin_height);
-            CBlock source;
-            if (!origin || !chainman.m_blockman.ReadBlock(source,*origin) || source.vtx.empty())
-                throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing fixture origin block");
-            const COutPoint kernel_out{source.vtx[0]->GetHash(),0};
             auto& coins=chainman.ActiveChainstate().CoinsTip();
-            const auto principal=coins.GetCoin(kernel_out);
+            if (origin_height>0) {
+                if (int64_t{parent->nHeight}+1-origin_height<STAKE_MATURITY_BLOCKS)
+                    throw JSONRPCError(RPC_INVALID_PARAMETER,"Isolated mature staking fixture required");
+                const auto* source_index=parent->GetAncestor(origin_height);
+                CBlock source;
+                if (!source_index || !chainman.m_blockman.ReadBlock(source,*source_index) || source.vtx.empty())
+                    throw JSONRPCError(RPC_INTERNAL_ERROR,"Missing fixture origin block");
+                candidates.emplace_back(source.vtx[0]->GetHash(),0);
+            }
+            COutPoint kernel_out;
+            std::optional<Coin> principal;
+            const CBlockIndex* origin=nullptr;
+            for (const auto& candidate : candidates) {
+                const auto coin=coins.GetCoin(candidate);
+                if (!coin || !coin->ValidStakeEligibility() || coin->stake_eligible<MINIMUM_STAKE_ATOMS ||
+                    coin->nHeight>static_cast<uint32_t>(parent->nHeight) ||
+                    int64_t{parent->nHeight}+1-coin->nHeight<STAKE_MATURITY_BLOCKS ||
+                    coin->out.scriptPubKey==policy->reward.development_script) continue;
+                const auto& script=coin->out.scriptPubKey;
+                if (script.size()!=35 || script[0]!=33 || script[34]!=OP_CHECKSIG) continue;
+                if (wallet_signer && (wallet_signer->isLocked() || wallet_signer->isLockedCoin(candidate))) continue;
+                origin=parent->GetAncestor(static_cast<int>(coin->nHeight));
+                if (!origin) continue;
+                kernel_out=candidate;
+                principal=coin;
+                break;
+            }
+            if (!principal || !origin)
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"No mature unlocked eligible P2PK staking output");
             const auto issued=coins.GetIssuanceAt(parent->GetBlockHash());
             std::array<unsigned char,32> scalar{};
             scalar.back()=1;
@@ -1300,7 +1342,9 @@ static RPCHelpMan createqualificationstake()
             }
             const CScript producer=CScript()<<std::vector<unsigned char>(pub.begin(),pub.end())<<OP_CHECKSIG;
             auto sign=[&](const uint256& digest,std::vector<unsigned char>& sig) {
-                return wallet_signer ? wallet_signer->signFoundingStake(pub,digest,sig) : key.Sign(digest,sig);
+                if (!wallet_signer) return key.Sign(digest,sig);
+                if (wallet_signer->isLockedCoin(kernel_out)) return false;
+                return wallet_signer->signFoundingStake(pub,digest,sig);
             };
             if (!principal || !issued || principal->out.scriptPubKey!=producer ||
                 principal->stake_eligible<MINIMUM_STAKE_ATOMS)
@@ -1354,6 +1398,8 @@ static RPCHelpMan createqualificationstake()
             result.pushKV("header",HexStr(header_stream));
             result.pushKV("hex",HexStr(block_stream));
             result.pushKV("kernel_txid",kernel_out.hash.ToString());
+            result.pushKV("kernel_vout",static_cast<uint64_t>(kernel_out.n));
+            result.pushKV("kernel_height",origin->nHeight);
             result.pushKV("stake_txid",block.vtx[1]->GetHash().ToString());
             return result;
         }};
