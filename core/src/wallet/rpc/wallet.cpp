@@ -1232,7 +1232,7 @@ static RPCHelpMan getqualificationprotectedwallet()
             out.pushKV("confirmed_immature",ValueFromAmount(balance.confirmed_immature));
             out.pushKV("pending_incoming",ValueFromAmount(balance.pending_incoming));
             out.pushKV("tracked_outputs",static_cast<uint64_t>(inventory->tracked_outputs));
-            out.pushKV("coverage","tracked history; reconcile after full rescan");
+            out.pushKV("coverage",inventory->full_rescan_covered?"full-rescan":"unreconciled");
             for(const auto& point:inventory->eligible) {
                 UniValue item(UniValue::VOBJ);
                 item.pushKV("txid",point.hash.ToString());
