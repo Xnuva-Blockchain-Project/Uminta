@@ -162,6 +162,10 @@ bool IsStandardTx(const CTransaction& tx, const std::optional<unsigned>& max_dat
 * @return True if all inputs (scriptSigs) use only standard transaction forms
 */
 bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs);
+// Only the operational Uminta regtest host may opt in; full protected
+// authorization must follow in mempool validation. All other callers retain
+// ordinary standardness and unknown-witness rejection.
+bool AreInputsStandard(const CTransaction& tx, const CCoinsViewCache& mapInputs, bool protected_regtest);
 /**
 * Check if the transaction is over standard P2WSH resources limit:
 * 3600bytes witnessScript size, 80bytes per witness stack element, 100 witness stack elements
