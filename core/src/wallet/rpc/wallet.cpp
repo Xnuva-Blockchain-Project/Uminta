@@ -952,10 +952,10 @@ static RPCHelpMan getqualificationprotecteddescriptor()
         }};
 }
 
-static COutPoint ProtectedQualificationPoint(const RPCHelpMan& self,const JSONRPCRequest& request)
+static COutPoint ProtectedQualificationPoint(const JSONRPCRequest& request)
 {
     const auto txid=Txid::FromUint256(ParseHashV(request.params[0],"txid"));
-    const auto n=self.Arg<int64_t>("vout");
+    const auto n=request.params[1].getInt<int64_t>();
     if (n<0 || n>std::numeric_limits<uint32_t>::max())
         throw JSONRPCError(RPC_INVALID_PARAMETER,"Invalid output index");
     return COutPoint(txid,static_cast<uint32_t>(n));
@@ -979,7 +979,7 @@ static RPCHelpMan inspectqualificationprotectedoutput()
         [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
             auto owner=GetWalletForJSONRPCRequest(request);
             if (!owner) return UniValue::VNULL;
-            const auto point=ProtectedQualificationPoint(self,request);
+            const auto point=ProtectedQualificationPoint(request);
             auto& manager=ProtectedQualificationManager(*owner);
             LOCK(cs_main);
             TRY_LOCK(owner->cs_wallet,wallet_lock);
@@ -1023,7 +1023,7 @@ static RPCHelpMan createqualificationprotectedstake()
         [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
             auto owner=GetWalletForJSONRPCRequest(request);
             if (!owner) return UniValue::VNULL;
-            const auto point=ProtectedQualificationPoint(self,request);
+            const auto point=ProtectedQualificationPoint(request);
             auto& manager=ProtectedQualificationManager(*owner);
             const auto candidate=profundus::wallet_native::BuildStakeCandidate(manager,*owner,point);
             if (!candidate)
