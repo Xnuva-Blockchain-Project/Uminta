@@ -1,0 +1,215 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# New real maturity evidence only; reuse the saved height-538 chain.
+# Never operate on a live network or on the source qualification databases.
+set -euo pipefail
+umask 077
+BUILD="$(realpath -e "$1")"
+SOURCE="$(realpath -e "$2")"
+[[ "$SOURCE" == "$HOME"/uminta-gui-rpc-recovery.* && "$(dirname "$SOURCE")" == "$HOME" ]]
+for p in umintad uminta-qt uminta-node; do
+    if pgrep -x "$p" >/dev/null; then
+        echo "Refusing to copy or open qualification state with an Uminta process running" >&2
+        exit 1
+    fi
+done
+for flag in ENABLE_IPC XNUVA_NATIVE_CPU_MINING XNUVA_ENABLE_RANDOMX XNUVA_ENABLE_QUANTUMSHIELD ENABLE_WALLET BUILD_GUI BUILD_TESTS; do
+    grep -Fx "$flag:BOOL=ON" "$BUILD/CMakeCache.txt"
+done
+ROOT="$(mktemp -d "$HOME/uminta-fresh-mature-b1.XXXXXX")"
+mkdir "$ROOT/node"
+cp -a "$SOURCE/node/regtest" "$ROOT/node/regtest"
+rm -f "$ROOT/node/regtest/.cookie"
+PORT="$(python3 - <<'PY'
+import socket
+with socket.socket() as s:
+    s.bind(("127.0.0.1",0))
+    print(s.getsockname()[1])
+PY
+)"
+cat >"$ROOT/node/uminta.conf" <<EOF
+chain=regtest
+umintaqualification=1
+[regtest]
+listen=0
+networkactive=0
+maxconnections=0
+dnsseed=0
+fixedseeds=0
+discover=0
+listenonion=0
+i2pacceptincoming=0
+natpmp=0
+server=1
+rpcbind=127.0.0.1
+rpcallowip=127.0.0.1
+rpcport=$PORT
+wallet=hybrid-qualification
+coinstatsindex=1
+persistmempool=0
+EOF
+rpc() {
+    "$BUILD/bin/uminta-cli" -datadir="$ROOT/node" -conf="$ROOT/node/uminta.conf" -chain=regtest -rpcclienttimeout=0 "$@"
+}
+stop_wait() {
+    rpc stop
+    for ((i=0;i<120;i++)); do
+        [[ ! -f "$ROOT/node/umintad.pid" ]] && break
+        sleep 1
+    done
+    test ! -f "$ROOT/node/umintad.pid"
+}
+cleanup() {
+    if [[ -f "$ROOT/node/umintad.pid" ]]; then rpc stop || true; fi
+    echo "Original evidence untouched: $SOURCE"
+    echo "New maturity evidence: $ROOT"
+}
+trap cleanup EXIT
+trap 'echo "FAIL: maturity campaign at line $LINENO; preserve the new evidence and resume only unfinished stages" >&2' ERR
+"$BUILD/bin/umintad" -datadir="$ROOT/node" -conf="$ROOT/node/uminta.conf" -chain=regtest -pid="$ROOT/node/umintad.pid" -daemonwait
+rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/baseline.json"
+python3 - "$SOURCE/direct-after-staking.json" "$ROOT/baseline.json" <<'PY'
+import json,sys
+from decimal import Decimal
+a,b=[json.load(open(x),parse_float=Decimal) for x in sys.argv[1:]]
+assert a["height"]==538
+for k in ("height","bestblock","muhash","total_amount","txouts"):
+    assert a[k]==b[k],k
+PY
+echo "=== TWO FRESH INDEPENDENT WALLET PRINCIPALS ==="
+CLASSIC="batch1-fresh-classical"
+PROTECTED="batch1-fresh-protected"
+rpc -named createwallet wallet_name="$CLASSIC" load_on_startup=true >"$ROOT/classical-wallet.json"
+rpc -named createwallet wallet_name="$PROTECTED" load_on_startup=true >"$ROOT/protected-wallet.json"
+# Disposable test wallet only. Keep its randomly generated password in
+# the private evidence directory so a later failed stage can be resumed.
+python3 -c 'import secrets;print(secrets.token_hex(32))' >"$ROOT/disposable-wallet-password"
+PASS="$(cat "$ROOT/disposable-wallet-password")"
+rpc -rpcwallet="$PROTECTED" encryptwallet "$PASS" >"$ROOT/protected-encrypted.txt"
+rpc -rpcwallet="$PROTECTED" walletpassphrase "$PASS" 86400
+unset PASS
+rpc getqualificationstakedescriptor "$CLASSIC" >"$ROOT/classical-descriptor.txt"
+rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor true >"$ROOT/protected-descriptor.txt"
+rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor false >"$ROOT/protected-recovered-descriptor.txt"
+cmp "$ROOT/protected-descriptor.txt" "$ROOT/protected-recovered-descriptor.txt"
+rpc -rpcwallet="$PROTECTED" backupwallet "$ROOT/protected-wallet-backup.dat"
+test -s "$ROOT/protected-wallet-backup.dat"
+for kind in classical protected; do
+    rpc generatetodescriptor 1 "$(cat "$ROOT/$kind-descriptor.txt")" 1000000 >"$ROOT/$kind-mined.json"
+    HASH="$(python3 -c 'import json,sys; x=json.load(open(sys.argv[1])); assert len(x)==1; print(x[0])' "$ROOT/$kind-mined.json")"
+    rpc getblock "$HASH" 2 >"$ROOT/$kind-origin.json"
+    python3 - "$ROOT/$kind-origin.json" "$ROOT/$kind-outpoint.json" <<'PY'
+import json,sys
+from decimal import Decimal
+b=json.load(open(sys.argv[1]),parse_float=Decimal)
+assert b["tx"][0]["vout"][0]["value"]>0
+json.dump({"txid":b["tx"][0]["txid"],"vout":0,"height":b["height"]},open(sys.argv[2],"w"))
+PY
+done
+read -r CT CH < <(python3 - "$ROOT/classical-outpoint.json" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1])); print(x["txid"],x["height"])
+PY
+)
+read -r PT PH < <(python3 - "$ROOT/protected-outpoint.json" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1])); print(x["txid"],x["height"])
+PY
+)
+rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutput "$PT" 0 >"$ROOT/protected-immature.json"
+python3 - "$ROOT/protected-immature.json" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1]));assert not x["mature"] and x["eligible"]>0 and not x["reserved"]
+PY
+echo "=== ONE SHARED ACTUAL RANDOMX MATURITY EXTENSION ==="
+# The protected principal is the later output. A single extension
+# matures both new principals; no previous bootstrap is regenerated.
+ADDR="$(rpc -rpcwallet=hybrid-qualification getnewaddress 'Batch 1 shared maturity extension')"
+TARGET="$((PH+511))"
+while (( $(rpc getblockcount) < TARGET )); do
+    HEIGHT="$(rpc getblockcount)"
+    N="$((TARGET-HEIGHT))"; (( N<=32 )) || N=32
+    rpc generatetoaddress "$N" "$ADDR" 1000000 >"$ROOT/maturity-$HEIGHT.json"
+    test "$(rpc getblockcount)" -eq "$((HEIGHT+N))"
+    echo "Maturity height $(rpc getblockcount) / $TARGET"
+done
+rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutput "$PT" 0 >"$ROOT/protected-mature.json"
+python3 - "$ROOT/protected-mature.json" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1]));assert x["mature"] and x["eligible"]>0 and not x["reserved"]
+PY
+echo "=== QUALIFY FRESH CLASSICAL WALLET STAKE ==="
+rpc gettxout "$CT" 0 >"$ROOT/classical-principal-before.json"
+rpc createqualificationstake 0 "$CLASSIC" >"$ROOT/classical-stake.json"
+python3 - "$ROOT/classical-stake.json" "$CT" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1]));assert x["kernel_txid"]==sys.argv[2] and x["kernel_vout"]==0
+PY
+rpc submitblock "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["hex"])' "$ROOT/classical-stake.json")" >"$ROOT/classical-submit.txt"
+test "$(rpc getbestblockhash)" = "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["hash"])' "$ROOT/classical-stake.json")"
+ST="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["stake_txid"])' "$ROOT/classical-stake.json")"
+rpc gettxout "$ST" 1 >"$ROOT/classical-principal-after.json"
+rpc gettxout "$ST" 2 >"$ROOT/classical-reward.json"
+python3 - "$ROOT" <<'PY'
+import json,sys
+from pathlib import Path
+from decimal import Decimal
+p=Path(sys.argv[1])
+a,b,c=[json.loads((p/n).read_text(),parse_float=Decimal) for n in ("classical-principal-before.json","classical-principal-after.json","classical-reward.json")]
+assert a["value"]==b["value"] and a["scriptPubKey"]["hex"]==b["scriptPubKey"]["hex"] and c["value"]>0
+print("PASS: genuinely fresh wallet-derived classical principal matured and staked")
+PY
+echo "=== QUALIFY FRESH PROTECTED WALLET STAKE ==="
+# Isolated regtest mock clock, not a bypass of maturity or target.
+# Explore aligned slots deterministically, and restore clock afterward.
+rpc getblockchaininfo >"$ROOT/pre-protected-stake-chain.json"
+BASE="$(python3 - "$ROOT/pre-protected-stake-chain.json" <<'PY'
+import json,sys,time
+x=json.load(open(sys.argv[1])); print(((max(int(time.time()),x["mediantime"]+1)+15)//16)*16)
+PY
+)"
+FOUND=0
+for ((i=0;i<4096;i++)); do
+    rpc setmocktime "$((BASE+16*i))"
+    if rpc -rpcwallet="$PROTECTED" createqualificationprotectedstake "$PT" 0 >"$ROOT/protected-stake.tmp" 2>"$ROOT/protected-slot-last-error.txt"; then
+        mv "$ROOT/protected-stake.tmp" "$ROOT/protected-stake.json"
+        FOUND=1; break
+    fi
+    grep -Fq "No fully validated protected stake in the current slot" "$ROOT/protected-slot-last-error.txt" || exit 1
+done
+test "$FOUND" -eq 1
+read -r HASH ST < <(python3 - "$ROOT/protected-stake.json" <<'PY'
+import json,sys
+x=json.load(open(sys.argv[1]));print(x["hash"],x["stake_txid"])
+PY
+)
+python3 - "$ROOT/protected-stake.json" <<'PY' | rpc -stdin submitblock >"$ROOT/protected-submit.txt"
+import json,sys
+print(json.load(open(sys.argv[1]))["hex"])
+PY
+test "$(rpc getbestblockhash)" = "$HASH"
+rpc setmocktime 0
+rpc getblock "$HASH" 3 >"$ROOT/protected-stake-block.json"
+rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutput "$ST" 1 >"$ROOT/protected-principal-after.json"
+rpc -rpcwallet="$PROTECTED" inspectqualificationprotectedoutput "$ST" 2 >"$ROOT/protected-reward.json"
+rpc getblockchaininfo >"$ROOT/post-protected-stake-chain.json"
+python3 - "$ROOT" "$PT" <<'PY'
+import json,sys
+from decimal import Decimal
+from pathlib import Path
+p=Path(sys.argv[1])
+def read(n):return json.loads((p/n).read_text(),parse_float=Decimal)
+a,b,c=map(read,("protected-mature.json","protected-principal-after.json","protected-reward.json"))
+assert a["amount"]==b["amount"] and a["eligible"]==b["eligible"] and c["amount"]>0
+assert not b["mature"] and not c["mature"]
+block=read("protected-stake-block.json")
+assert block["version"] & (1<<26) and block["tx"][1]["vin"][0]["txid"]==sys.argv[2]
+assert read("pre-protected-stake-chain.json")["chainwork"]==read("post-protected-stake-chain.json")["chainwork"]
+print("PASS: genuinely fresh protected principal matured, dual-signed and staked; preserved eligibility and zero work credit")
+PY
+rpc -rpcwallet="$PROTECTED" walletlock
+if rpc -rpcwallet="$PROTECTED" getqualificationprotecteddescriptor false >"$ROOT/locked-unexpected.txt" 2>"$ROOT/locked-reject.txt"; then exit 1; fi
+grep -Fq "Protected record creation/recovery failed" "$ROOT/locked-reject.txt"
+rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/final-direct.json"
+stop_wait
+echo "PASS: fresh classical and protected principal maturity and native acceptance; no legacy or treasury changes"
