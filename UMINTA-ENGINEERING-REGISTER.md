@@ -1,6 +1,57 @@
 # Uminta Profundus — authoritative engineering register
 Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
 
+## Current controlling qualification ledger — 7 December 2026, 14:09 GMT
+This ledger supersedes ALL earlier statements of outstanding work in this historical register wherever later evidence closes the same assertion. Keep earlier source and test history intact. Reviewed complete register, representative permanent evidence JSON, current native wallet/staking sources and prior conversation evidence. Host-side raw logs and databases have not been independently reopened; PASS below means recorded operator or documented execution evidence within stated scope, never a new execution. No code or configuration changes in this reconciliation.
+
+### CLOSED — retain PASS evidence; do not repeat
+| ID | Qualified scope | Evidence anchor |
+|---|---|---|
+| C01 | Exact donor ancestry, independent branding identity, tracked-core donor triage and neutral core path. Preserve attribution/compatibility fixtures; full distribution branding not certified. | U00, U02ac; audit 126 to 14 matches, no active source/resource/translation matches in round four |
+| C02 | Complete ordinary emission arithmetic: 44,851,200 heights, 6 epochs, 1,536 rate steps, ceilings and fees, provisional envelope. | 42c0bd58 |
+| C03 | Independent development genesis RandomX solution, native parity and mutation rejection, candidate regtest parameters and seed boundary checks. | 7370e3d8, 7efcb086, 49666c79; native-parity-evidence.json |
+| C04 | Native proof-specific issuance/category caps, fee-first rewards, fee-only arithmetic, eligibility conservation, Coin/undo serialization. | 072451ca; native-issuance-delta-evidence.json |
+| C05 | Native immutable branch issuance ledger, eligible fee accounting, LevelDB reopen and simulated interrupted marker. | 95590040; native-ledger-delta-evidence.json |
+| C06 | Shared pinned PoS engine, signed classical stake, maturity/minimum/target checks and principal preservation; native hybrid history, separate candidate targets, contextual RandomX and zero stake work. | U05a/U05b PASS |
+| C07 | Native hybrid connect, exact undo, rollback, authenticated replay. | f8a1956f; native-hybrid-coins-evidence.json |
+| C08 | Shared producer reward plans, witness commitment, actual shared-wallet-key protected ordinary transaction authorization and bad signature rejection in native synthetic-prefix hybrid block test; provenance index reconstruction and UTXO commitment. Do not redevelop verifier or rerun this old test merely to qualify native wallet RPC. | 48f1185d; native-u06-integration-evidence.json |
+| C09 | Actual isolated daemon RandomX acceptance, wallet credit, direct/indexed UTXO equality, reorg/restart. | f143abbc; operational-runtime-evidence.json; /home/lupus/uminta-operational-u06.X4zwoK |
+| C10 | Actual 512-block RandomX bootstrap; signed mature stake 513, work 514, reward, zero stake work, rollback/reconsider/restart. | b247044e + 6e601cc3; hybrid-runtime-evidence.json; /home/lupus/uminta-hybrid-runtime-u06.mAUtNp |
+| C11 | Actual independent loopback P2P handshake, peer stake acceptance, named wallet fixture signing, shared continuous CPU mining and peer commitment equality. | f3dfc43c; peer-wallet-mining-runtime-evidence.json; /home/lupus/uminta-peer-u06.q8YWgb |
+| C12 | Native automatic classical wallet selection, locked output exclusion, actual accepted stake and reward; fresh HD P2PK creation/mining credit, immature rejection, persisted ownership and encrypted locked-wallet rejection. | dd93147f; /home/lupus/uminta-wallet-select-u06.u4xbDP |
+| C13 | Native GUI startup/splash, actual Mining Start/Stop (19 work blocks, 30.40517210 UMTA), dedicated existing Staking Start/Stop controls and automatic classical session (2 accepted blocks), Staked rows, net wallet stake credit 5.13948144 UMTA. Live staking stop status observed; only uninterrupted live post-stop no-new-block interval missing. | d54eb84c; /home/lupus/uminta-gui-u06.AI1Pko |
+| C14 | Detailed block/raw transaction RPC, stake gross vs net credit, blockstats, principal unchanged, post-restart 20-second stable tip. | d54eb84c; /home/lupus/uminta-gui-rpc-recovery.zMxC5I |
+| C15 | Native Qt localisation pipeline, 12 tests, 25 portable templates, 100 catalogues, 1,417 migrated messages, 69 corrections, no skipped corrections; later 1,266 source keys at GUI build. Reuse existing translations and neutral shared module. Only changed strings and current active packaging/branding gaps remain. | 41eb5a9e, c61d97be |
+| C16 | Actual controlled interrupted-write rollback and forward recovery to saved exact commitments and indexed/direct equality. Separate index-readiness flag assertion not passed; no repeat of crash campaign to diagnose it. | 251adcb; /home/lupus/uminta-interrupted-write-u06b.QLRBqa |
+| C17 | Real greater RandomX work wins against longer stake branch, distinct equal-work anchors converge, independent restart. | b7008b51; U06-B competing hybrid branches PASS |
+| C18 | Integrated daemon/CLI/GUI and native hybrid delta compilation; all seven flags ON; pinned toolchain. Protected stake dual authorization, chain domain, framing, mutation rejection, principal and replay in isolated native synthetic-prefix executable. | c83884fa checkpoint; /home/lupus/uminta-batch1-integration.remypq |
+| C19 | Bounded full losing side-stake admission without active UTXO mutation; unknown header rejected, losing stake/undo survived orderly reopen, descendant on non-active parent, same-anchor/equal-height deterministic convergence and zero work credit. | 90180689; /home/lupus/uminta-authenticated-side-stake-b1.p3hgcw |
+
+All above are CLOSED for their exact tested scope. No repetition of donor/shared crypto suites, emission scan, previous 512-block bootstrap, old GUI mining/staking session, old peer tests, interrupted-write campaign, competing branch campaigns, or protected stake proof delta absent a specific affected dependency. An old failure followed by a scoped PASS is historical, not a current blocker.
+
+### IMPLEMENTED — qualify only missing native boundaries
+| ID | Existing implementation | Missing evidence only |
+|---|---|---|
+| Q01 | Encrypted native single protected record, mandatory DB marker, one-file backup, passphrase change and recovery test already authored (984e446d/e41a2e66); custody source compiled in C18. | Execute existing focused native_protected_record_single_backup or equivalent focused live wallet test, no sidecar/crypto suite repetition. |
+| Q02 | Fresh classical HD staking descriptor, protected descriptor, explicit current-slot producer and combined maturity runner 7c29bdef already prepared. | Genuine new wallet-owned classical and protected principals reach 512-block maturity, accepted signed stakes and credit. Reuse existing 538-block chain; one shared extension, not two bootstraps. Verify runner against actual source before execution, stage/resume evidence; no repeat of public fixture-key staking. |
+| Q03 | New native protected ordinary-spend preview/approval/signing, inventory and mempool dry-run RPC (0f36e3fe/cb787b95), bounded protected selection (120b9d64). | Incrementally compile these latest source deltas; test actual encrypted wallet-owned protected spend through mempool/template/block, fee and eligibility accounting, lock/stale approval rejection and reorg/restart only as affected. Explicit inventory is not exhaustive wallet balance. No redo of C08 shared verification or C18 protected stake proof. |
+| Q04 | Classical GUI scheduler and Start/Stop lifecycle already exist (qt/stakingpage.cpp, 80138510/c979b8dd/9650c914); protected one-shot producer and bounded selector already exist. | Connect protected selection to SAME existing lifecycle; test only new protected mode and missing live stopped-tip observation, wallet lock/unload/restart, stale candidate and in-flight stop semantics; do not replace classical scheduler or repeat successful GUI campaign. |
+
+### GENUINELY OUTSTANDING — engineering/policy, not previously passed tests
+- Native protected receiving/output discovery and persistent ownership/accounting, normal wallet balance/coin selection and protected spending lifecycle beyond explicit inventory. Resolve exact prior wallet signer failure only where relevant, without weakening lock/spentness guards.
+- Reuse existing staking controls/producer for production readiness and headless operation, not a second implementation of classical mining or staking. Existing isolated controls deliberately remain regtest-only until production policy authorised.
+- Production protected transaction/stake encoding, resource limits/benchmarking, ordinary relay and miner/block/replay consistency, protected error taxonomy. Reuse already qualified provider, shared signing and native adapters. Do not conflate synthetic-prefix proof PASS with live native protected wallet custody.
+- Public P2P branch discovery and admission, production fork-choice/finality/long-range defence, durable side-branch recovery on interruption and resource bounds. Earlier loopback and RPC-fed tests remain closed. Review native comparator vs shared candidate comparator, no arbitrary new consensus policy.
+- Remaining targeted fee-bearing ordinary transaction and pruned/reorg wallet/index behavior, separate index-readiness predicate (inspect saved rollback-indexinfo.json first), native reindex/snapshot and seed rollover/production liveness only where recorded evidence does not establish them. Do not rerun prior equal-commitment crash or fork tests.
+- Batch 2: approve final monetary envelope/recipient and mainnet parameters, independent production genesis, native release packaging and Uminta-only EZHScan ingestion/explorer verification. Actual production genesis not yet chosen. Full inherited suite not established; classify relevant missing coverage rather than blindly rerun donor suites. Remaining branding residue in shared Localisation is a distinct ownership boundary, not a reason to redo entire branding audit.
+- Batch 3: exact approved release candidate, independent real network acceptance, native mining/staking/Quantum Shield/wallet accounting, explorer, restart and 24–48h sustained operation. These are new production integration assertions, not repeated isolated-regtest qualification.
+
+### EXCLUDED FROM INITIAL LAUNCH
+Existing games, reward arrangements, treasury balances/funding/settlement and legacy currency networks/repositories remain unchanged. Legacy swaps and historical restitution policy retained, operational activation separate from launch; reserve liabilities still need reconciliation before production monetary parameters. Initial launch deliverables: Uminta Core and Uminta explorer on EZHScan only.
+
+### Binding execution rule
+Before any implementation or test request, map it to a Q or outstanding item above; inspect the existing source and saved evidence. Name the exact missing assertion, changed dependency, affected targets and evidence reused. If the assertion is already C01–C19, STOP that work unless a specific source/dependency change invalidates the relevant coverage; document why and run only affected regression. Resume partial campaigns from preserved evidence. Do not clean-build, duplicate services, regenerate maturity histories or reopen completed suites by default. All seven mandatory build flags ON. Preserve current source and operator-side evidence. No production activation until the remaining release gates are satisfied. Update this controlling ledger when new PASS evidence arrives rather than adding contradictory outstanding lists. No estimated completion percentages.
+ 
 ## Binding founding decisions
 - Genesis message and founding motto (exact ASCII text, including punctuation): `E pluribus unum`. Latin only, without an English translation or a trailing period in the genesis transaction. Approved 2026-12-06; embed these exact bytes during U02.
 - Zero-value genesis; no unrestricted premine. First spendable issuance must originate in valid subsidy or authenticated migration claims.
@@ -15,7 +66,7 @@ Date: 2026-12-06. Status: founding development, NOT a release or a runnable Umin
 - Six voluntary legacy migration paths; preserve recognised Numoneta restitution obligations and prevent double payment.
 - RandomX CPU mining, native mining UI, hybrid PoW/PoS and Quantum Shield consensus enforcement from inception; stake participation requires valid eligible mature stake.
 - Preserve every legacy network and repository; no legacy deployment or shutdown.
-- 72-hour T620 candidate target, not release assurance. Golden Standard: real-network block acceptance, wallet credit, treasury integration, restart recovery, 24–48 h sustained operation.
+- 72-hour T620 candidate target, not release assurance. Golden Standard (revised launch scope, 7 December 2026): real-network block acceptance, wallet credit and native monetary accounting, Uminta EZHScan verification, restart recovery, 24–48 h sustained operation. Existing external treasury integration excluded.
 
 ## Delegated engineering decisions (2026-12-06)
 These parameters are selected under the founder's delegation for the development candidate, not a claim of qualified consensus or permission to deploy.
