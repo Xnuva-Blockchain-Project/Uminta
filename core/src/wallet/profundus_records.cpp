@@ -4,6 +4,11 @@
 #include <wallet/crypter.h>
 #include <wallet/walletdb.h>
 #include <kernel/regtest_genesis_vector.h>
+#include <consensus/founding_producer.h>
+#include <consensus/merkle.h>
+#include <interfaces/chain.h>
+#include <util/time.h>
+#include <limits>
 #include <crypto/hmac_sha256.h>
 #include <kernel/chainparams.h>
 #include <validation.h>
@@ -152,6 +157,109 @@ std::optional<wallet::PublicPair> RecoverRecord(::wallet::CWallet& owner,const u
             return result.has_value();
         });
         return ok?result:std::nullopt;
+    } catch(...) {return {};}
+}
+std::optional<CBlock> BuildStakeCandidate(ChainstateManager& manager,
+    ::wallet::CWallet& owner,const COutPoint& point) noexcept
+{
+    using namespace xnuva::founding;
+    try {
+        LOCK2(cs_main,owner.cs_wallet);
+        const auto& params=manager.GetConsensus();
+        const auto policy=OperationalRegtestPolicy(params);
+        if(!policy || manager.GetParams().GetChainType()!=ChainType::REGTEST ||
+            !LocalEncryptedWallet(owner) || !owner.HaveChain() ||
+            !owner.IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD) ||
+            point.IsNull() || owner.IsLockedCoin(point)) return {};
+        auto& cs=manager.ActiveChainstate();
+        auto* parent=cs.m_chain.Tip();
+        auto* pool=cs.GetMempool();
+        if(!parent || !pool || parent->nHeight==std::numeric_limits<int>::max() ||
+            owner.chain().getBlockHash(0)!=params.hashGenesisBlock) return {};
+        {
+            LOCK(pool->cs);
+            if(pool->GetConflictTx(point)) return {};
+        }
+        auto& coins=cs.CoinsTip();
+        const auto principal=coins.GetCoin(point);
+        const int height=parent->nHeight+1;
+        if(!principal || principal->IsSpent() || !principal->ValidStakeEligibility() ||
+            principal->stake_eligible<MINIMUM_STAKE_ATOMS ||
+            principal->nHeight>static_cast<uint32_t>(parent->nHeight) ||
+            int64_t{height}-principal->nHeight<STAKE_MATURITY_BLOCKS ||
+            !IsProtectedStakeScript(principal->out.scriptPubKey) ||
+            principal->out.scriptPubKey==policy->reward.development_script) return {};
+        const auto issuance=coins.GetIssuanceAt(parent->GetBlockHash());
+        if(!issuance || coins.GetBestBlock()!=parent->GetBlockHash()) return {};
+        const auto bits=NextHybridBits(*policy,*issuance,HybridProof::Stake);
+        const auto* origin=parent->GetAncestor(static_cast<int>(principal->nHeight));
+        if(!bits || !origin) return {};
+        Record record;
+        {
+            auto batch=owner.GetDatabase().MakeBatch();
+            if(!batch->Read(RECORD_KEY,record) || !Shape(record) ||
+                record.chain!=Raw(params.hashGenesisBlock)) return {};
+        }
+        const auto& script=principal->out.scriptPubKey;
+        if(!std::equal(record.commitment.begin(),record.commitment.end(),script.begin()+2))
+            return {};
+        // Current slot only; never search future timestamps or change maturity.
+        const int64_t time=GetTime() & ~int64_t{policy->stake_timestamp_mask};
+        if(time<=parent->GetMedianTimePast() || time<origin->nTime ||
+            time>std::numeric_limits<uint32_t>::max()) return {};
+        xnuva::pos::Kernel kernel{Raw(issuance->hybrid.modifier),origin->nTime,
+            Raw(point.hash.ToUint256()),point.n,static_cast<uint32_t>(time)};
+        if(!StakeKernelMeetsTarget(kernel,*bits,policy->stake_limit,principal->stake_eligible)) return {};
+        CBlock block;
+        block.nVersion=static_cast<int32_t>(0x20000000U|STAKE_VERSION_BIT);
+        block.hashPrevBlock=parent->GetBlockHash();
+        block.nTime=static_cast<uint32_t>(time);
+        block.nBits=*bits;
+        CMutableTransaction cb;
+        cb.vin.resize(1);
+        cb.vin[0].prevout.SetNull();
+        cb.vin[0].scriptSig=CScript()<<height<<OP_0;
+        cb.vout.emplace_back(0,CScript()<<OP_RETURN);
+        block.vtx.push_back(MakeTransactionRef(cb));
+        auto reward=BuildStakeReward(policy->reward,*issuance,block,height,0,point,*principal,script);
+        if(!reward) return {};
+        // Neither digest is accepted from the caller. Both are constructed
+        // here from the authenticated current UTXO and canonical reward plan.
+        const bool signed_block=owner.WithEncryptionKey([&](const ::wallet::CKeyingMaterial& master){
+            ::wallet::CKeyingMaterial wrap;
+            if(!Unwrap(record,master,wrap)) return false;
+            const std::array<tx::Prevout,1> inputs{{{Raw(point.hash.ToUint256()),point.n,
+                static_cast<uint64_t>(principal->out.nValue),
+                {script.data(),script.size()},reward->vin[0].nSequence}}};
+            std::vector<tx::Output> outputs;
+            for(const auto& output:reward->vout)
+                outputs.push_back({static_cast<uint64_t>(output.nValue),
+                    {output.scriptPubKey.data(),output.scriptPubKey.size()}});
+            tx::Digest digest{},bound{};
+            if(tx::transaction_commitment(record.chain,reward->version,inputs,outputs,
+                reward->nLockTime,digest)!=tx::Result::ok ||
+                tx::spending_commitment(digest,0,1,bound)!=tx::Result::ok) return false;
+            const auto signed_input=wallet::sign_candidate(record.chain,record.commitment,
+                bound,wrap,record.encrypted);
+            if(!signed_input) return false;
+            const auto fields=tx::parse_witness(*signed_input);
+            if(!fields) return false;
+            for(const auto field:{fields->classical_key,fields->pq_key,
+                fields->classical_signature,fields->pq_signature})
+                reward->vin[0].scriptWitness.stack.emplace_back(field.begin(),field.end());
+            block.vtx.push_back(MakeTransactionRef(*reward));
+            if(!PrepareFoundingWitness(block)) return false;
+            block.hashMerkleRoot=BlockMerkleRoot(block);
+            const auto signature=wallet::sign_candidate(record.chain,record.commitment,
+                Raw(ProtectedStakeHeaderDigest(params.hashGenesisBlock,block)),wrap,record.encrypted);
+            if(!signature || signature->size()!=PROTECTED_STAKE_WITNESS_BYTES) return false;
+            block.stake_signature.assign(signature->begin(),signature->end());
+            return true;
+        });
+        if(!signed_block || owner.IsLocked() ||
+            !TestBlockValidity(cs,block,true,true).IsValid()) return {};
+        // Do not submit, change wallet balances or flush UTXOs.
+        return block;
     } catch(...) {return {};}
 }
 } // namespace profundus::wallet_native
