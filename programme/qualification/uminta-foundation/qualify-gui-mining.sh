@@ -116,8 +116,35 @@ sleep 20
 test "$(rpc getbestblockhash)" = "$TIP"
 rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/direct-after.json"
 echo "PASS: tip unchanged during 20-second stopped observation"
-echo "Close the isolated GUI normally; do not restart the mining session."
+echo "=== ACTUAL GUI STAKING SESSION ==="
+echo "Keep mining stopped. Open Staking, click Start Staking and wait for at least one accepted stake block."
+echo "Click Stop Staking and wait for Stopped. Do not close the GUI."
+read -r -p "After the stake block is accepted and staking has stopped, press Enter: " _
+rpc getblockchaininfo >"$ROOT/after-staking.json"
+STAKE_TIP="$(rpc getbestblockhash)"
+test "$STAKE_TIP" != "$TIP"
+test "$(rpc getblockcount)" -gt "$AFTER"
+rpc getblock "$STAKE_TIP" 2 >"$ROOT/gui-stake-block.json"
+STAKE_TX="$(python3 - "$ROOT/gui-stake-block.json" <<'PY'
+import json,sys
+from decimal import Decimal
+d=json.load(open(sys.argv[1]),parse_float=Decimal)
+assert d["version"] & 0x04000000
+assert len(d["tx"])>=2
+t=d["tx"][1]
+assert len(t["vin"])==1 and len(t["vout"])>=3
+assert t["vout"][0]["value"]==0 and t["vout"][2]["value"]>0
+print(t["txid"])
+PY
+)"
+rpc -rpcwallet=hybrid-qualification gettransaction "$STAKE_TX" >"$ROOT/gui-stake-wallet-tx.json"
+sleep 20
+test "$(rpc getbestblockhash)" = "$STAKE_TIP"
+rpc -named gettxoutsetinfo hash_type=muhash use_index=false >"$ROOT/direct-after-staking.json"
+echo "PASS: actual GUI staking session accepted a stake, wallet knows transaction, and tip stopped advancing"
+echo "In Transactions, check that confirmed stake rewards are displayed as Staked with the net amount."
+echo "Close the isolated GUI normally; do not restart either session."
 read -r -p "After the GUI has closed, press Enter: " _
 wait "$GUI_PID"
 GUI_PID=""
-echo "PASS: scoped actual GUI mining start/stop and wallet credit (operator-observed controls)"
+echo "PASS: scoped actual GUI mining and staking start/stop campaign (operator-observed controls)"
