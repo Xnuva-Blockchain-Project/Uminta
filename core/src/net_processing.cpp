@@ -6091,6 +6091,14 @@ bool PeerManagerImpl::SendMessages(CNode& node)
         return true;
     }
     if (MaybeDiscourageAndDisconnect(node, peer)) return true;
+    if (consensusParams.founding_issuance_limits &&
+        !peer.m_founding_requested_hash.IsNull() &&
+        SteadyClock::now()>=peer.m_founding_request_deadline) {
+        // Bound abandoned request lifetime. Another peer can provide the
+        // next full block; never promote an expired request into work credit.
+        node.fDisconnect=true;
+        return true;
+    }
 
     // Initiate version handshake for outbound connections
     if (!node.IsInboundConn() && !peer.m_outbound_version_message_sent) {
