@@ -241,7 +241,10 @@ std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& nod
     if (!plan) return std::nullopt;
     auto* work_tip=tip;
     while (work_tip->pprev && xnuva::founding::DeclaresStake(work_tip->nVersion)) work_tip=work_tip->pprev;
-    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(*work_tip),plan->public_amount};
+    const auto algorithm=xnuva::consensus_pow::SelectPoWAlgorithm(tip->nHeight+1,node.chainman->GetConsensus());
+    if (!algorithm) return std::nullopt;
+    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(*work_tip),plan->public_amount,
+        *algorithm==PoWAlgorithm::RandomX?"RandomX V2":"Scrypt"};
 }
 
 struct CpuMiningSession::Impl {
