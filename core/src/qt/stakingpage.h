@@ -8,6 +8,7 @@
 #include <future>
 #include <string>
 class QLabel;
+class QCheckBox;
 class QPushButton;
 class WalletModel;
 namespace interfaces { class Node; }
@@ -38,6 +39,8 @@ private:
     int64_t m_last_slot{-1};
     uint64_t m_accepted{0};
     bool m_enabled{false};
+    bool m_protected_session{false};
+    QCheckBox* m_protected_mode;
     QLabel* m_status;
     QLabel* m_selected;
     QLabel* m_blocks;
