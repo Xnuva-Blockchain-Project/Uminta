@@ -4220,8 +4220,12 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
     // These are checks that are independent of context.
 
     if (xnuva::founding::DeclaresStake(block.nVersion)) {
-        if (!xnuva::founding::OperationalRegtestPolicy(consensusParams) ||
-            !xnuva::founding::CheckStoredStakeSignature(block,consensusParams.hashGenesisBlock))
+        if (!xnuva::founding::OperationalRegtestPolicy(consensusParams))
+            return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"bad-stake-framing-signature");
+        const auto signature=xnuva::founding::CheckStoredStakeSignatureStatus(block,consensusParams.hashGenesisBlock);
+        using S=xnuva::founding::StakeSignatureStatus;
+        if (signature==S::LocalError) return state.Error("stake-signature-provider-unavailable");
+        if (signature!=S::Valid)
             return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"bad-stake-framing-signature");
     } else if (!block.stake_signature.empty()) {
         return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"unexpected-stake-signature");
