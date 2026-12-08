@@ -100,6 +100,8 @@ struct Params {
         // No production values assigned; deeper-fork handling remains held.
         int max_branch_steps{0};
         uint64_t max_branch_cache_bytes{0};
+        // Explicit local scratch storage budget; no production default.
+        uint64_t max_branch_scratch_bytes{0};
     };
     std::optional<FoundingAdaptiveParams> founding_adaptive;
     struct FoundingGenesisVector {

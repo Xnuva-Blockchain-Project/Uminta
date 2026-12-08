@@ -129,7 +129,9 @@ std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params
     const auto& genesis=*params.founding_genesis;
     if (genesis.seed.IsNull() || genesis.seed==uint256{regtest::SEED} ||
         genesis.merkle.IsNull() || genesis.proof.IsNull() ||
-        adaptive.max_branch_steps<=0 || adaptive.max_branch_cache_bytes==0) return {};
+        adaptive.max_branch_steps<=0 || adaptive.max_branch_cache_bytes==0 ||
+        adaptive.max_branch_cache_bytes>std::numeric_limits<size_t>::max() ||
+        adaptive.max_branch_scratch_bytes/4<adaptive.max_branch_cache_bytes) return {};
     HybridPolicy policy{{*params.founding_issuance_limits,
         CScript(params.founding_development_script.begin(),params.founding_development_script.end())},
         params.powLimit, adaptive.stake_limit, adaptive.stake_timestamp_mask,

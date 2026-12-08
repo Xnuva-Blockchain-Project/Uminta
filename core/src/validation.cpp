@@ -4707,6 +4707,133 @@ void ChainstateManager::ReportHeadersPresync(int64_t height, int64_t timestamp)
     }
 }
 
+// Deep-fork preparation uses one separate checkpointed native coin database.
+// No active chainstate, wallet, mempool or notification is changed. A slice
+// may defer before reaching its target; a subsequent request can resume.
+// This is an operational resource limit, not a consensus rejection.
+// Public peer activation remains held until scheduling/quotas are qualified.
+static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
+    ChainstateManager& manager, CBlockIndex& target,
+    const xnuva::founding::HybridPolicy& policy, std::stop_token stop)
+    EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    AssertLockHeld(cs_main);
+    const auto& params=manager.GetConsensus();
+    if (!params.founding_adaptive || manager.m_interrupt || stop.stop_requested()) return {};
+    const auto& limits=*params.founding_adaptive;
+    const uint64_t cache_limit=limits.max_branch_cache_bytes;
+    const uint64_t disk_limit=limits.max_branch_scratch_bytes;
+    if (!cache_limit || cache_limit>std::numeric_limits<size_t>::max() ||
+        disk_limit/4<cache_limit || limits.max_branch_steps<=0) return {};
+    try {
+        const fs::path root=manager.m_options.datadir/"uminta-branch-validation-v1";
+        if (fs::is_symlink(fs::symlink_status(root))) return {};
+        fs::create_directories(root);
+        const fs::path path=root/fs::u8path(params.hashGenesisBlock.GetHex());
+        if (fs::is_symlink(fs::symlink_status(path))) return {};
+        fs::create_directories(path);
+        // Include all files, not just the estimated UTXO key range. Reserve
+        // headroom for a write/compaction; LevelDB sizes can change during I/O.
+        const auto space_available=[&]() {
+            uint64_t used=0;
+            for (const auto& entry:fs::recursive_directory_iterator(path)) {
+                const auto status=entry.symlink_status();
+                if (fs::is_symlink(status)) return false;
+                if (fs::is_directory(status)) continue;
+                if (!fs::is_regular_file(status)) return false;
+                const auto bytes=entry.file_size();
+                if (bytes>disk_limit-used) return false;
+                used+=bytes;
+            }
+            return disk_limit-used>=2*cache_limit && CheckDiskSpace(path,2*cache_limit);
+        };
+        if (!space_available()) return {};
+        // A single bounded block checkpoint is one synchronous LevelDB
+        // batch, with no partially published best pointer. Never wipe an
+        // existing scratch DB automatically, or use simulated crash options.
+        auto db=std::make_unique<CCoinsViewDB>(
+            DBParams{.path=path,.cache_bytes=static_cast<size_t>(cache_limit/4),
+                .memory_only=false,.wipe_data=false,.obfuscate=true},
+            CoinsViewOptions{.batch_write_bytes=std::numeric_limits<size_t>::max(),
+                .simulate_crash_ratio=0});
+        if (db->NeedsUpgrade() || !db->GetHeadBlocks().empty()) return {};
+        auto& native=manager.ActiveChainstate().CoinsTip();
+        const auto matches=[&](const CBlockIndex& index) {
+            const auto saved=db->GetIssuanceAt(index.GetBlockHash());
+            const auto authoritative=native.GetIssuanceAt(index.GetBlockHash());
+            return saved && authoritative && *saved==*authoritative &&
+                saved->WellFormed() && saved->hybrid.Tracked() &&
+                saved->height==index.nHeight && saved->block==index.GetBlockHash();
+        };
+        auto tip=db->GetBestBlock();
+        if (tip.IsNull()) {
+            // Genesis has no spendable coins. Start only from an empty DB
+            // and the exact already authenticated native genesis record.
+            if (db->Cursor()->Valid()) return {};
+            const auto& genesis=manager.GetParams().GenesisBlock();
+            const auto record=native.GetIssuanceAt(params.hashGenesisBlock);
+            if (!xnuva::founding::VerifyFoundingGenesisProof(genesis,params) ||
+                !record || !record->WellFormed() || record->height!=0 ||
+                record->block!=params.hashGenesisBlock ||
+                !record->hybrid.Is(xnuva::founding::HybridProof::Genesis)) return {};
+            CCoinsViewCache first(db.get());
+            if (!first.StageIssuance(*record)) return {};
+            first.SetBestBlock(params.hashGenesisBlock);
+            first.Flush();
+            tip=db->GetBestBlock();
+        }
+        auto* cursor=manager.m_blockman.LookupBlockIndex(tip);
+        if (!cursor || !matches(*cursor)) return {};
+        const auto* root_index=cursor->GetAncestor(0);
+        if (!root_index || root_index->GetBlockHash()!=params.hashGenesisBlock) return {};
+        const auto* fork=LastCommonAncestor(cursor,&target);
+        if (!fork) return {};
+        for (int step=0;step<limits.max_branch_steps && cursor!=&target;++step) {
+            if (manager.m_interrupt || stop.stop_requested() || !space_available()) return {};
+            CCoinsViewCache view(db.get());
+            if (cursor!=fork && cursor->nHeight>fork->nHeight &&
+                cursor!=target.GetAncestor(cursor->nHeight)) {
+                CBlock block;
+                CBlockUndo undo;
+                if (!cursor->pprev || !matches(*cursor->pprev) ||
+                    !manager.m_blockman.ReadBlock(block,*cursor) ||
+                    !manager.m_blockman.ReadBlockUndo(undo,*cursor) ||
+                    !xnuva::founding::DisconnectHybridCoins(policy,params,*cursor->pprev,view,
+                        block,undo,xnuva::founding::StoredStakeSignature(block))) return {};
+                cursor=cursor->pprev;
+            } else {
+                auto* next=target.GetAncestor(cursor->nHeight+1);
+                if (!next || next->pprev!=cursor || !next->IsValid(BLOCK_VALID_SCRIPTS)) return {};
+                const auto authoritative=native.GetIssuanceAt(next->GetBlockHash());
+                CBlock block;
+                CBlockUndo stored;
+                BlockValidationState state;
+                if (!authoritative || !authoritative->WellFormed() ||
+                    !manager.m_blockman.ReadBlock(block,*next) ||
+                    !manager.m_blockman.ReadBlockUndo(stored,*next) ||
+                    !CheckBlock(block,state,params) ||
+                    !ContextualCheckBlockHeader(block,state,manager.m_blockman,manager,cursor) ||
+                    !ContextualCheckBlock(block,state,manager,cursor)) return {};
+                const auto undo=xnuva::founding::ConnectHybridCoins(policy,params,*cursor,view,block,
+                    xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(*next,manager));
+                if (!undo || (HashWriter{} << *undo).GetHash()!=(HashWriter{} << stored).GetHash() ||
+                    view.GetIssuanceAt(next->GetBlockHash())!=authoritative) return {};
+                cursor=next;
+            }
+            if (view.GetBestBlock()!=cursor->GetBlockHash() ||
+                view.DynamicMemoryUsage()>cache_limit || !space_available()) return {};
+            view.Flush();
+            if (db->GetBestBlock()!=cursor->GetBlockHash() ||
+                !db->GetHeadBlocks().empty() || !matches(*cursor)) return {};
+        }
+        if (cursor!=&target || !space_available()) return {}; // durable progress, retry
+        return db;
+    } catch (const std::exception& e) {
+        LogError("Uminta branch scratch deferred: %s",e.what());
+        return {};
+    }
+}
+
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
 bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, std::stop_token local_stake_stop)
 {
@@ -4769,19 +4896,25 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         const int MAX_BRANCH_STEPS=adaptive?adaptive->max_branch_steps:8;
         const uint64_t MAX_BRANCH_CACHE=adaptive?adaptive->max_branch_cache_bytes:32*1024*1024;
         const auto* fork=LastCommonAncestor(active,parent);
-        if (!fork || active->nHeight-fork->nHeight>MAX_BRANCH_STEPS ||
-            parent->nHeight-fork->nHeight>MAX_BRANCH_STEPS)
-            return state.Error("stake-branch-reconstruction-bound");
+        if (!fork) return state.Error("founding-branch-common-ancestor-unavailable");
+        const bool deep=active->nHeight-fork->nHeight>MAX_BRANCH_STEPS ||
+            parent->nHeight-fork->nHeight>MAX_BRANCH_STEPS;
+        if (deep && !adaptive) return state.Error("stake-branch-reconstruction-bound");
         if (parent!=active && !fRequested)
             return state.Error("stake-side-branch-request-required");
         if (!CheckBlock(block,state,GetConsensus()) ||
             !ContextualCheckBlockHeader(block,state,m_blockman,*this,parent) ||
             !ContextualCheckBlock(block,state,*this,parent)) return false;
-        CCoinsViewCache precheck(&active_view);
+        std::unique_ptr<CCoinsViewDB> scratch;
+        if (deep) {
+            scratch=AdvanceFoundingScratch(*this,*parent,*policy,local_stake_stop);
+            if (!scratch) return state.Error("founding-deep-branch-slice-deferred");
+        }
+        CCoinsViewCache precheck(scratch?static_cast<CCoinsView*>(scratch.get()):static_cast<CCoinsView*>(&active_view));
         // Never change the active UTXOs, wallet, mempool, or tip during
         // branch authentication. Strict undo on the old branch is followed
         // by full validation (not blind replay) of stored side-branch blocks.
-        for (auto* cursor=active;cursor!=fork;cursor=cursor->pprev) {
+        for (auto* cursor=active;!deep && cursor!=fork;cursor=cursor->pprev) {
             CBlock previous;
             CBlockUndo undo;
             if (!cursor->pprev || !m_blockman.ReadBlock(previous,*cursor) ||
@@ -4794,7 +4927,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
                 return state.Error("stake-branch-cache-bound");
         }
         std::vector<CBlockIndex*> side;
-        for (auto* cursor=parent;cursor!=fork;cursor=cursor->pprev) side.push_back(cursor);
+        for (auto* cursor=parent;!deep && cursor!=fork;cursor=cursor->pprev) side.push_back(cursor);
         for (auto it=side.rbegin();it!=side.rend();++it) {
             auto* cursor=*it;
             CBlock previous;
