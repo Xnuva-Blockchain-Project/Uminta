@@ -65,7 +65,7 @@ bool HybridPolicy::Valid() const
 
 std::optional<HybridPolicy> OperationalRegtestPolicy(const Consensus::Params& params)
 {
-    if (params.founding_adaptive || params.founding_shield ||
+    if (params.founding_adaptive || params.founding_shield || params.founding_genesis ||
         !params.founding_issuance_limits || !params.fPowNoRetargeting ||
         params.hashGenesisBlock!=uint256{regtest::BLOCK_ID}) return {};
     arith_uint256 stake;
@@ -115,7 +115,7 @@ std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params
 {
     if (!params.founding_adaptive) return OperationalRegtestPolicy(params);
     // Never turn an isolated fixture into an adaptive production profile.
-    if (!params.founding_issuance_limits || !params.founding_shield ||
+    if (!params.founding_issuance_limits || !params.founding_genesis || !params.founding_shield ||
         !params.founding_shield->Valid() || params.fPowNoRetargeting ||
         params.fPowAllowMinDifficultyBlocks || params.hashGenesisBlock.IsNull() ||
         params.hashGenesisBlock == uint256{regtest::BLOCK_ID} ||
@@ -124,6 +124,10 @@ std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params
         params.nPowTargetSpacing != TARGET_BLOCK_SECONDS ||
         params.founding_development_script == std::vector<unsigned char>{OP_2}) return {};
     const auto& adaptive = *params.founding_adaptive;
+    const auto& genesis=*params.founding_genesis;
+    if (genesis.seed.IsNull() || genesis.seed==uint256{regtest::SEED} ||
+        genesis.merkle.IsNull() || genesis.proof.IsNull() ||
+        adaptive.max_branch_steps<=0 || adaptive.max_branch_cache_bytes==0) return {};
     HybridPolicy policy{{*params.founding_issuance_limits,
         CScript(params.founding_development_script.begin(),params.founding_development_script.end())},
         params.powLimit, adaptive.stake_limit, adaptive.stake_timestamp_mask,

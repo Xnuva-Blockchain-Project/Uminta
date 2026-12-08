@@ -526,12 +526,16 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             }
         }
 
-        if (xnuva::founding::DeclaresStake(header.nVersion)) {
+        if (pindex->nHeight==0 && GetConsensus().randomx_activation_height!=-1) {
+            // Genesis has its independent RandomX vector, not inherited Scrypt.
+            const auto proof=xnuva::founding::VerifyFoundingGenesisProof(header,GetConsensus());
+            if (!proof || !CheckProofOfWork(*proof,header.nBits,GetConsensus())) return false;
+        } else if (xnuva::founding::DeclaresStake(header.nVersion)) {
             // Index loading cannot reconstruct parent UTXOs. Require an already
             // fully connected stake with durable block/undo and valid signature.
             // Full replay below the chainstate is still a separate release gate.
             CBlock stored;
-            if (!xnuva::founding::OperationalRegtestPolicy(GetConsensus()) || !parent ||
+            if (!xnuva::founding::FoundingHybridPolicy(GetConsensus()) || !parent ||
                 (pindex->nStatus & BLOCK_VALID_MASK)<BLOCK_VALID_SCRIPTS ||
                 !(pindex->nStatus & BLOCK_HAVE_UNDO) || !(pindex->nStatus & BLOCK_HAVE_DATA) ||
                 !ReadBlock(stored,*pindex)) return false;
@@ -1197,7 +1201,7 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
     if (xnuva::founding::DeclaresStake(block.nVersion)) {
         LOCK(cs_main);
         const auto* index=LookupBlockIndex(block_hash);
-        return xnuva::founding::OperationalRegtestPolicy(GetConsensus()).has_value() &&
+        return xnuva::founding::FoundingHybridPolicy(GetConsensus()).has_value() &&
             index && index->pprev && index->nBits==block.nBits &&
             (!expected_hash || *expected_hash==block_hash) &&
             xnuva::founding::CheckStoredStakeSignature(block,GetConsensus().hashGenesisBlock);
@@ -1224,8 +1228,8 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
                     return false;
                 }
                 if (GetConsensus().randomx_activation_height != -1) {
-                    if (!xnuva::founding::VerifyRegtestGenesisProof(block)) return false;
-                    pow_hash = uint256{xnuva::founding::regtest::PROOF};
+                    pow_hash=xnuva::founding::VerifyFoundingGenesisProof(block,GetConsensus());
+                    if (!pow_hash) return false;
                 } else {
                     pow_hash = block.GetPoWHash();
                 }
@@ -1244,8 +1248,8 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
         } else if (GetConsensus().randomx_activation_height == -1) {
             pow_hash = block.GetPoWHash();
         } else if (block_hash == GetConsensus().hashGenesisBlock) {
-            if (!xnuva::founding::VerifyRegtestGenesisProof(block)) return false;
-            pow_hash = uint256{xnuva::founding::regtest::PROOF};
+            pow_hash=xnuva::founding::VerifyFoundingGenesisProof(block,GetConsensus());
+            if (!pow_hash) return false;
         } else {
             // XNUVA_RAW_PARENT_CONTEXT_REPAIR
             // Out-of-order import: the block may not yet be indexed,

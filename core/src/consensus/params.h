@@ -96,8 +96,18 @@ struct Params {
         uint256 stake_limit;
         uint32_t stake_timestamp_mask;
         uint32_t retarget_intervals;
+        // Synchronous branch reconstruction resource bounds, not finality.
+        // No production values assigned; deeper-fork handling remains held.
+        int max_branch_steps{0};
+        uint64_t max_branch_cache_bytes{0};
     };
     std::optional<FoundingAdaptiveParams> founding_adaptive;
+    struct FoundingGenesisVector {
+        uint256 seed, merkle, proof;
+    };
+    // Independently pinned, non-circular RandomX genesis vector.
+    // No production vector is assigned by the held factory.
+    std::optional<FoundingGenesisVector> founding_genesis;
     // Candidate profile for the existing genesis-bound v2/32 wire format.
     // No production values or factory assignment are approved.
     struct FoundingShieldParams {
