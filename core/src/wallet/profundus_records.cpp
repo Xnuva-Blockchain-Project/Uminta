@@ -771,6 +771,48 @@ std::optional<Record> NativeRecord(ChainstateManager& manager,::wallet::CWallet&
     return record;
 }
 }
+std::optional<CMutableTransaction> BuildProtectedPayment(ChainstateManager& manager,
+    ::wallet::CWallet& owner,const std::vector<COutPoint>& points,
+    const CScript& destination,CAmount amount,CAmount fee) noexcept
+{
+    try {
+        LOCK(cs_main);
+        TRY_LOCK(owner.cs_wallet,wallet_lock);
+        if (!wallet_lock || points.empty() || points.size()>tx::MAX_RECORDS ||
+            destination.empty() || destination.IsUnspendable() ||
+            !MoneyRange(amount) || amount==0 || !MoneyRange(fee) ||
+            fee>MAX_MONEY-amount) return {};
+        const auto record=NativeRecord(manager,owner);
+        if (!record) return {};
+        const bool verified=owner.WithEncryptionKey([&](const ::wallet::CKeyingMaterial& master){
+            ::wallet::CKeyingMaterial wrap;
+            return Unwrap(*record,master,wrap).has_value();
+        });
+        if (!verified) return {};
+        const auto change=CScript()<<OP_2<<std::vector<unsigned char>(record->commitment.begin(),record->commitment.end());
+        auto& coins=manager.ActiveChainstate().CoinsTip();
+        CMutableTransaction payment;
+        CAmount total{0};
+        std::set<COutPoint> seen;
+        for (const auto& point:points) {
+            if (point.IsNull() || !seen.insert(point).second) return {};
+            const auto coin=coins.GetCoin(point);
+            if (!coin || coin->IsSpent() || coin->out.scriptPubKey!=change ||
+                !MoneyRange(coin->out.nValue) || coin->out.nValue>MAX_MONEY-total) return {};
+            total+=coin->out.nValue;
+            payment.vin.emplace_back(point);
+        }
+        if (total<amount+fee) return {};
+        payment.vout.emplace_back(amount,destination);
+        if (const auto surplus=total-amount-fee; surplus>0)
+            payment.vout.emplace_back(surplus,change);
+        // Reuse native ownership, maturity, sequence, budget and reservation
+        // checks. Never silently add a dust remainder to the requested fee.
+        const auto preview=NativePreview(manager,owner,CTransaction(payment),*record);
+        if (!preview || preview->fee!=fee) return {};
+        return payment;
+    } catch (...) { return {}; }
+}
 std::optional<wallet_lab::SpendPreview> PreviewSpend(ChainstateManager& manager,
     ::wallet::CWallet& owner,const CTransaction& transaction) noexcept
 {

@@ -19,6 +19,9 @@
 #include <wallet/walletutil.h>
 #ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
 #include <wallet/profundus_records.h>
+#include <chain_identity_security.h>
+#include <addresstype.h>
+#include <script/interpreter.h>
 #include <consensus/founding_hybrid.h>
 #include <consensus/founding_eligibility.h>
 #include <coins.h>
@@ -931,6 +934,92 @@ static ChainstateManager& ProtectedQualificationManager(CWallet& owner)
     return *node->chainman;
 }
 
+// These production endpoints remain unreachable while the mainnet factory
+// and immutable founding identity are held. Qualification RPCs keep their
+// original offline restriction; no fallback to regtest for real receiving.
+static ChainstateManager& ProtectedProductionManager(CWallet& owner)
+{
+    if (!owner.HaveChain()) throw JSONRPCError(RPC_WALLET_ERROR,"Attached local wallet required");
+    auto* node=owner.chain().context();
+    if (!node || !node->chainman) throw JSONRPCError(RPC_MISC_ERROR,"Local chain unavailable");
+    auto& manager=*node->chainman;
+    const auto& params=manager.GetConsensus();
+    const auto& identity=xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY;
+    const auto expected=uint256::FromHex(identity.genesis_hash);
+    if (manager.GetParams().GetChainType()!=ChainType::MAIN ||
+        !identity.production_block_creation_enabled || !expected || expected->IsNull() ||
+        params.hashGenesisBlock!=*expected || !params.founding_adaptive ||
+        !params.founding_shield || !params.founding_shield->Valid() ||
+        !xnuva::founding::FoundingHybridPolicy(params))
+        throw JSONRPCError(RPC_MISC_ERROR,"Production Quantum Shield activation held");
+    LOCK(cs_main);
+    const auto* tip=manager.ActiveChain().Tip();
+    if (manager.m_interrupt || !tip ||
+        !(GetBlockScriptFlags(*tip,manager)&SCRIPT_VERIFY_WITNESS))
+        throw JSONRPCError(RPC_MISC_ERROR,"Protected consensus not ready");
+    return manager;
+}
+static RPCHelpMan getprotectedaddress()
+{
+    return RPCHelpMan{"getprotectedaddress",
+        "Create or recover this wallet's single encrypted protected receiving record. Back up the wallet after creation. Available only under the production founding Shield policy.",
+        {{"create",RPCArg::Type::BOOL,RPCArg::Optional::NO,"Explicitly create a new record; false recovers the existing record"}},
+        RPCResult{RPCResult::Type::STR,"","Network-specific protected receiving address (reused for this record)"},
+        RPCExamples{HelpExampleCli("getprotectedaddress","true")},
+        [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto owner=GetWalletForJSONRPCRequest(request);
+            if (!owner) return UniValue::VNULL;
+            auto& manager=ProtectedProductionManager(*owner);
+            const auto& genesis=manager.GetConsensus().hashGenesisBlock;
+            const auto pair=self.Arg<bool>("create") ?
+                profundus::wallet_native::CreateRecord(*owner,genesis) :
+                profundus::wallet_native::RecoverRecord(*owner,genesis);
+            if (!pair) throw JSONRPCError(RPC_WALLET_ERROR,"Protected record unavailable; unlocked encrypted local descriptor wallet required");
+            const std::vector<unsigned char> commitment(pair->commitment.begin(),pair->commitment.end());
+            const CTxDestination destination=WitnessUnknown{2,commitment};
+            const auto address=EncodeDestination(destination);
+            if (address.empty() || GetScriptForDestination(DecodeDestination(address))!=(CScript()<<OP_2<<commitment))
+                throw JSONRPCError(RPC_INTERNAL_ERROR,"Protected address roundtrip failed");
+            return address;
+        }};
+}
+static RPCHelpMan createprotectedpayment()
+{
+    return RPCHelpMan{"createprotectedpayment",
+        "Construct an unsigned payment from explicitly selected protected outputs, returning any change to the same protected record. Does not sign or broadcast. Preview and approve the exact transaction before signing.",
+        {{"outputs",RPCArg::Type::ARR,RPCArg::Optional::NO,"Distinct protected outpoints",{
+            {"output",RPCArg::Type::OBJ,RPCArg::Optional::OMITTED,"Outpoint",{
+                {"txid",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Transaction ID"},
+                {"vout",RPCArg::Type::NUM,RPCArg::Optional::NO,"Output index"}}}}},
+         {"address",RPCArg::Type::STR,RPCArg::Optional::NO,"Recipient address"},
+         {"amount",RPCArg::Type::AMOUNT,RPCArg::Optional::NO,"Exact recipient amount"},
+         {"fee",RPCArg::Type::AMOUNT,RPCArg::Optional::NO,"Exact total fee"}},
+        RPCResult{RPCResult::Type::STR_HEX,"","Unsigned transaction"},
+        RPCExamples{HelpExampleCli("createprotectedpayment","'[]' address 1 0.001")},
+        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto owner=GetWalletForJSONRPCRequest(request);
+            if (!owner) return UniValue::VNULL;
+            auto& manager=ProtectedProductionManager(*owner);
+            const auto& entries=request.params[0].getValues();
+            if (entries.empty() || entries.size()>profundus::tx::MAX_RECORDS)
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Invalid protected input count");
+            std::vector<COutPoint> points;
+            for (const auto& entry:entries) {
+                const auto txid=Txid::FromUint256(ParseHashV(entry["txid"],"txid"));
+                const auto n=entry["vout"].getInt<int64_t>();
+                if (n<0 || n>std::numeric_limits<uint32_t>::max())
+                    throw JSONRPCError(RPC_INVALID_PARAMETER,"Invalid output index");
+                points.emplace_back(txid,static_cast<uint32_t>(n));
+            }
+            const auto destination=DecodeDestination(request.params[1].get_str());
+            if (!IsValidDestination(destination)) throw JSONRPCError(RPC_INVALID_ADDRESS_OR_KEY,"Invalid recipient address");
+            const auto payment=profundus::wallet_native::BuildProtectedPayment(manager,*owner,points,
+                GetScriptForDestination(destination),AmountFromValue(request.params[2]),AmountFromValue(request.params[3]));
+            if (!payment) throw JSONRPCError(RPC_WALLET_ERROR,"Protected payment construction failed");
+            return EncodeHexTx(CTransaction(*payment));
+        }};
+}
+
 static RPCHelpMan getqualificationprotecteddescriptor()
 {
     return RPCHelpMan{"getqualificationprotecteddescriptor",
@@ -1046,20 +1135,21 @@ static CMutableTransaction DecodeProtectedUnsigned(const JSONRPCRequest& request
     return tx;
 }
 
-static RPCHelpMan previewqualificationprotectedspend()
+static RPCHelpMan ProtectedSpendPreviewRPC(bool production)
 {
-    return RPCHelpMan{"previewqualificationprotectedspend",
-        "Preview an explicit unsigned protected spend from the recovered native record. Offline qualification only.",
+    const std::string method=production?"previewprotectedspend":"previewqualificationprotectedspend";
+    return RPCHelpMan{method,
+        production?"Preview an explicit unsigned protected production spend. No signing or broadcast.":"Preview an explicit unsigned protected spend from the recovered native record. Offline qualification only.",
         {{"hex",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Unsigned transaction"}},
         RPCResult{RPCResult::Type::OBJ,"","Approval data",{
             {RPCResult::Type::STR_HEX,"tip","Authenticated active tip"},
             {RPCResult::Type::STR_HEX,"digest","Exact transaction commitment in byte order"},
             {RPCResult::Type::STR_AMOUNT,"fee","Exact input minus output value"}}},
-        RPCExamples{HelpExampleCli("previewqualificationprotectedspend","hex")},
-        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+        RPCExamples{HelpExampleCli(method,"hex")},
+        [production](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
             auto owner=GetWalletForJSONRPCRequest(request);
             if (!owner) return UniValue::VNULL;
-            auto& manager=ProtectedQualificationManager(*owner);
+            auto& manager=production?ProtectedProductionManager(*owner):ProtectedQualificationManager(*owner);
             const auto preview=profundus::wallet_native::PreviewSpend(manager,*owner,
                 CTransaction(DecodeProtectedUnsigned(request)));
             if (!preview) throw JSONRPCError(RPC_WALLET_ERROR,"Protected spend preview unavailable");
@@ -1071,10 +1161,13 @@ static RPCHelpMan previewqualificationprotectedspend()
         }};
 }
 
-static RPCHelpMan signqualificationprotectedspend()
+static RPCHelpMan previewqualificationprotectedspend() { return ProtectedSpendPreviewRPC(false); }
+static RPCHelpMan previewprotectedspend() { return ProtectedSpendPreviewRPC(true); }
+static RPCHelpMan ProtectedSpendSignRPC(bool production)
 {
-    return RPCHelpMan{"signqualificationprotectedspend",
-        "Approve the exact preview and fee cap, dual-sign all inputs, then test native mempool admission without submitting. Offline qualification only.",
+    const std::string method=production?"signprotectedspend":"signqualificationprotectedspend";
+    return RPCHelpMan{method,
+        production?"Approve the exact preview and fee cap, dual-sign and test native admission without broadcast.":"Approve the exact preview and fee cap, dual-sign all inputs, then test native mempool admission without submitting. Offline qualification only.",
         {{"hex",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Exact unsigned transaction"},
          {"tip",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Preview tip"},
          {"digest",RPCArg::Type::STR_HEX,RPCArg::Optional::NO,"Preview commitment"},
@@ -1082,11 +1175,11 @@ static RPCHelpMan signqualificationprotectedspend()
         RPCResult{RPCResult::Type::OBJ,"","Fully signed candidate",{
             {RPCResult::Type::STR_HEX,"hex","Signed transaction"},
             {RPCResult::Type::STR_HEX,"txid","Transaction identifier"}}},
-        RPCExamples{HelpExampleCli("signqualificationprotectedspend","hex tip digest 0.001")},
-        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+        RPCExamples{HelpExampleCli(method,"hex tip digest 0.001")},
+        [production](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
             auto owner=GetWalletForJSONRPCRequest(request);
             if (!owner) return UniValue::VNULL;
-            auto& manager=ProtectedQualificationManager(*owner);
+            auto& manager=production?ProtectedProductionManager(*owner):ProtectedQualificationManager(*owner);
             const auto tip=ParseHashV(request.params[1],"tip");
             const auto bytes=ParseHexV(request.params[2],"digest");
             profundus::tx::Digest digest{};
@@ -1107,6 +1200,9 @@ static RPCHelpMan signqualificationprotectedspend()
             return result;
         }};
 }
+
+static RPCHelpMan signqualificationprotectedspend() { return ProtectedSpendSignRPC(false); }
+static RPCHelpMan signprotectedspend() { return ProtectedSpendSignRPC(true); }
 
 // The existing GUI/headless lifecycle can call this once per aligned
 // slot. Bound the candidate inventory; never fall back to a classical key
@@ -1272,6 +1368,10 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"wallet", &getbalances},
         {"wallet", &getwalletinfo},
 #ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+        {"wallet", &getprotectedaddress},
+        {"wallet", &createprotectedpayment},
+        {"wallet", &previewprotectedspend},
+        {"wallet", &signprotectedspend},
         {"hidden", &getqualificationprotecteddescriptor},
         {"hidden", &inspectqualificationprotectedoutput},
         {"hidden", &createqualificationprotectedstake},

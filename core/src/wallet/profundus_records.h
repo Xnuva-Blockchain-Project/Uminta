@@ -155,6 +155,13 @@ struct MigrationPreview {
 }
 
 namespace profundus::wallet_native {
+// Build an unsigned payment using explicitly selected authenticated native
+// protected inputs. All surplus returns to the same protected commitment.
+// No signing, broadcast, reservation or automatic selection.
+[[nodiscard]] std::optional<CMutableTransaction> BuildProtectedPayment(
+    ChainstateManager& manager,::wallet::CWallet& owner,
+    const std::vector<COutPoint>& points,const CScript& destination,
+    CAmount amount,CAmount fee) noexcept;
 // Offline candidate only. Explicit transaction preview and approval bind
 // chain, active tip, all input/output data and the fee. No broadcast.
 [[nodiscard]] std::optional<wallet_lab::SpendPreview> PreviewSpend(
