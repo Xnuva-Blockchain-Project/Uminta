@@ -56,6 +56,7 @@
 #include <script/script.h>
 #include <script/sigcache.h>
 #include <signet.h>
+#include <streams.h>
 #include <tinyformat.h>
 #include <txdb.h>
 #include <txmempool.h>
@@ -4697,7 +4698,9 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         const auto policy=xnuva::founding::OperationalRegtestPolicy(GetConsensus());
         auto* parent=m_blockman.LookupBlockIndex(block.hashPrevBlock);
         auto* active=ActiveChain().Tip();
-        if (!policy || !parent || !active || dbp ||
+        // Disk-import positions identify existing storage, not a proof bypass.
+        // Require the same authenticated parent and full proof for reindex.
+        if (!policy || !parent || !active ||
             !parent->IsValid(BLOCK_VALID_SCRIPTS))
             return state.Invalid(BlockValidationResult::BLOCK_INVALID_PREV,"stake-parent-not-authenticated");
         // Isolated candidate only. Limit synchronous branch reconstruction
@@ -5511,6 +5514,18 @@ void ChainstateManager::LoadExternalBlockFile(
     const auto start{SteadyClock::now()};
     const CChainParams& params{GetParams()};
 
+    // Operational hybrid admission needs a fully connected parent UTXO
+    // view. Unlike the ordinary PoW import path, activate as we import.
+    const bool hybrid_import = xnuva::founding::OperationalRegtestPolicy(GetConsensus()).has_value();
+    const auto activate_imported = [this, hybrid_import]() {
+        if (!hybrid_import) return true;
+        if (auto result{ActivateBestChains()}; !result) {
+            if (!m_interrupt) GetNotifications().fatalError(util::ErrorString(result));
+            return false;
+        }
+        return true;
+    };
+
     int nLoaded = 0;
     try {
         BufferedFile blkdat{file_in, 2 * MAX_BLOCK_SERIALIZED_SIZE, MAX_BLOCK_SERIALIZED_SIZE + 8};
@@ -5557,6 +5572,7 @@ void ChainstateManager::LoadExternalBlockFile(
                 blkdat.SkipTo(nRewind);
 
                 std::shared_ptr<CBlock> pblock{}; // needs to remain available after the cs_main lock is released to avoid duplicate reads from disk
+                bool admitted{false};
 
                 {
                     LOCK(cs_main);
@@ -5580,16 +5596,30 @@ void ChainstateManager::LoadExternalBlockFile(
                         nRewind = blkdat.GetPos();
 
                         BlockValidationState state;
-                        if (AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, true)) {
+                        admitted = AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, true);
+                        if (admitted) {
                             nLoaded++;
+                        } else if (hybrid_import) {
+                            LogError("Hybrid import rejected block %s at file offset %u: %s",
+                                     hash.ToString(), nBlockPos, state.ToString());
                         }
                         if (state.IsError()) {
+                            if (hybrid_import && !m_interrupt) {
+                                GetNotifications().fatalError(Untranslated(strprintf("Hybrid block import stopped: %s", state.ToString())));
+                                return;
+                            }
                             break;
                         }
                     } else if (hash != params.GetConsensus().hashGenesisBlock && pindex->nHeight % 1000 == 0) {
                         LogDebug(BCLog::REINDEX, "Block Import: already had block %s at height %d\n", hash.ToString(), pindex->nHeight);
                     }
                 }
+
+                // Activation must occur outside cs_main. An imported stake is
+                // authenticated by AcceptBlock before its index entry exists.
+                // Connect each accepted hybrid block so the next block sees
+                // the correct parent UTXOs and issuance/proof history.
+                if (hybrid_import && (admitted || !pblock) && !activate_imported()) return;
 
                 // Activate the genesis block so normal node progress can continue
                 // During first -reindex, this will only connect Genesis since
@@ -5633,14 +5663,45 @@ void ChainstateManager::LoadExternalBlockFile(
                     while (range.first != range.second) {
                         std::multimap<uint256, FlatFilePos>::iterator it = range.first;
                         std::shared_ptr<CBlock> pblockrecursive = std::make_shared<CBlock>();
-                        if (m_blockman.ReadBlock(*pblockrecursive, it->second, {})) {
-                            const auto& block_hash{pblockrecursive->GetHash()};
+                        bool read_ok{false};
+                        if (hybrid_import) {
+                            // The normal historical reader requires an existing
+                            // stake index entry. A deferred import has none.
+                            // Decode untrusted bytes here; AcceptBlock below
+                            // remains the full authentication boundary.
+                            const auto raw = m_blockman.ReadRawBlock(it->second);
+                            if (raw && raw->size() <= MAX_BLOCK_SERIALIZED_SIZE) {
+                                try {
+                                    SpanReader reader{*raw};
+                                    reader >> TX_WITH_WITNESS(*pblockrecursive);
+                                    read_ok = reader.empty() && pblockrecursive->hashPrevBlock == head;
+                                } catch (const std::exception& e) {
+                                    LogError("Hybrid deferred import decode failed: %s", e.what());
+                                }
+                            }
+                            if (!read_ok) LogError("Hybrid deferred import unreadable at %s", it->second.ToString());
+                        } else {
+                            read_ok = m_blockman.ReadBlock(*pblockrecursive, it->second, {});
+                        }
+                        if (read_ok) {
+                            const auto block_hash{pblockrecursive->GetHash()};
                             LogDebug(BCLog::REINDEX, "%s: Processing out of order child %s of %s", __func__, block_hash.ToString(), head.ToString());
-                            LOCK(cs_main);
-                            BlockValidationState dummy;
-                            if (AcceptBlock(pblockrecursive, dummy, nullptr, true, &it->second, nullptr, true)) {
+                            bool accepted{false};
+                            BlockValidationState state;
+                            {
+                                LOCK(cs_main);
+                                accepted = AcceptBlock(pblockrecursive, state, nullptr, true, &it->second, nullptr, true);
+                            }
+                            if (accepted) {
                                 nLoaded++;
                                 queue.push_back(block_hash);
+                                if (!activate_imported()) return;
+                            } else if (hybrid_import) {
+                                LogError("Hybrid deferred import rejected block %s: %s", block_hash.ToString(), state.ToString());
+                                if (state.IsError() && !m_interrupt) {
+                                    GetNotifications().fatalError(Untranslated(strprintf("Hybrid deferred block import stopped: %s", state.ToString())));
+                                    return;
+                                }
                             }
                         }
                         range.first++;
