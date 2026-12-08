@@ -3009,10 +3009,18 @@ bool Chainstate::FlushStateToDisk(
             {
                 LOG_TIME_MILLIS_WITH_CATEGORY("write block and undo data to disk", BCLog::BENCH);
 
-                // First make sure all block and undo data is flushed to disk.
-                // TODO: Handle return error, or add detailed comment why it is
-                // safe to not return an error upon failure.
-                if (!m_blockman.FlushChainstateBlockFile(m_chain.Height())) {
+                // For the native hybrid candidate, every dirty file (including
+                // an older side-branch undo file) must be durable before the
+                // index or issuance/UTXO checkpoint can reference it.
+                if (xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus())) {
+                    for (const int file : m_blockman.m_dirty_fileinfo) {
+                        // Pruned file entries have no remaining block data.
+                        if (m_blockman.m_blockfile_info[file].nSize == 0) continue;
+                        if (!m_blockman.FlushBlockFile(file, /*fFinalize=*/false, /*finalize_undo=*/false)) {
+                            return FatalError(m_chainman.GetNotifications(), state, _("Unable to persist hybrid block and undo data."));
+                        }
+                    }
+                } else if (!m_blockman.FlushChainstateBlockFile(m_chain.Height())) {
                     LogWarning("%s: Failed to flush block file.\n", __func__);
                 }
             }
@@ -4877,7 +4885,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     // the block files may be pruned, so we can just call this on one
     // chainstate (particularly if we haven't implemented pruning with
     // background validation yet).
-    ActiveChainstate().FlushStateToDisk(state, FlushStateMode::NONE);
+    if (!ActiveChainstate().FlushStateToDisk(state, FlushStateMode::NONE)) return false;
 
     CheckBlockIndex();
 
@@ -4932,6 +4940,20 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         LogError("%s: [background] ActivateBestChain failed (%s)\n", __func__, bg_state.ToString());
         return false;
      }
+
+    // Native hybrid ProcessNewBlock success is a durable checkpoint, not
+    // merely an in-memory tip. Activation queues BlockConnected before the
+    // ChainStateFlushed locator notification. Include authenticated losing
+    // branch records even when activation did not change the active tip.
+    // Do not force a checkpoint for every historical import record here:
+    // the importer has its own activation path and qualification boundary.
+    if (xnuva::founding::OperationalRegtestPolicy(GetConsensus())) {
+        LOCK(cs_main);
+        if (!ActiveChainstate().FlushStateToDisk(state, FlushStateMode::FORCE_SYNC)) {
+            LogError("%s: hybrid acceptance checkpoint failed (%s)", __func__, state.ToString());
+            return false;
+        }
+    }
 
     return true;
 }
