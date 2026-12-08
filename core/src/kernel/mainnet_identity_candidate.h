@@ -17,5 +17,12 @@ inline constexpr std::array<unsigned char,4> MAGIC{0xca,0x01,0x11,0xb8};
 inline constexpr uint16_t RPC_PORT=28341; // already assigned by base params
 inline constexpr uint16_t P2P_PORT=28342; // candidate, not bound
 inline constexpr std::string_view BECH32_HRP="umta"; // candidate
-// No production timestamp, nonce, target, recipient or activation here.
+// Offline engineering candidates; not assigned to a network factory.
+inline constexpr uint32_t GENESIS_TIME=1796745600;
+inline constexpr uint32_t GENESIS_BITS=0x1f03a411; // zero-value offline proof
+inline constexpr uint32_t WORK_LIMIT_BITS=0x1f03a411; // 100 H/s reference floor
+inline constexpr uint32_t INITIAL_WORK_BITS=0x1e7f328b; // measured four-worker host
+inline constexpr uint32_t STAKE_LIMIT_BITS=0x1d0174b7; // 1 UMTA / 16s / 472s reference
+inline constexpr uint32_t INITIAL_STAKE_BITS=STAKE_LIMIT_BITS; // issuance-clamped
+// No production nonce, recipient, final approval or activation here.
 } // namespace xnuva::founding::mainnet_candidate

@@ -57,6 +57,14 @@ int64_t Spacing(bool seen_stake, HybridProof kind)
 
 bool HybridPolicy::Valid() const
 {
+    const auto valid_initial=[](uint32_t bits,const uint256& limit) {
+        const auto target=DeriveTarget(bits,limit);
+        return target && target->GetCompact()==bits;
+    };
+    if (issuance_bounded_stake &&
+        (!initial_work_bits || !initial_stake_bits || fixed_work_target)) return false;
+    if ((initial_work_bits && !valid_initial(initial_work_bits,work_limit)) ||
+        (initial_stake_bits && !valid_initial(initial_stake_bits,stake_limit))) return false;
     return reward.Valid() && !work_limit.IsNull() && !stake_limit.IsNull() &&
         retarget_intervals >= 2 && retarget_intervals <= 1024 &&
         stake_timestamp_mask <= 255 &&
@@ -89,8 +97,10 @@ namespace {
 std::optional<uint32_t> NextLaneBits(const HybridPolicy& policy,
     const ProofLane& lane, const uint256& limit, HybridProof proof, bool seen_stake)
 {
-    const uint32_t initial = UintToArith256(limit).GetCompact();
-    if (!DeriveTarget(initial, limit)) return {};
+    const auto configured=proof==HybridProof::Work?policy.initial_work_bits:policy.initial_stake_bits;
+    const uint32_t initial=configured?configured:UintToArith256(limit).GetCompact();
+    const auto initial_target=DeriveTarget(initial,limit);
+    if (!initial_target || initial_target->GetCompact()!=initial) return {};
     if (lane.count == 0 || (proof==HybridProof::Work && policy.fixed_work_target)) return initial;
     const auto prior = DeriveTarget(lane.last_bits, limit);
     if (!prior || prior->GetCompact() != lane.last_bits) return {};
@@ -135,7 +145,7 @@ std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params
     HybridPolicy policy{{*params.founding_issuance_limits,
         CScript(params.founding_development_script.begin(),params.founding_development_script.end())},
         params.powLimit, adaptive.stake_limit, adaptive.stake_timestamp_mask,
-        adaptive.retarget_intervals, false, true};
+        adaptive.retarget_intervals, false, true, adaptive.initial_work_bits, adaptive.initial_stake_bits};
     return policy.Valid() ? std::optional<HybridPolicy>{policy} : std::nullopt;
 }
 

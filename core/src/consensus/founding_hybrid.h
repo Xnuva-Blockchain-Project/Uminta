@@ -13,6 +13,7 @@ struct HybridPolicy {
     uint32_t retarget_intervals{16};
     bool fixed_work_target{false}; // explicit isolated native regtest profile only
     bool issuance_bounded_stake{false}; // adaptive production only; never alter fixture targets
+    uint32_t initial_work_bits{0}, initial_stake_bits{0}; // zero only for existing fixtures
     bool Valid() const;
 };
 struct HybridCandidate {

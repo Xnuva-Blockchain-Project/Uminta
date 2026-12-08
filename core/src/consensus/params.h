@@ -102,6 +102,8 @@ struct Params {
         uint64_t max_branch_cache_bytes{0};
         // Explicit local scratch storage budget; no production default.
         uint64_t max_branch_scratch_bytes{0};
+        // First lane targets are independent of their easiest retarget limits.
+        uint32_t initial_work_bits{0}, initial_stake_bits{0};
     };
     std::optional<FoundingAdaptiveParams> founding_adaptive;
     struct FoundingGenesisVector {

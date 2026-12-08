@@ -54,7 +54,7 @@ static void CheckIssuanceBoundedStake()
     work.SetCompact(0x1e7f328b);
     stake.SetCompact(0x1d00ffff);
     HybridPolicy policy{{PRODUCTION_ISSUANCE_LIMITS,CScript()<<OP_TRUE},
-        ArithToUint256(work),ArithToUint256(stake),15,16,false,true};
+        ArithToUint256(work),ArithToUint256(stake),15,16,false,true,0x1e7f328b,0x1d00ffff};
     IssuanceRecord genesis{uint256{1},uint256{},0,{}};
     genesis.hybrid=GenesisProofHistory(genesis.block);
     Require(NextHybridBits(policy,genesis,HybridProof::Stake)==0x1d00ffff,
@@ -84,6 +84,19 @@ static void CheckIssuanceBoundedStake()
     parent.issued.mining=MAX_LIFETIME_ATOMS;
     Require(!NextHybridBits(policy,parent,HybridProof::Stake),
         "reject issuance beyond branch allowance");
+    arith_uint256 easier;
+    easier.SetCompact(0x1f03a411);
+    policy.work_limit=ArithToUint256(easier);
+    Require(NextHybridBits(policy,genesis,HybridProof::Work)==0x1e7f328b,
+        "first work target independent of easiest limit");
+    CBlockIndex genesis_index;
+    genesis_index.nHeight=0;
+    Require(NextHeaderWorkBits(policy,genesis_index)==0x1e7f328b,
+        "header and issuance first work target agree");
+    policy.initial_work_bits=0x207fffff;
+    Require(!policy.Valid(),"reject initial work target above limit");
+    policy.initial_work_bits=0;
+    Require(!policy.Valid(),"reject missing adaptive initial target");
     std::cout<<"PASS: production issuance-bounded stake target arithmetic and history\\n";
 }
 
