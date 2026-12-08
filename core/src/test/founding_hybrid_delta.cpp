@@ -47,8 +47,52 @@ static CTransactionRef Coinbase(int height, CAmount pub, const CScript& script,
     if (dev) tx.vout.emplace_back(dev, developer);
     return MakeTransactionRef(std::move(tx));
 }
+// Focused arithmetic/history regression only. No mining, database or key work.
+static void CheckIssuanceBoundedStake()
+{
+    arith_uint256 work,stake;
+    work.SetCompact(0x1e7f328b);
+    stake.SetCompact(0x1d00ffff);
+    HybridPolicy policy{{PRODUCTION_ISSUANCE_LIMITS,CScript()<<OP_TRUE},
+        ArithToUint256(work),ArithToUint256(stake),15,16,false,true};
+    IssuanceRecord genesis{uint256{1},uint256{},0,{}};
+    genesis.hybrid=GenesisProofHistory(genesis.block);
+    Require(NextHybridBits(policy,genesis,HybridProof::Stake)==0x1d00ffff,
+        "zero issuance uses minimum weight guard");
+    IssuanceRecord parent{uint256{2},uint256{1},512,{500*COIN,0,0,0,0}};
+    parent.hybrid.proof=static_cast<uint8_t>(HybridProof::Work);
+    parent.hybrid.work={512,parent.block,100000,99820,0x1e7f328b};
+    parent.hybrid.proven_work=uint256{3};
+    Require(parent.WellFormed() && ValidIssued(parent.issued,policy.reward.limits,parent.height),
+        "bounded target fixture parent");
+    const auto bounded=NextHybridBits(policy,parent,HybridProof::Stake);
+    Require(bounded && *bounded!=0x1d00ffff,"first stake is supply bounded");
+    arith_uint256 decoded;
+    decoded.SetCompact(*bounded);
+    Require(decoded<=~arith_uint256{0}/arith_uint256{500*COIN},
+        "no eligible principal can overflow at bounded target");
+    const auto work_before=NextHybridBits(policy,parent,HybridProof::Work);
+    policy.issuance_bounded_stake=false;
+    Require(NextHybridBits(policy,parent,HybridProof::Stake)==0x1d00ffff &&
+        NextHybridBits(policy,parent,HybridProof::Work)==work_before,
+        "fixture stake and work lane unchanged");
+    policy.issuance_bounded_stake=true;
+    parent.hybrid.work.count=511;
+    parent.hybrid.stake={1,uint256{4},99000,0,0x1d00ffff};
+    Require(NextHybridBits(policy,parent,HybridProof::Stake)==bounded,
+        "one-sample historical target also clamped");
+    parent.issued.mining=MAX_LIFETIME_ATOMS;
+    Require(!NextHybridBits(policy,parent,HybridProof::Stake),
+        "reject issuance beyond branch allowance");
+    std::cout<<"PASS: production issuance-bounded stake target arithmetic and history\\n";
+}
+
 int main(int argc, char** argv) {
     try {
+        if (argc==2 && std::string_view{argv[1]}=="--issuance-bounded-stake-only") {
+            CheckIssuanceBoundedStake();
+            return 0;
+        }
         Require(argc==2 || (argc==3 && std::string_view{argv[2]}=="--protected-stake-only"),
             "supply a fresh isolated database path [--protected-stake-only]");
         const bool protected_only=argc==3;

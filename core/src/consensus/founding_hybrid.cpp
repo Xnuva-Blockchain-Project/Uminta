@@ -135,7 +135,7 @@ std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params
     HybridPolicy policy{{*params.founding_issuance_limits,
         CScript(params.founding_development_script.begin(),params.founding_development_script.end())},
         params.powLimit, adaptive.stake_limit, adaptive.stake_timestamp_mask,
-        adaptive.retarget_intervals, false};
+        adaptive.retarget_intervals, false, true};
     return policy.Valid() ? std::optional<HybridPolicy>{policy} : std::nullopt;
 }
 
@@ -146,7 +146,30 @@ std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,
         (proof != HybridProof::Work && proof != HybridProof::Stake)) return {};
     const auto& lane = proof == HybridProof::Work ? parent.hybrid.work : parent.hybrid.stake;
     const auto& limit = proof == HybridProof::Work ? policy.work_limit : policy.stake_limit;
-    return NextLaneBits(policy, lane, limit, proof, parent.hybrid.stake.count != 0);
+    const auto bits=NextLaneBits(policy, lane, limit, proof, parent.hybrid.stake.count != 0);
+    if (!bits || proof!=HybridProof::Stake || !policy.issuance_bounded_stake) return bits;
+    // Authenticated branch issuance is a conservative upper bound on every
+    // eligible principal. It includes non-stakable issuance too; neither fees
+    // nor transfers create new coins. Never use local wallet balances or a
+    // current UTXO scan to determine a consensus target.
+    if (!ValidIssued(parent.issued,policy.reward.limits,parent.height)) return {};
+    Atoms issued=0;
+    for (const auto value:{parent.issued.mining,parent.issued.staking,
+            parent.issued.development,parent.issued.migration,parent.issued.restitution}) {
+        const auto sum=xnuva::amount::CheckedAdd(issued,value,MAX_LIFETIME_ATOMS);
+        if (!sum) return {};
+        issued=*sum;
+    }
+    const Wide max=(Wide{1}<<256)-1;
+    const Wide safe=max/std::max(issued,MINIMUM_STAKE_ATOMS);
+    const auto candidate=DeriveTarget(*bits,limit);
+    if (!candidate) return {};
+    // Clamp every path including zero/one prior stake samples. Historical
+    // targets are decoded against the immutable limit, not today's cap.
+    const Wide nominal=WideTarget(ArithToUint256(*candidate));
+    const auto bounded=Compact(std::min(nominal,safe));
+    if (!DeriveTarget(bounded,limit)) return {};
+    return bounded;
 }
 
 std::optional<uint32_t> NextHeaderWorkBits(const HybridPolicy& policy, const CBlockIndex& parent)

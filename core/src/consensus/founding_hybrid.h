@@ -12,6 +12,7 @@ struct HybridPolicy {
     // Candidate smoothing window, not an approved production constant.
     uint32_t retarget_intervals{16};
     bool fixed_work_target{false}; // explicit isolated native regtest profile only
+    bool issuance_bounded_stake{false}; // adaptive production only; never alter fixture targets
     bool Valid() const;
 };
 struct HybridCandidate {
