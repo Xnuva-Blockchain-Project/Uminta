@@ -153,6 +153,8 @@ bool StakingPage::ready() const
 void StakingPage::start()
 {
     if (m_enabled || m_pending.valid() || !xnuva::gui::stakingEnabled() || !ready()) return;
+    m_wallet_guard=m_wallet()->wallet().localStakingGuard();
+    if (!m_wallet_guard || !m_wallet_guard()) return;
     m_session_wallet=m_wallet()->wallet().getWalletName();
     m_protected_session=m_protected_mode->isChecked() && m_wallet()->wallet().hasProtectedRecord();
     m_cancel=std::stop_source{};
@@ -196,7 +198,7 @@ void StakingPage::refresh() try
     auto* model=m_node.context() && !m_node.shutdownRequested()?m_wallet():nullptr;
     m_selected->setText(model?(m_display_name?m_display_name(model):model->getDisplayName()):tr("No wallet loaded"));
     const bool available=ready();
-    if (m_enabled && (!available || !model || model->wallet().getWalletName()!=m_session_wallet)) requestStop();
+    if (m_enabled && (!available || !model || !m_wallet_guard || !m_wallet_guard() || model->wallet().getWalletName()!=m_session_wallet)) requestStop();
     if (m_pending.valid() && m_pending.wait_for(0s)==std::future_status::ready) {
         Attempt result=m_pending.get();
         if (result.eligible_count && result.eligible_amount) {
@@ -220,7 +222,7 @@ void StakingPage::refresh() try
             // authorise the next stage while the same wallet is unlocked.
             auto* node=&m_node;
             m_status->setText(tr("Submitting stake"));
-            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),block=std::move(result.block),parent=std::move(result.parent),hash=std::move(result.message)]{
+            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),wallet_guard=m_wallet_guard,block=std::move(result.block),parent=std::move(result.parent),hash=std::move(result.message)]{
                 Attempt out; out.submitted=true;
                 try {
                     if (!parent.empty() && node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str()!=parent) {
@@ -231,7 +233,7 @@ void StakingPage::refresh() try
                     }
                     // Cancellation now reaches native validation, including
                     // its post-proof, pre-index-admission boundary.
-                    out.accepted=node->submitLocalQualificationStake(block,stop);
+                    out.accepted=node->submitLocalQualificationStake(block,stop,wallet_guard);
                     if (out.accepted) {
                         // Keep acceptance independent of optional display accounting.
                         try {

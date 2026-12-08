@@ -369,10 +369,10 @@ public:
         const auto policy=xnuva::founding::OperationalRegtestPolicy(m_context->chainman->GetConsensus());
         return policy ? policy->stake_timestamp_mask+1 : 0;
     }
-    bool submitLocalQualificationStake(const std::string& hex, std::stop_token stop) override
+    bool submitLocalQualificationStake(const std::string& hex, std::stop_token stop, const std::function<bool()>& wallet_guard) override
     {
         if (!stop.stop_possible() || stop.stop_requested() || !localStakingSlotSeconds()) return false;
-        return node::SubmitFoundingStake(*m_context,hex,stop);
+        return node::SubmitFoundingStake(*m_context,hex,stop,wallet_guard);
     }
     std::vector<std::string> listRpcCommands() override { return ::tableRPC.listCommands(); }
     std::optional<Coin> getUnspentOutput(const COutPoint& output) override

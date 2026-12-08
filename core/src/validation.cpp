@@ -4862,12 +4862,13 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
 }
 
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
-bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, std::stop_token local_stake_stop)
+bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, std::stop_token local_stake_stop, const std::function<bool()>& local_admission)
 {
     const CBlock& block = *pblock;
 
     if (fNewBlock) *fNewBlock = false;
     AssertLockHeld(cs_main);
+    if (local_admission && !local_admission()) return state.Error("local-producer-admission-revoked");
 
     // A cancellable local stake must extend the current active tip, must be
     // new, and cannot use the peer/import side-branch admission path.
@@ -4995,8 +4996,8 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         // before any stake index entry or block data is published. Once
         // admitted, complete the atomic validation path; do not invalidate
         // a valid block merely because a local operator stopped staking.
-        if (m_interrupt || local_stake_stop.stop_requested())
-            return state.Error("local-stake-cancelled-before-admission");
+        if (m_interrupt || local_stake_stop.stop_requested() || (local_admission && !local_admission()))
+            return state.Error("local-producer-cancelled-before-admission");
         // New stakes cannot use header-only admission. Work still uses
         // normal header admission, including duplicate and anti-DoS checks.
         if (stake && !known) {
@@ -5006,6 +5007,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
             accepted_header=AcceptBlockHeader(block,state,&pindex,min_pow_checked);
         }
     } else {
+        if (local_admission && !local_admission()) return state.Error("local-producer-cancelled-before-admission");
         accepted_header=AcceptBlockHeader(block,state,&pindex,min_pow_checked);
     }
     CheckBlockIndex();
@@ -5110,7 +5112,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     return true;
 }
 
-bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block, std::stop_token local_stake_stop)
+bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block, std::stop_token local_stake_stop, const std::function<bool()>& local_admission)
 {
     AssertLockNotHeld(cs_main);
 
@@ -5122,7 +5124,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         // CheckBlock() does not support multi-threaded block validation because CBlock::fChecked can cause data race.
         // Therefore, the following critical section must include the CheckBlock() call as well.
         LOCK(cs_main);
-        if (m_interrupt || local_stake_stop.stop_requested()) return false;
+        if (m_interrupt || local_stake_stop.stop_requested() || (local_admission && !local_admission())) return false;
 
         // Skipping AcceptBlock() for CheckBlock() failures means that we will never mark a block as invalid if
         // CheckBlock() fails.  This is protective against consensus failure if there are any unknown forms of block
@@ -5132,7 +5134,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         bool ret = CheckBlock(*block, state, GetConsensus());
         if (ret) {
             // Store to disk
-            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked, local_stake_stop);
+            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked, local_stake_stop, local_admission);
         }
         if (!ret) {
             if (m_options.signals) {

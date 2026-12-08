@@ -1463,6 +1463,12 @@ static bool HeadlessWalletReady(NodeContext& node,const std::string& name,bool p
     }
     return false;
 }
+static std::function<bool()> HeadlessWalletGuard(NodeContext& node,const std::string& name)
+{
+    if (node.wallet_loader) for (auto& wallet:node.wallet_loader->getWallets())
+        if (wallet->getWalletName()==name) return wallet->localStakingGuard();
+    return {};
+}
 static std::string HeadlessWalletURI(const std::string& name)
 {
     constexpr char digits[]="0123456789ABCDEF";
@@ -1485,7 +1491,7 @@ static UniValue HeadlessStakeRPC(NodeContext& node,const std::string& method,
     return tableRPC.execute(req);
 }
 static void RunHeadlessStaking(NodeContext& node,std::stop_token stop,
-    std::string wallet,bool protected_mode)
+    std::string wallet,bool protected_mode,std::function<bool()> wallet_guard)
 {
     struct RunningReset {
         NodeContext& node;
@@ -1497,7 +1503,7 @@ static void RunHeadlessStaking(NodeContext& node,std::stop_token stop,
         while (!stop.stop_requested() && !node.headless_staking_shutdown.load() &&
             node.exit_status.load()==EXIT_SUCCESS && IsRPCRunning()) {
             const auto policy=node::ProductionStakingPolicy(node);
-            if (!policy || !HeadlessWalletReady(node,wallet,protected_mode)) break;
+            if (!policy || !wallet_guard || !wallet_guard() || !HeadlessWalletReady(node,wallet,protected_mode)) break;
             const int64_t slot=GetTime()/(policy->stake_timestamp_mask+1);
             if (slot!=last_slot) {
                 last_slot=slot;
@@ -1522,7 +1528,7 @@ static void RunHeadlessStaking(NodeContext& node,std::stop_token stop,
                     }
                     if (!candidate.isNull() && !stop.stop_requested() &&
                         HeadlessWalletReady(node,wallet,protected_mode) &&
-                        node::SubmitFoundingStake(node,candidate["hex"].get_str(),stop))
+                        node::SubmitFoundingStake(node,candidate["hex"].get_str(),stop,wallet_guard))
                         ++node.headless_staking_accepted;
                 } catch (const UniValue& error) {
                     // No eligible kernel is ordinary waiting; other errors stop
@@ -1551,12 +1557,14 @@ static RPCHelpMan startproductionstaking()
             if (node.headless_staking_shutdown.load() || node.headless_staking_running.load() ||
                 !node::ProductionStakingPolicy(node) || !HeadlessWalletReady(node,wallet,protected_mode))
                 throw JSONRPCError(RPC_MISC_ERROR,"Production staking not ready or session already running");
+            auto wallet_guard=HeadlessWalletGuard(node,wallet);
+            if (!wallet_guard || !wallet_guard()) throw JSONRPCError(RPC_WALLET_ERROR,"Wallet admission capability unavailable");
             if (node.headless_staking_thread.joinable()) node.headless_staking_thread.join();
             node.headless_staking_accepted.store(0);
             node.headless_staking_running.store(true);
             try {
-                node.headless_staking_thread=std::jthread([&node,wallet,protected_mode](std::stop_token stop){
-                    RunHeadlessStaking(node,stop,wallet,protected_mode);
+                node.headless_staking_thread=std::jthread([&node,wallet,protected_mode,wallet_guard=std::move(wallet_guard)](std::stop_token stop){
+                    RunHeadlessStaking(node,stop,wallet,protected_mode,wallet_guard);
                 });
             } catch (...) {
                 node.headless_staking_running.store(false);

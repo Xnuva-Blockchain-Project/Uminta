@@ -169,6 +169,7 @@ bool RemoveWallet(WalletContext& context, const std::shared_ptr<CWallet>& wallet
 
     interfaces::Chain& chain = wallet->chain();
     std::string name = wallet->GetName();
+    wallet->RevokeLocalStakingForUnload();
     WITH_LOCK(wallet->cs_wallet, wallet->WriteBestBlock());
 
     // Unregister with the validation interface which also drops shared pointers.
@@ -3418,6 +3419,21 @@ bool CWallet::IsLocked() const
     return vMasterKey.empty();
 }
 
+std::function<bool()> CWallet::LocalStakingGuard()
+{
+    LOCK(cs_wallet);
+    if (m_local_staking_unloaded || IsLocked() || IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS))
+        return {};
+    if (!m_local_staking_epoch->load()) m_local_staking_epoch=std::make_shared<std::atomic_bool>(true);
+    return [epoch=m_local_staking_epoch] { return epoch->load(); };
+}
+void CWallet::RevokeLocalStakingForUnload()
+{
+    LOCK(cs_wallet);
+    m_local_staking_unloaded=true;
+    m_local_staking_epoch->store(false);
+}
+
 bool CWallet::Lock()
 {
     if (!HasEncryptionKeys())
@@ -3425,6 +3441,7 @@ bool CWallet::Lock()
 
     {
         LOCK2(m_relock_mutex, cs_wallet);
+        m_local_staking_epoch->store(false);
         if (!vMasterKey.empty()) {
             memory_cleanse(vMasterKey.data(), vMasterKey.size() * sizeof(decltype(vMasterKey)::value_type));
             vMasterKey.clear();

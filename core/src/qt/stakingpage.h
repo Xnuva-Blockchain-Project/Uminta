@@ -47,6 +47,7 @@ private:
     std::function<QString(WalletModel*)> m_display_name;
     std::future<Attempt> m_pending;
     std::stop_source m_cancel;
+    std::function<bool()> m_wallet_guard;
     std::string m_session_wallet;
     int64_t m_last_slot{-1};
     uint64_t m_accepted{0};

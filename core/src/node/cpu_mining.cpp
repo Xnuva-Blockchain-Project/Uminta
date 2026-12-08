@@ -230,7 +230,11 @@ public:
         const auto id=block.GetHash();
         // The mandatory developer output is not a miner wallet reward.
         const CAmount coinbase_value=block.vtx.at(0)->vout.at(0).nValue;
-        if (!chain.ProcessNewBlock(std::make_shared<const CBlock>(std::move(block)),true,true,nullptr))
+        const auto admission_guard=[this,stop] {
+            return !stop.stop_requested() && context.exit_status.load()==EXIT_SUCCESS &&
+                !(context.shutdown_signal && *context.shutdown_signal);
+        };
+        if (!chain.ProcessNewBlock(std::make_shared<const CBlock>(std::move(block)),true,true,nullptr,{},admission_guard))
             return Submission::rejected;
         LOCK(cs_main);
         auto* tip=chain.ActiveChain().Tip();

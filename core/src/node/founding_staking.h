@@ -48,11 +48,12 @@ inline std::optional<xnuva::founding::HybridPolicy> ProductionStakingPolicy(Node
 }
 // Shared local submission path. The producer stop token remains effective
 // through native admission; a settled block is never retroactively invalidated.
-inline bool SubmitFoundingStake(NodeContext& node,const std::string& hex,std::stop_token stop)
+inline bool SubmitFoundingStake(NodeContext& node,const std::string& hex,std::stop_token stop,
+    const std::function<bool()>& wallet_guard)
 {
     if (!node.chainman || node.exit_status.load()!=EXIT_SUCCESS ||
         (node.shutdown_signal && *node.shutdown_signal) ||
-        !stop.stop_possible() || stop.stop_requested()) return false;
+        !stop.stop_possible() || stop.stop_requested() || !wallet_guard || !wallet_guard()) return false;
     std::unique_lock admission(node.local_stake_submission_mutex,std::try_to_lock);
     if (!admission) return false;
     auto& chain=*node.chainman;
@@ -70,7 +71,11 @@ inline bool SubmitFoundingStake(NodeContext& node,const std::string& hex,std::st
         if (!tip || tip->GetBlockHash()!=block->hashPrevBlock) return false;
         chain.UpdateUncommittedBlockStructures(*block,tip);
     }
-    if (!chain.ProcessNewBlock(block,true,true,nullptr,stop)) return false;
+    const auto admission_guard=[&node,&wallet_guard] {
+        return node.exit_status.load()==EXIT_SUCCESS &&
+            !(node.shutdown_signal && *node.shutdown_signal) && wallet_guard();
+    };
+    if (!chain.ProcessNewBlock(block,true,true,nullptr,stop,admission_guard)) return false;
     LOCK(cs_main);
     const auto* accepted=chain.m_blockman.LookupBlockIndex(id);
     return accepted && chain.ActiveChain().Contains(accepted);

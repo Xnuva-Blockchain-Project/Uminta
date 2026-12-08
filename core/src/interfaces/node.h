@@ -207,7 +207,7 @@ public:
     //! cancellation-capable admission protocol.
     virtual uint32_t localStakingSlotSeconds() { return 0; }
     //! Local-only cancellable qualification stake admission; remote nodes fail closed.
-    virtual bool submitLocalQualificationStake(const std::string&, std::stop_token) { return false; }
+    virtual bool submitLocalQualificationStake(const std::string&, std::stop_token, const std::function<bool()>&) { return false; }
 
     //! List rpc commands.
     virtual std::vector<std::string> listRpcCommands() = 0;
