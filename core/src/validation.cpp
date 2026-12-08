@@ -4728,17 +4728,40 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     CBlockIndex *&pindex = ppindex ? *ppindex : pindexDummy;
 
     bool accepted_header=false;
-    std::optional<CBlockUndo> verified_stake_undo;
+    std::optional<CBlockUndo> verified_branch_undo;
     std::vector<xnuva::founding::IssuanceRecord> verified_branch_records;
-    if (xnuva::founding::DeclaresStake(block.nVersion) && !m_blockman.LookupBlockIndex(block.GetHash())) {
+    const bool stake=xnuva::founding::DeclaresStake(block.nVersion);
+    const auto* known=m_blockman.LookupBlockIndex(block.GetHash());
+    // In the adaptive profile authenticate work blocks as well as stakes
+    // before publishing their branch record. A losing work parent otherwise
+    // stalls the sequential full-block protocol. Preserve isolated work admission.
+    const bool adaptive_full_block=GetConsensus().founding_adaptive &&
+        block.GetHash()!=GetConsensus().hashGenesisBlock &&
+        (!known || !(known->nStatus & BLOCK_HAVE_DATA));
+    if ((stake && !known) || adaptive_full_block) {
+        if (known && (known->nStatus & BLOCK_FAILED_VALID))
+            return state.Invalid(BlockValidationResult::BLOCK_CACHED_INVALID,"duplicate-invalid");
+        if (!stake && !min_pow_checked)
+            return state.Invalid(BlockValidationResult::BLOCK_HEADER_LOW_WORK,"too-little-chainwork");
         const auto policy=xnuva::founding::FoundingHybridPolicy(GetConsensus());
         auto* parent=m_blockman.LookupBlockIndex(block.hashPrevBlock);
         auto* active=ActiveChain().Tip();
         // Disk-import positions identify existing storage, not a proof bypass.
         // Require the same authenticated parent and full proof for reindex.
-        if (!policy || !parent || !active ||
-            !parent->IsValid(BLOCK_VALID_SCRIPTS))
-            return state.Invalid(BlockValidationResult::BLOCK_INVALID_PREV,"stake-parent-not-authenticated");
+        if (!policy || !parent || !active)
+            return state.Error("founding-parent-or-policy-unavailable");
+        const bool genesis_parent=parent->nHeight==0 &&
+            parent->GetBlockHash()==GetConsensus().hashGenesisBlock &&
+            parent->IsValid(BLOCK_VALID_TRANSACTIONS);
+        if (!parent->IsValid(BLOCK_VALID_SCRIPTS) && !genesis_parent)
+            return state.Error("founding-parent-not-authenticated");
+        auto& active_view=ActiveChainstate().CoinsTip();
+        const auto parent_record=active_view.GetIssuanceAt(parent->GetBlockHash());
+        if (!parent_record || !parent_record->WellFormed() ||
+            !parent_record->hybrid.Tracked() ||
+            parent_record->height!=parent->nHeight ||
+            parent_record->block!=parent->GetBlockHash())
+            return state.Error("founding-parent-record-unavailable");
         // Explicit adaptive operational bounds; do not silently reuse the
         // isolated fixture limits. Exceeding them defers, never invalidates.
         // A deeper-branch synchronization strategy is still a release blocker.
@@ -4754,7 +4777,6 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         if (!CheckBlock(block,state,GetConsensus()) ||
             !ContextualCheckBlockHeader(block,state,m_blockman,*this,parent) ||
             !ContextualCheckBlock(block,state,*this,parent)) return false;
-        auto& active_view=ActiveChainstate().CoinsTip();
         CCoinsViewCache precheck(&active_view);
         // Never change the active UTXOs, wallet, mempool, or tip during
         // branch authentication. Strict undo on the old branch is followed
@@ -4795,17 +4817,17 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         CBlockIndex candidate(block);
         candidate.pprev=parent;
         candidate.nHeight=parent->nHeight+1;
-        verified_stake_undo=xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
+        verified_branch_undo=xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
             xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this));
         // This adapter cannot yet distinguish every provider/local failure
         // from a bad proof. Do not permanently invalidate or punish a peer.
-        if (!verified_stake_undo)
-            return state.Error("stake-full-proof-rejected-or-deferred");
+        if (!verified_branch_undo)
+            return state.Error("founding-full-proof-rejected-or-deferred");
         const auto record=precheck.GetIssuanceAt(block.GetHash());
         if (!record || precheck.DynamicMemoryUsage()>MAX_BRANCH_CACHE)
             return state.Error("stake-branch-record-or-cache-bound");
         verified_branch_records.push_back(*record);
-        // Refuse unrequested low-work stakes before inserting an index entry.
+        // Refuse unrequested low-work branches before inserting an index entry.
         if (!fRequested && (parent->nChainWork<MinimumChainWork() ||
             parent->nChainWork<active->nChainWork))
             return state.Error("stake-insufficient-requested-work");
@@ -4815,8 +4837,14 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         // a valid block merely because a local operator stopped staking.
         if (m_interrupt || local_stake_stop.stop_requested())
             return state.Error("local-stake-cancelled-before-admission");
-        pindex=m_blockman.AddToBlockIndex(block,m_best_header);
-        accepted_header=true;
+        // New stakes cannot use header-only admission. Work still uses
+        // normal header admission, including duplicate and anti-DoS checks.
+        if (stake && !known) {
+            pindex=m_blockman.AddToBlockIndex(block,m_best_header);
+            accepted_header=true;
+        } else {
+            accepted_header=AcceptBlockHeader(block,state,&pindex,min_pow_checked);
+        }
     } else {
         accepted_header=AcceptBlockHeader(block,state,&pindex,min_pow_checked);
     }
@@ -4872,7 +4900,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
 
     // Header is valid/has work, merkle tree and segwit merkle tree are good...RELAY NOW
     // (but if it does not build on our best tip, let the SendMessages loop relay it)
-    if (!xnuva::founding::DeclaresStake(block.nVersion) && !IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
+    if (!GetConsensus().founding_adaptive && !xnuva::founding::DeclaresStake(block.nVersion) && !IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
         m_options.signals->NewPoWValidBlock(pindex, pblock);
     }
 
@@ -4891,15 +4919,15 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
             }
         }
         ReceivedBlockTransactions(block, pindex, blockPos);
-        if (verified_stake_undo) {
-            // Even a losing authenticated stake needs its own durable undo
+        if (verified_branch_undo) {
+            // Even a losing authenticated branch needs its own durable undo
             // and script-valid status before the normal index flush. Publish
             // only immutable branch records, never the disposable UTXO view.
-            if (!m_blockman.WriteBlockUndo(*verified_stake_undo,state,*pindex))
-                return FatalError(GetNotifications(),state,_("Unable to persist authenticated stake undo."));
+            if (!m_blockman.WriteBlockUndo(*verified_branch_undo,state,*pindex))
+                return FatalError(GetNotifications(),state,_("Unable to persist authenticated branch undo."));
             for (const auto& record:verified_branch_records) {
                 if (!ActiveChainstate().CoinsTip().StageIssuance(record))
-                    return FatalError(GetNotifications(),state,_("Conflicting authenticated stake branch record."));
+                    return FatalError(GetNotifications(),state,_("Conflicting authenticated branch record."));
             }
             pindex->RaiseValidity(BLOCK_VALID_SCRIPTS);
             m_blockman.m_dirty_blockindex.insert(pindex);
