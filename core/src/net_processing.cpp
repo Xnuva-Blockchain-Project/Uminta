@@ -418,6 +418,8 @@ struct Peer {
     // Adaptive discovery progress, never a source of validity or work credit.
     uint256 m_founding_page_cursor GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     SteadyClock::time_point m_founding_next_probe GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    SteadyClock::time_point m_founding_headers_deadline GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    SteadyClock::time_point m_founding_retry_after GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
 
 
     /** Protects m_headers_sync **/
@@ -3129,12 +3131,18 @@ bool PeerManagerImpl::IsAncestorOfBestHeaderOrTip(const CBlockIndex* header)
 bool PeerManagerImpl::MaybeSendGetHeaders(CNode& pfrom, const CBlockLocator& locator, Peer& peer)
 {
     const auto current_time = NodeClock::now();
+    const bool adaptive=m_chainparams.GetConsensus().founding_adaptive.has_value();
+    const auto steady_now=SteadyClock::now();
+    if (adaptive && (steady_now<peer.m_founding_retry_after ||
+        steady_now<peer.m_founding_headers_deadline ||
+        !peer.m_founding_requested_hash.IsNull())) return false;
 
     // Only allow a new getheaders message to go out if we don't have a recent
     // one already in-flight
     if (current_time - peer.m_last_getheaders_timestamp > HEADERS_RESPONSE_TIME) {
         MakeAndPushMessage(pfrom, NetMsgType::GETHEADERS, locator, uint256());
         peer.m_last_getheaders_timestamp = current_time;
+        if (adaptive) peer.m_founding_headers_deadline=steady_now+HEADERS_RESPONSE_TIME;
         return true;
     }
     return false;
@@ -3273,8 +3281,17 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
     if (m_chainparams.GetConsensus().founding_issuance_limits) {
         // Loopback campaign: headers are inventory hints only. Request one
         // full block at a time; no unverified header receives work or stake credit.
-        peer.m_last_getheaders_timestamp={};
         if (!pfrom.addr.IsLocal() || via_compact_block || !CheckHeadersAreContinuous(headers)) return;
+        const bool adaptive=m_chainparams.GetConsensus().founding_adaptive.has_value();
+        if (adaptive) {
+            const auto now=SteadyClock::now();
+            // Only a timely response to an outstanding request may start
+            // adaptive full-block discovery. Unsolicited pages earn nothing.
+            if (now<peer.m_founding_retry_after ||
+                now>=peer.m_founding_headers_deadline) return;
+            peer.m_founding_headers_deadline={};
+        }
+        peer.m_last_getheaders_timestamp={};
         if (!nCount) return;
         if (!peer.m_founding_requested_hash.IsNull() &&
             SteadyClock::now()<peer.m_founding_request_deadline) return;
@@ -3317,6 +3334,7 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
             nCount==m_opts.max_headers_result && last_authenticated &&
             last_authenticated->GetBlockHash()!=peer.m_founding_page_cursor) {
             peer.m_founding_page_cursor=last_authenticated->GetBlockHash();
+            peer.m_founding_headers_deadline=SteadyClock::now()+HEADERS_RESPONSE_TIME;
             peer.m_last_getheaders_timestamp=NodeClock::now();
             peer.m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
             MakeAndPushMessage(pfrom,NetMsgType::GETHEADERS,GetLocator(last_authenticated),uint256{});
@@ -3789,6 +3807,15 @@ void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlo
 {
     bool new_block{false};
     const bool accepted=m_chainman.ProcessNewBlock(block, force_processing, min_pow_checked, &new_block);
+    if (!accepted && m_chainparams.GetConsensus().founding_adaptive) {
+        if (auto peer=GetPeerRef(node.GetId())) {
+            // A local deferral is not misbehaviour. Back off this connection
+            // rather than repeatedly invoking expensive validation.
+            peer->m_founding_retry_after=SteadyClock::now()+HEADERS_RESPONSE_TIME;
+            peer->m_founding_next_probe=peer->m_founding_retry_after;
+            peer->m_founding_headers_deadline={};
+        }
+    }
     if (accepted && m_chainparams.GetConsensus().founding_issuance_limits && node.addr.IsLocal()) {
         // ProcessNewBlock success can mean stored data without a connected
         // block, or an already known block supplied concurrently by another
@@ -3803,6 +3830,7 @@ void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlo
                 if (m_chainparams.GetConsensus().founding_adaptive) {
                     if (auto peer=GetPeerRef(node.GetId())) {
                         peer->m_founding_page_cursor=index->GetBlockHash();
+                        peer->m_founding_headers_deadline=SteadyClock::now()+HEADERS_RESPONSE_TIME;
                         peer->m_last_getheaders_timestamp=NodeClock::now();
                         peer->m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
                     }

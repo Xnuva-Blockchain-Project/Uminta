@@ -4725,6 +4725,28 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
     const uint64_t disk_limit=limits.max_branch_scratch_bytes;
     if (!cache_limit || cache_limit>std::numeric_limits<size_t>::max() ||
         disk_limit/4<cache_limit || limits.max_branch_steps<=0) return {};
+    // One global scratch service, independent of peer count or reconnects.
+    // A progressing target retains its lease; stalled targets eventually
+    // yield. These provisional local service intervals are not finality.
+    const auto now=std::chrono::steady_clock::now();
+    if (now<manager.m_founding_scratch_next_slice) return {};
+    const auto target_id=target.GetBlockHash();
+    if (!manager.m_founding_scratch_target.IsNull() &&
+        manager.m_founding_scratch_target!=target_id &&
+        now<manager.m_founding_scratch_lease_until) return {};
+    if (manager.m_founding_scratch_target!=target_id ||
+        now>=manager.m_founding_scratch_lease_until) {
+        manager.m_founding_scratch_target=target_id;
+        manager.m_founding_scratch_lease_until=now+std::chrono::minutes{5};
+    }
+    // Reserve the rate slot even for an unsuccessful disk or proof attempt.
+    // Start the next slice only after this one ends, including on exception.
+    struct SliceCooldown {
+        ChainstateManager& manager;
+        ~SliceCooldown() EXCLUSIVE_LOCKS_REQUIRED(cs_main) {
+            manager.m_founding_scratch_next_slice=std::chrono::steady_clock::now()+std::chrono::seconds{2};
+        }
+    } cooldown{manager};
     try {
         const fs::path root=manager.m_options.datadir/"uminta-branch-validation-v1";
         if (fs::is_symlink(fs::symlink_status(root))) return {};
@@ -4825,8 +4847,12 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
             view.Flush();
             if (db->GetBestBlock()!=cursor->GetBlockHash() ||
                 !db->GetHeadBlocks().empty() || !matches(*cursor)) return {};
+            // Only durable progress renews an existing lease.
+            manager.m_founding_scratch_lease_until=std::chrono::steady_clock::now()+std::chrono::minutes{5};
         }
         if (cursor!=&target || !space_available()) return {}; // durable progress, retry
+        manager.m_founding_scratch_target.SetNull();
+        manager.m_founding_scratch_lease_until={};
         return db;
     } catch (const std::exception& e) {
         LogError("Uminta branch scratch deferred: %s",e.what());
