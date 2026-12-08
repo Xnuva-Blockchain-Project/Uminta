@@ -607,6 +607,30 @@ void BitcoinGUI::createMenuBar()
 #ifdef XNUVA_NATIVE_CPU_MINING
         m_rename_display_action=file->addAction(tr("Rename wallet display name..."),this,&BitcoinGUI::renameWalletDisplayName);
         m_rename_display_action->setEnabled(false);
+        if (Params().GetConsensus().founding_custody_only)
+            file->addAction(tr("Prepare development custody..."),this,[this] {
+                auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
+                if (!model || model->getWalletName()!=QStringLiteral("uminta-development") ||
+                    model->getEncryptionStatus()!=WalletModel::Unlocked || isPrivacyModeActivated() ||
+                    m_node.shutdownRequested()) {
+                    QMessageBox::warning(this,tr("Development custody"),tr("Select and unlock the dedicated encrypted uminta-development wallet."));
+                    return;
+                }
+                const bool create=!model->wallet().hasProtectedRecord();
+                if (QMessageBox::question(this,tr("Development custody"),
+                    create?tr("Create the genesis-bound protected development record? Back up the encrypted wallet before approving its public script."):
+                           tr("Recover the public development script from the encrypted wallet?"),
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+                if (!walletFrame || walletFrame->currentWalletModel()!=model ||
+                    model->getEncryptionStatus()!=WalletModel::Unlocked || m_node.shutdownRequested()) return;
+                const auto script=model->wallet().prepareFoundingDevelopmentRecord(create);
+                if (!script) {
+                    QMessageBox::warning(this,tr("Development custody"),tr("Custody preparation failed. No destination approved.")); return;
+                }
+                QInputDialog::getText(this,tr("Public development receiving script"),
+                    tr("Back up the encrypted wallet. Lock and unlock it, then recover this same PUBLIC script. Never share the wallet or passphrase."),
+                    QLineEdit::Normal,QString::fromStdString(HexStr(*script)));
+            });
         file->addAction(tr("Quantum Shield receiving address..."),this,[this] {
             auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
             if (!model || m_node.shutdownRequested() || isPrivacyModeActivated()) {

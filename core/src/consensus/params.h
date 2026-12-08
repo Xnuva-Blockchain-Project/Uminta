@@ -86,6 +86,7 @@ struct BIP9Deployment {
  */
 struct Params {
     uint256 hashGenesisBlock;
+    bool founding_custody_only{false}; // isolated genesis-only wallet preparation
     // Founding reward policy is unset in every current network factory.
     // No runtime argument or operator-editable subsidy/recipient override.
     std::optional<xnuva::founding::IssuanceLimits> founding_issuance_limits;

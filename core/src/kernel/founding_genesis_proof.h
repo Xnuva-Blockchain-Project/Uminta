@@ -38,7 +38,7 @@ inline std::optional<uint256> VerifyFoundingGenesisProof(const CBlockHeader& hea
 {
     if (header.GetHash()!=params.hashGenesisBlock || params.hashGenesisBlock.IsNull())
         return {};
-    if (!params.founding_adaptive) {
+    if (!params.founding_adaptive && !params.founding_custody_only) {
         if (params.founding_genesis || !VerifyRegtestGenesisProof(header)) return {};
         return uint256{regtest::PROOF};
     }

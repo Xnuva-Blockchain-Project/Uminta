@@ -87,6 +87,7 @@ public:
 
     //! Native immutable protected-record marker; not proof of funds or activation.
     virtual bool hasProtectedRecord() { return false; }
+    virtual std::optional<CScript> prepareFoundingDevelopmentRecord(bool create) { return {}; }
 
     //! Change wallet passphrase.
     virtual bool changeWalletPassphrase(const SecureString& old_wallet_passphrase,

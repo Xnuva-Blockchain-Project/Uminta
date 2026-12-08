@@ -2466,6 +2466,8 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     m_chainman.num_blocks_total++;
 
     const auto& monetary_params = params.GetConsensus();
+    if (monetary_params.founding_custody_only && block_hash!=monetary_params.hashGenesisBlock)
+        return state.Error("custody-setup-genesis-only");
     const auto work_policy = FoundingWorkPolicy(monetary_params);
     const auto hybrid_policy=xnuva::founding::FoundingHybridPolicy(monetary_params);
     if (monetary_params.founding_issuance_limits && (!work_policy || !hybrid_policy ||
@@ -4125,6 +4127,8 @@ void ChainstateManager::ReceivedBlockTransactions(const CBlock& block, CBlockInd
 
 static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, const Consensus::Params& consensusParams, bool fCheckPOW = true)
 {
+    if (consensusParams.founding_custody_only && block.GetHash()!=consensusParams.hashGenesisBlock)
+        return state.Error("custody-setup-genesis-only");
     // Structural stake-header check only. AcceptBlockHeader independently
     // refuses previously unknown stake headers; full-block prevalidation is required.
     if (xnuva::founding::DeclaresStake(block.nVersion)) {
@@ -4594,6 +4598,8 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
 bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValidationState& state, CBlockIndex** ppindex, bool min_pow_checked)
 {
     AssertLockHeld(cs_main);
+    if (GetConsensus().founding_custody_only && block.GetHash()!=GetConsensus().hashGenesisBlock)
+        return state.Error("custody-setup-genesis-only");
 
     // Check for duplicate
     uint256 hash = block.GetHash();

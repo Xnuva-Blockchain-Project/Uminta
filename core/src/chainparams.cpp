@@ -20,6 +20,12 @@ const CChainParams& Params()
 
 std::unique_ptr<const CChainParams> CreateChainParams(const ArgsManager& args, const ChainType chain)
 {
+    if (args.GetBoolArg("-umintacustodysetup",false)) {
+        if (chain!=ChainType::MAIN || args.GetBoolArg("-umintaqualification",false) ||
+            args.GetBoolArg("-umintapeerqualification",false))
+            throw std::runtime_error("Custody setup requires isolated mainnet identity only");
+        return CChainParams::MainnetCustodySetup();
+    }
     if (chain == ChainType::MAIN) return CChainParams::Main();
     if (chain == ChainType::REGTEST) {
         if (args.GetBoolArg("-umintaqualification", false)) return CChainParams::RegTestForQualification(true);

@@ -164,12 +164,14 @@ public:
     // instance, network or runtime recipient override. The final Main()
     // must supply the independently verified immutable public destination.
     static std::optional<Consensus::Params> MainnetConsensusCandidate(const CScript& development);
+    static std::unique_ptr<const CChainParams> MainnetCustodySetup();
     static std::unique_ptr<const CChainParams> Main();
     static std::unique_ptr<const CChainParams> TestNet();
     static std::unique_ptr<const CChainParams> TestNet4();
 
 protected:
     CChainParams() = default;
+    static std::unique_ptr<CChainParams> MainnetIdentityCandidate();
 
     Consensus::Params consensus;
     MessageStartChars pchMessageStart;

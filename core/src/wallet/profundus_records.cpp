@@ -38,10 +38,8 @@ bool IsCandidateChain(const tx::Digest& chain)
     if (expected && chain==Raw(*expected)) return true;
     // A production record must identify the independently pinned Uminta
     // genesis, never a caller-selected or donor identity. Currently held.
-    const auto& identity=xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY;
-    const auto production=uint256::FromHex(identity.genesis_hash);
-    return identity.production_block_creation_enabled && production &&
-        !production->IsNull() && chain==Raw(*production);
+    // Structural recognition is not activation or signing permission.
+    return chain==Raw(uint256{xnuva::founding::mainnet_candidate::GENESIS_BLOCK_ID});
 }
 std::optional<xnuva::founding::HybridPolicy> NativeWalletPolicy(const ChainstateManager& manager)
 {

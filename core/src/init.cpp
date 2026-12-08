@@ -929,7 +929,25 @@ bool AppInitParameterInteraction(const ArgsManager& args)
 {
     const CChainParams& chainparams = Params();
     const bool peer_qualification=args.GetBoolArg("-umintapeerqualification",false);
-    if (peer_qualification) {
+    if (chainparams.GetConsensus().founding_custody_only) {
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
+        return InitError(Untranslated("Custody setup requires compiled Quantum Shield"));
+#else
+        if (!args.IsArgSet("-datadir") || args.GetBoolArg("-server",true) ||
+            args.GetBoolArg("-listen",true) || args.GetBoolArg("-networkactive",true) ||
+            args.GetIntArg("-maxconnections",125)!=0 || args.GetBoolArg("-dnsseed",true) ||
+            args.GetBoolArg("-fixedseeds",true) || args.GetBoolArg("-discover",true) ||
+            args.GetBoolArg("-listenonion",true) || args.GetBoolArg("-i2pacceptincoming",true) ||
+            args.GetBoolArg("-natpmp",true) || args.IsArgSet("-proxy") ||
+            args.IsArgSet("-i2psam") || args.IsArgSet("-walletdir") ||
+            args.IsArgSet("-blocksdir") || args.IsArgSet("-loadblock") ||
+            args.GetBoolArg("-reindex",false) || args.GetBoolArg("-reindex-chainstate",false) ||
+            !args.GetArgs("-connect").empty() || !args.GetArgs("-addnode").empty() ||
+            !args.GetArgs("-seednode").empty() || !args.GetArgs("-bind").empty() ||
+            !args.GetArgs("-whitebind").empty())
+            return InitError(Untranslated("Custody setup requires explicit offline datadir, server/listen/networkactive/discovery disabled, zero connections and no imported chainstate"));
+#endif
+    } else if (peer_qualification) {
         auto loopback=[](const std::string& endpoint) {
             constexpr std::string_view prefix="127.0.0.1:";
             if (!endpoint.starts_with(prefix) || endpoint.size()<=prefix.size() ||

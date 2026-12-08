@@ -223,7 +223,8 @@ int main(int argc, char** argv) {
                 // RandomX bootstrap or repetition of the earlier full delta.
                 namespace ptx=profundus::tx;
                 CCoinsViewCache protected_view(&view);
-                Coin protected_coin{CTxOut{coin.out.nValue,fee_script},coin.nHeight,false};
+                Require(coin.nHeight<=static_cast<unsigned int>(std::numeric_limits<int>::max()),"fixture coin height range");
+                Coin protected_coin{CTxOut{coin.out.nValue,fee_script},static_cast<int>(coin.nHeight),false};
                 protected_coin.stake_eligible=coin.stake_eligible;
                 Require(protected_view.SpendCoin(kernel_out),"replace fixture principal in disposable view");
                 protected_view.AddCoin(kernel_out,Coin{protected_coin},false);

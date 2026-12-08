@@ -72,6 +72,55 @@ std::optional<Consensus::Params> CChainParams::MainnetConsensusCandidate(const C
     return c;
 }
 
+std::unique_ptr<CChainParams> CChainParams::MainnetIdentityCandidate()
+{
+    using namespace xnuva::founding;
+    const auto block=VerifiedMainnetGenesisCandidate();
+    if (!block) throw std::runtime_error("Uminta mainnet genesis verification failed");
+    std::unique_ptr<CChainParams> p(new CChainParams());
+    p->genesis=*block;
+    p->m_chain_type=ChainType::MAIN;
+    p->pchMessageStart=mainnet_candidate::MAGIC;
+    p->nDefaultPort=mainnet_candidate::P2P_PORT;
+    p->bech32_hrp=std::string{mainnet_candidate::BECH32_HRP};
+    // Provisional independent address and key prefixes, shared with eventual mainnet.
+    p->base58Prefixes[PUBKEY_ADDRESS]={0xca,0x01,0x11,0xb9};
+    p->base58Prefixes[SCRIPT_ADDRESS]={0xca,0x01,0x11,0xba};
+    p->base58Prefixes[SCRIPT_ADDRESS2]=p->base58Prefixes[SCRIPT_ADDRESS];
+    p->base58Prefixes[SECRET_KEY]={0xca,0x01,0x11,0xbb};
+    p->base58Prefixes[EXT_PUBLIC_KEY]={0xca,0x01,0x11,0xbc};
+    p->base58Prefixes[EXT_SECRET_KEY]={0xca,0x01,0x11,0xbd};
+    p->nPruneAfterHeight=1000;
+    p->m_assumed_blockchain_size=0;
+    p->m_assumed_chain_state_size=0;
+    p->fDefaultConsistencyChecks=false;
+    p->m_is_mockable_chain=false;
+    p->chainTxData={mainnet_candidate::GENESIS_TIME,1,0.0};
+    p->m_headers_sync_params={32,256};
+    return p;
+}
+std::unique_ptr<const CChainParams> CChainParams::MainnetCustodySetup()
+{
+    using namespace xnuva::founding;
+    auto p=MainnetIdentityCandidate();
+    auto& c=p->consensus;
+    c=Consensus::Params{};
+    c.founding_custody_only=true;
+    c.hashGenesisBlock=p->genesis.GetHash();
+    c.founding_genesis=Consensus::Params::FoundingGenesisVector{
+        uint256{mainnet_candidate::SEED},uint256{mainnet_candidate::GENESIS_MERKLE},
+        uint256{mainnet_candidate::GENESIS_PROOF}};
+    arith_uint256 limit;
+    limit.SetCompact(mainnet_candidate::WORK_LIMIT_BITS);
+    c.powLimit=ArithToUint256(limit);
+    c.nSubsidyHalvingInterval=std::numeric_limits<int>::max();
+    c.BIP34Height=c.BIP65Height=c.BIP66Height=c.CSVHeight=c.SegwitHeight=c.MinBIP9WarningHeight=1;
+    c.randomx_activation_height=1;
+    c.randomx_seed_epoch_length=RANDOMX_SEED_EPOCH_BLOCKS;
+    c.nPowTargetSpacing=TARGET_BLOCK_SECONDS;
+    c.nPowTargetTimespan=TARGET_BLOCK_SECONDS*RANDOMX_SEED_EPOCH_BLOCKS;
+    return p;
+}
 std::unique_ptr<const CChainParams> CChainParams::Main() { FoundingHold(); }
 std::unique_ptr<const CChainParams> CChainParams::TestNet() { FoundingHold(); }
 std::unique_ptr<const CChainParams> CChainParams::TestNet4() { FoundingHold(); }

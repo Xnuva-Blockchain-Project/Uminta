@@ -485,6 +485,7 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
     const auto adaptive_policy = GetConsensus().founding_adaptive
         ? xnuva::founding::FoundingHybridPolicy(GetConsensus()) : std::nullopt;
     if (GetConsensus().founding_adaptive && !adaptive_policy) return false;
+    if (GetConsensus().founding_custody_only && std::any_of(vSortedByHeight.begin(),vSortedByHeight.end(),[](const auto* index){return index->nHeight!=0;})) return false;
     for (CBlockIndex* pindex : vSortedByHeight) {
         if (m_interrupt) return false;
         if (previous_index && pindex->nHeight > previous_index->nHeight + 1) {

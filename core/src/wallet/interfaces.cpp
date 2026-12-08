@@ -6,6 +6,10 @@
 #include <key.h>
 
 #include <common/args.h>
+#include <chainparams.h>
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+#include <wallet/profundus_records.h>
+#endif
 #include <consensus/amount.h>
 #include <consensus/founding_proof_type.h>
 #include <primitives/block.h>
@@ -179,6 +183,24 @@ public:
     bool isLocked() override { return m_wallet->IsLocked(); }
     std::function<bool()> localStakingGuard() override { return m_wallet->LocalStakingGuard(); }
     bool hasProtectedRecord() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_UMINTA_PROTECTED_RECORD); }
+    std::optional<CScript> prepareFoundingDevelopmentRecord(bool create) override
+    {
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+        const auto& params=Params().GetConsensus();
+        if (!params.founding_custody_only || !m_wallet->HaveChain() ||
+            m_wallet->GetName()!="uminta-development") return {};
+        LOCK(m_wallet->cs_wallet);
+        if (m_wallet->IsLocked() || !m_wallet->HasEncryptionKeys() ||
+            m_wallet->GetLastBlockHeight()!=0 || m_wallet->GetLastBlockHash()!=params.hashGenesisBlock ||
+            !m_wallet->mapWallet.empty()) return {};
+        const auto pair=create?profundus::wallet_native::CreateRecord(*m_wallet,params.hashGenesisBlock):
+            profundus::wallet_native::RecoverRecord(*m_wallet,params.hashGenesisBlock);
+        if (!pair) return {};
+        return CScript()<<OP_2<<std::vector<unsigned char>(pair->commitment.begin(),pair->commitment.end());
+#else
+        return {};
+#endif
+    }
     bool changeWalletPassphrase(const SecureString& old_wallet_passphrase,
         const SecureString& new_wallet_passphrase) override
     {
