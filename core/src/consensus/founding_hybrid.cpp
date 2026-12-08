@@ -256,9 +256,10 @@ std::optional<int> CompareHybridCandidates(const IssuanceRecord& a,
 std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
     const Consensus::Params& params, const CBlockIndex& parent,
     const CCoinsViewCache& parent_view, const CBlock& block,
-    const CBlockUndo& undo, std::span<const unsigned char> stake_signature)
+    const CBlockUndo& undo, std::span<const unsigned char> stake_signature, HybridProofFailure* failure)
 {
     AssertLockHeld(cs_main);
+    if (failure) *failure=HybridProofFailure::Unclassified;
     if ((params.founding_adaptive && !FoundingHybridPolicy(params)) ||
         !policy.Valid() || !parent.phashBlock ||
         parent.nHeight == std::numeric_limits<int>::max() ||
@@ -288,7 +289,14 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
         // Always calculate the actual contextual RandomX proof. No synthetic
         // digest injection or Scrypt fallback in this admission adapter.
         const auto digest = xnuva::consensus_pow::CalculateContextualPoWHash(block, &parent, params);
-        if (!digest || !CheckProofOfWorkImpl(*digest, block.nBits, params)) return {};
+        if (!digest) {
+            if (failure) *failure=HybridProofFailure::LocalProvider;
+            return {};
+        }
+        if (!CheckProofOfWorkImpl(*digest, block.nBits, params)) {
+            if (failure) *failure=HybridProofFailure::InvalidWork;
+            return {};
+        }
         const auto reward = AccountWorkBlock(policy.reward, *issuance, block, parent.nHeight+1, undo);
         if (!reward) return {};
         record = reward->record;
@@ -298,7 +306,7 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
         const auto reward = CheckStakeCandidate(
             StakePolicy{policy.reward, policy.stake_limit, policy.stake_timestamp_mask, params.founding_shield},
             parent, parent_view, *issuance, block, undo, issuance->hybrid.modifier,
-            *expected, stake_signature, params.hashGenesisBlock);
+            *expected, stake_signature, params.hashGenesisBlock,failure);
         if (!reward) return {};
         record = reward->record;
         eligibility = reward->eligible;

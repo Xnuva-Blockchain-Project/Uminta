@@ -64,6 +64,7 @@ std::optional<int> CompareHybridCandidates(const IssuanceRecord& a,
 std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
     const Consensus::Params& params, const CBlockIndex& parent,
     const CCoinsViewCache& parent_view, const CBlock& block,
-    const CBlockUndo& undo, std::span<const unsigned char> stake_signature)
+    const CBlockUndo& undo, std::span<const unsigned char> stake_signature,
+    HybridProofFailure* failure=nullptr)
     EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 } // namespace xnuva::founding

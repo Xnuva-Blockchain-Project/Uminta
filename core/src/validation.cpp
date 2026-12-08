@@ -4731,9 +4731,23 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
     const auto now=std::chrono::steady_clock::now();
     if (now<manager.m_founding_scratch_next_slice) return {};
     const auto target_id=target.GetBlockHash();
+    if (now>=manager.m_founding_scratch_waiting_until)
+        manager.m_founding_scratch_waiting_target.SetNull();
     if (!manager.m_founding_scratch_target.IsNull() &&
         manager.m_founding_scratch_target!=target_id &&
-        now<manager.m_founding_scratch_lease_until) return {};
+        now<manager.m_founding_scratch_lease_until) {
+        // One authenticated waiting parent only, never an unbounded peer queue.
+        if (manager.m_founding_scratch_waiting_target.IsNull()) {
+            manager.m_founding_scratch_waiting_target=target_id;
+            manager.m_founding_scratch_waiting_until=manager.m_founding_scratch_lease_until+std::chrono::minutes{1};
+        }
+        return {};
+    }
+    if (!manager.m_founding_scratch_waiting_target.IsNull() &&
+        (manager.m_founding_scratch_target.IsNull() || now>=manager.m_founding_scratch_lease_until)) {
+        if (manager.m_founding_scratch_waiting_target!=target_id) return {};
+        manager.m_founding_scratch_waiting_target.SetNull();
+    }
     if (manager.m_founding_scratch_target!=target_id ||
         now>=manager.m_founding_scratch_lease_until) {
         manager.m_founding_scratch_target=target_id;
@@ -4849,7 +4863,8 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
             if (db->GetBestBlock()!=cursor->GetBlockHash() ||
                 !db->GetHeadBlocks().empty() || !matches(*cursor)) return {};
             // Only durable progress renews an existing lease.
-            manager.m_founding_scratch_lease_until=std::chrono::steady_clock::now()+std::chrono::minutes{5};
+            if (manager.m_founding_scratch_waiting_target.IsNull())
+                manager.m_founding_scratch_lease_until=std::chrono::steady_clock::now()+std::chrono::minutes{5};
         }
         if (cursor!=&target || !space_available()) return {}; // durable progress, retry
         manager.m_founding_scratch_target.SetNull();
@@ -4978,12 +4993,21 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         CBlockIndex candidate(block);
         candidate.pprev=parent;
         candidate.nHeight=parent->nHeight+1;
+        using Failure=xnuva::founding::HybridProofFailure;
+        Failure failure=Failure::Unclassified;
         verified_branch_undo=xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
-            xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this));
-        // This adapter cannot yet distinguish every provider/local failure
-        // from a bad proof. Do not permanently invalidate or punish a peer.
-        if (!verified_branch_undo)
+            xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this),false,&failure);
+        if (!verified_branch_undo) {
+            // Before index publication. Witness/header authorization may be
+            // corrected for an identical block ID; never poison that ID.
+            if (failure==Failure::InvalidAuthorization)
+                return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"founding-protected-authorization-rejected");
+            if (failure==Failure::InvalidWork)
+                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,"founding-randomx-proof-rejected");
+            if (failure==Failure::LocalProvider)
+                return state.Error("founding-proof-provider-unavailable");
             return state.Error("founding-full-proof-rejected-or-deferred");
+        }
         const auto record=precheck.GetIssuanceAt(block.GetHash());
         if (!record || precheck.DynamicMemoryUsage()>MAX_BRANCH_CACHE)
             return state.Error("stake-branch-record-or-cache-bound");

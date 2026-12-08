@@ -1048,6 +1048,8 @@ public:
 
     // Local deep-branch service scheduling; no consensus validity effect.
     uint256 m_founding_scratch_target GUARDED_BY(::cs_main){};
+    uint256 m_founding_scratch_waiting_target GUARDED_BY(::cs_main){};
+    std::chrono::steady_clock::time_point m_founding_scratch_waiting_until GUARDED_BY(::cs_main){};
     std::chrono::steady_clock::time_point m_founding_scratch_lease_until GUARDED_BY(::cs_main){};
     std::chrono::steady_clock::time_point m_founding_scratch_next_slice GUARDED_BY(::cs_main){};
 
