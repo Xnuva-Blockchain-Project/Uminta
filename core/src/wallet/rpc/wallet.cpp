@@ -30,6 +30,7 @@
 #include <limits>
 #include <set>
 #include <node/context.h>
+#include <node/founding_staking.h>
 #include <script/descriptor.h>
 #include <streams.h>
 #include <txmempool.h>
@@ -1207,9 +1208,10 @@ static RPCHelpMan signprotectedspend() { return ProtectedSpendSignRPC(true); }
 // The existing GUI/headless lifecycle can call this once per aligned
 // slot. Bound the candidate inventory; never fall back to a classical key
 // or auto-submit a signed block.
-static RPCHelpMan selectqualificationprotectedstake()
+static RPCHelpMan SelectProtectedStakeRPC(bool production)
 {
-    return RPCHelpMan{"selectqualificationprotectedstake",
+    const std::string method=production?"selectprotectedstake":"selectqualificationprotectedstake";
+    return RPCHelpMan{method,
         "Try a bounded explicit inventory for a protected current-slot stake. Returns null if no candidate. Does not submit.",
         {{"outputs",RPCArg::Type::ARR,RPCArg::Optional::NO,"Up to 16 distinct candidate outpoints",{
             {"output",RPCArg::Type::OBJ,RPCArg::Optional::OMITTED,"Outpoint",{
@@ -1220,11 +1222,13 @@ static RPCHelpMan selectqualificationprotectedstake()
             {RPCResult::Type::STR_HEX,"hash","Block identifier"},
             {RPCResult::Type::STR_HEX,"hex","Full signed candidate"},
             {RPCResult::Type::STR_HEX,"stake_txid","Coinstake transaction identifier"}}}},
-        RPCExamples{HelpExampleCli("selectqualificationprotectedstake","'[]'")},
-        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+        RPCExamples{HelpExampleCli(method,"'[]'")},
+        [production](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
             auto owner=GetWalletForJSONRPCRequest(request);
             if (!owner) return UniValue::VNULL;
-            auto& manager=ProtectedQualificationManager(*owner);
+            auto& manager=production?ProtectedProductionManager(*owner):ProtectedQualificationManager(*owner);
+            if (production && !node::ProductionStakingPolicy(*owner->chain().context()))
+                throw JSONRPCError(RPC_MISC_ERROR,"Production staking not ready");
             const auto& entries=request.params[0].get_array();
             if(entries.size()>16) throw JSONRPCError(RPC_INVALID_PARAMETER,"Too many stake output references");
             std::set<COutPoint> points;
@@ -1251,6 +1255,9 @@ static RPCHelpMan selectqualificationprotectedstake()
             return UniValue::VNULL;
         }};
 }
+
+static RPCHelpMan selectqualificationprotectedstake() { return SelectProtectedStakeRPC(false); }
+static RPCHelpMan selectprotectedstake() { return SelectProtectedStakeRPC(true); }
 
 static RPCHelpMan inspectqualificationprotectedoutputs()
 {
@@ -1295,9 +1302,10 @@ static RPCHelpMan inspectqualificationprotectedoutputs()
             return out;
         }};
 }
-static RPCHelpMan getqualificationprotectedwallet()
+static RPCHelpMan ProtectedWalletInventoryRPC(bool production)
 {
-    return RPCHelpMan{"getqualificationprotectedwallet",
+    const std::string method=production?"getprotectedwallet":"getqualificationprotectedwallet";
+    return RPCHelpMan{method,
         "Return native tracked protected inventory and eligible outpoints. Historical coverage requires rescan; not an ordinary wallet balance.",
         {},
         RPCResult{RPCResult::Type::OBJ,"","Verified tracked inventory",{
@@ -1313,11 +1321,11 @@ static RPCHelpMan getqualificationprotectedwallet()
                 {RPCResult::Type::OBJ,"","Outpoint",{
                     {RPCResult::Type::STR_HEX,"txid","Transaction identifier"},
                     {RPCResult::Type::NUM,"vout","Output index"}}}}}}},
-        RPCExamples{HelpExampleCli("getqualificationprotectedwallet","")},
-        [&](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+        RPCExamples{HelpExampleCli(method,"")},
+        [production](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
             auto owner=GetWalletForJSONRPCRequest(request);
             if(!owner) return UniValue::VNULL;
-            auto& manager=ProtectedQualificationManager(*owner);
+            auto& manager=production?ProtectedProductionManager(*owner):ProtectedQualificationManager(*owner);
             owner->BlockUntilSyncedToCurrentChain();
             const auto inventory=profundus::wallet_native::InspectTracked(manager,*owner);
             if(!inventory) throw JSONRPCError(RPC_WALLET_ERROR,"Verified tracked protected inventory unavailable");
@@ -1341,6 +1349,8 @@ static RPCHelpMan getqualificationprotectedwallet()
             return out;
         }};
 }
+static RPCHelpMan getqualificationprotectedwallet() { return ProtectedWalletInventoryRPC(false); }
+static RPCHelpMan getprotectedwallet() { return ProtectedWalletInventoryRPC(true); }
 #endif
 
 std::span<const CRPCCommand> GetWalletRPCCommands()
@@ -1378,6 +1388,8 @@ std::span<const CRPCCommand> GetWalletRPCCommands()
         {"hidden", &previewqualificationprotectedspend},
         {"hidden", &signqualificationprotectedspend},
         {"hidden", &inspectqualificationprotectedoutputs},
+        {"wallet", &selectprotectedstake},
+        {"wallet", &getprotectedwallet},
         {"hidden", &selectqualificationprotectedstake},
         {"hidden", &getqualificationprotectedwallet},
 #endif

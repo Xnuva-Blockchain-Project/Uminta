@@ -34,6 +34,7 @@
 #include <node/blockstorage.h>
 #include <node/coin.h>
 #include <node/context.h>
+#include <node/founding_staking.h>
 #include <node/interface_ui.h>
 #include <node/mini_miner.h>
 #include <node/miner.h>
@@ -357,8 +358,12 @@ public:
     uint32_t localStakingSlotSeconds() override
     {
         if (!m_context || !m_context->chainman || shutdownRequested() ||
-            m_context->chainman->m_interrupt ||
-            (m_context->connman && m_context->connman->GetNetworkActive())) return 0;
+            m_context->chainman->m_interrupt) return 0;
+        if (m_context->chainman->GetParams().GetChainType()==ChainType::MAIN) {
+            const auto policy=node::ProductionStakingPolicy(*m_context);
+            return policy ? policy->stake_timestamp_mask+1 : 0;
+        }
+        if (m_context->connman && m_context->connman->GetNetworkActive()) return 0;
         const auto policy=xnuva::founding::OperationalRegtestPolicy(m_context->chainman->GetConsensus());
         return policy ? policy->stake_timestamp_mask+1 : 0;
     }

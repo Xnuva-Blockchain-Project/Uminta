@@ -262,7 +262,8 @@ void StakingPage::refresh() try
         if (slot!=m_last_slot) {
             m_last_slot=slot;
             auto* node=&m_node;
-            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),wallet=m_session_wallet,protected_mode=m_protected_session,slot]{
+            const bool production=Params().GetChainType()==ChainType::MAIN;
+            m_pending=std::async(std::launch::async,[node,stop=m_cancel.get_token(),wallet=m_session_wallet,protected_mode=m_protected_session,slot,production]{
                 Attempt out;
                 try {
                     if (stop.stop_requested() || node->shutdownRequested()) { out.waiting=true; return out; }
@@ -272,7 +273,7 @@ void StakingPage::refresh() try
                         const std::string uri="/wallet/"+QUrl::toPercentEncoding(QString::fromStdString(wallet)).toStdString();
                         // Native wallet notifications/rescan persist this inventory.
                         // Do not rescan the entire chainstate every staking slot.
-                        const auto inventory=node->executeRpc("getqualificationprotectedwallet",UniValue(UniValue::VARR),uri);
+                        const auto inventory=node->executeRpc(production?"getprotectedwallet":"getqualificationprotectedwallet",UniValue(UniValue::VARR),uri);
                         if (inventory["tip"].get_str()!=out.parent) { out.waiting=true; return out; }
                         if (inventory["coverage"].get_str()!="full-rescan") return out;
                         const auto& eligible=inventory["eligible"].getValues();
@@ -288,11 +289,11 @@ void StakingPage::refresh() try
                         }
                         if (points.empty()) { out.waiting=true; return out; }
                         UniValue params(UniValue::VARR); params.push_back(points);
-                        result=node->executeRpc("selectqualificationprotectedstake",params,uri);
+                        result=node->executeRpc(production?"selectprotectedstake":"selectqualificationprotectedstake",params,uri);
                         if (result.isNull() || node->executeRpc("getbestblockhash",UniValue(UniValue::VARR),"").get_str()!=out.parent) { out.waiting=true; return out; }
                     } else {
                         UniValue params(UniValue::VARR); params.push_back(0); params.push_back(wallet); params.push_back(true);
-                        result=node->executeRpc("createqualificationstake",params,"");
+                        result=node->executeRpc(production?"createproductionstake":"createqualificationstake",params,"");
                     }
                     if (stop.stop_requested() || node->shutdownRequested()) { out.waiting=true; return out; }
                     out.block=result["hex"].get_str(); out.message=result["hash"].get_str();

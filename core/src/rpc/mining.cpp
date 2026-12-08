@@ -32,6 +32,7 @@
 #include <key_io.h>
 #include <net.h>
 #include <node/context.h>
+#include <node/founding_staking.h>
 #include <node/miner.h>
 #include <node/warnings.h>
 #include <policy/ephemeral_policy.h>
@@ -1267,10 +1268,11 @@ static RPCHelpMan getqualificationstakedescriptor()
         }};
 }
 
-static RPCHelpMan createqualificationstake()
+static RPCHelpMan CreateStakeRPC(bool production)
 {
-    return RPCHelpMan{"createqualificationstake",
-        "Construct a signed isolated Uminta regtest stake block from a mature P2PK output. Height zero selects a wallet-owned eligible output. Does not submit it.",
+    const std::string method=production?"createproductionstake":"createqualificationstake";
+    return RPCHelpMan{method,
+        production?"Construct a current-slot stake from a named local wallet. Height must be zero. Does not submit.":"Construct a signed isolated Uminta regtest stake block from a mature P2PK output. Height zero selects a wallet-owned eligible output. Does not submit it.",
         {{"kernel_height",RPCArg::Type::NUM,RPCArg::Optional::NO,"Height of mature P2PK coinbase, or zero for wallet selection"},
          {"wallet_name",RPCArg::Type::STR,RPCArg::Optional::OMITTED,"Loaded wallet for local signing; omit for historical fixture only"},
          {"current_slot",RPCArg::Type::BOOL,RPCArg::Default{false},"Search only the current aligned slot; automatic named-wallet mode only"}},
@@ -1283,8 +1285,8 @@ static RPCHelpMan createqualificationstake()
             {RPCResult::Type::NUM,"kernel_height","Selected output origin height"},
             {RPCResult::Type::STR_HEX,"stake_txid","Coinstake transaction"}
         }},
-        RPCExamples{HelpExampleCli("createqualificationstake","1")},
-        [&](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+        RPCExamples{HelpExampleCli(method,production?"0 wallet true":"1")},
+        [production](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
             auto& node=EnsureAnyNodeContext(request.context);
             auto& chainman=EnsureChainman(node);
             std::unique_ptr<interfaces::Wallet> wallet_signer;
@@ -1296,9 +1298,11 @@ static RPCHelpMan createqualificationstake()
                     throw JSONRPCError(RPC_WALLET_ERROR,"Unlocked local signing wallet required");
             }
             using namespace xnuva::founding;
-            const auto policy=OperationalRegtestPolicy(chainman.GetConsensus());
+            const auto policy=production?node::ProductionStakingPolicy(node):OperationalRegtestPolicy(chainman.GetConsensus());
             const int origin_height=self.Arg<int>("kernel_height");
             const bool current_slot=self.Arg<bool>("current_slot");
+            if (production && (!wallet_signer || origin_height!=0 || !current_slot))
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Production requires named wallet and current-slot automatic selection");
             if (!policy || origin_height<0 || (origin_height==0 && !wallet_signer) || (current_slot && origin_height!=0))
                 throw JSONRPCError(RPC_INVALID_PARAMETER,"Isolated staking qualification and named wallet required for automatic selection");
             // Take the wallet snapshot outside cs_main. Never use wallet balances
@@ -1378,11 +1382,15 @@ static RPCHelpMan createqualificationstake()
             }
             if (!principal || !origin)
                 throw JSONRPCError(RPC_INVALID_PARAMETER,"No mature eligible P2PK staking kernel in the selected window");
-            std::array<unsigned char,32> scalar{};
-            scalar.back()=1;
             CKey key;
-            key.Set(scalar.begin(),scalar.end(),true);
-            CPubKey pub=key.GetPubKey();
+            CPubKey pub;
+            if (!wallet_signer) {
+                if (production) throw JSONRPCError(RPC_WALLET_ERROR,"Production fixture signing forbidden");
+                std::array<unsigned char,32> scalar{};
+                scalar.back()=1;
+                key.Set(scalar.begin(),scalar.end(),true);
+                pub=key.GetPubKey();
+            }
             if (wallet_signer && principal) {
                 const auto& script=principal->out.scriptPubKey;
                 if (script.size()!=35 || script[0]!=33 || script[34]!=OP_CHECKSIG)
@@ -1436,6 +1444,9 @@ static RPCHelpMan createqualificationstake()
             return result;
         }};
 }
+
+static RPCHelpMan createqualificationstake() { return CreateStakeRPC(false); }
+static RPCHelpMan createproductionstake() { return CreateStakeRPC(true); }
 
 #ifdef XNUVA_NATIVE_CPU_MINING
 static RPCHelpMan qualifycontinuousmining()
@@ -1494,6 +1505,7 @@ void RegisterMiningRPCCommands(CRPCTable& t)
         {"mining", &submitblock},
         {"mining", &submitheader},
 
+        {"mining", &createproductionstake},
         {"hidden", &createqualificationstake},
         {"hidden", &getqualificationstakedescriptor},
 #ifdef XNUVA_NATIVE_CPU_MINING
