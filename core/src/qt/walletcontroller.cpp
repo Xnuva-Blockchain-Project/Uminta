@@ -17,10 +17,12 @@
 #include <util/string.h>
 #include <util/threadnames.h>
 #include <util/translation.h>
+#include <univalue.h>
 #include <wallet/wallet.h>
 
 #include <algorithm>
 #include <chrono>
+#include <stdexcept>
 
 #include <QApplication>
 #include <QMessageBox>
@@ -212,6 +214,46 @@ void WalletControllerActivity::showProgressDialog(const QString& title_text, con
     progress_dialog->setValue(0);
     // When requested, launch dialog minimized
     if (show_minimized) progress_dialog->showMinimized();
+}
+
+void ProtectedCoverageActivity::reconcile(std::string uri,std::function<bool()> guard)
+{
+    showProgressDialog(tr("Quantum Shield coverage"),tr("Checking protected wallet history. Scan only if coverage is missing…"));
+    QTimer::singleShot(0,worker(),[this,uri=std::move(uri),guard=std::move(guard)] {
+        bool success=false,scanned=false;
+        try {
+            if (!guard || !guard() || node().shutdownRequested()) throw std::runtime_error("Wallet unavailable");
+            const auto status=node().executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"");
+            if (!status["provider_available"].isTrue() ||
+                (!status["consensus_integrated"].isTrue() && !status["operational_regtest_enforcement"].isTrue()))
+                throw std::runtime_error("Shield unavailable");
+            const auto method=status["consensus_integrated"].isTrue()?"getprotectedwallet":"getqualificationprotectedwallet";
+            const auto inventory=node().executeRpc(method,UniValue(UniValue::VARR),uri);
+            const auto best=node().executeRpc("getbestblockhash",UniValue(UniValue::VARR),"");
+            if (inventory["tip"].get_str()!=best.get_str()) throw std::runtime_error("Tip changed");
+            const auto coverage=inventory["coverage"].get_str();
+            if (coverage=="unreconciled") {
+                if (!guard() || node().shutdownRequested()) throw std::runtime_error("Wallet unavailable");
+                UniValue args(UniValue::VARR);
+                args.push_back(0);
+                node().executeRpc("rescanblockchain",args,uri);
+                scanned=true;
+            } else if (coverage!="full-rescan") throw std::runtime_error("Unknown coverage");
+            if (!guard() || node().shutdownRequested()) throw std::runtime_error("Wallet unavailable");
+            const auto after=node().executeRpc(method,UniValue(UniValue::VARR),uri);
+            const auto tip=node().executeRpc("getbestblockhash",UniValue(UniValue::VARR),"");
+            success=after["coverage"].get_str()=="full-rescan" && after["tip"].get_str()==tip.get_str();
+        } catch (...) {}
+        QTimer::singleShot(0,this,[this,success,scanned] {
+            if (!node().shutdownRequested()) {
+                if (success) QMessageBox::information(m_parent_widget,tr("Quantum Shield coverage"),
+                    scanned?tr("Protected wallet history is reconciled."):tr("Coverage was already complete. No rescan was performed."));
+                else QMessageBox::warning(m_parent_widget,tr("Quantum Shield coverage"),
+                    tr("Coverage could not be confirmed. Check wallet unlock state, available block history and chain synchronization. Do not reindex automatically."));
+            }
+            Q_EMIT finished();
+        });
+    });
 }
 
 CreateWalletActivity::CreateWalletActivity(WalletController* wallet_controller, QWidget* parent_widget)

@@ -647,6 +647,27 @@ void BitcoinGUI::createMenuBar()
                 QMessageBox::warning(this,tr("Quantum Shield"),tr("Protected address unavailable. Check the selected wallet, unlock state and network readiness."));
             }
         });
+        file->addAction(tr("Quantum Shield reconcile wallet history..."),this,[this] {
+            auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
+            if (!m_wallet_controller || !model || !model->wallet().hasProtectedRecord() ||
+                model->getEncryptionStatus()!=WalletModel::Unlocked || m_node.shutdownRequested()) {
+                QMessageBox::warning(this,tr("Quantum Shield coverage"),tr("Select and unlock a protected wallet.")); return;
+            }
+            const auto name=model->getWalletName();
+            const auto guard=model->wallet().localStakingGuard();
+            if (!guard || !guard()) return;
+            if (QMessageBox::question(this,tr("Quantum Shield coverage"),
+                tr("Check this wallet's protected history and rescan from genesis only if coverage is missing? This does not reindex the node."),
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+            auto* current=walletFrame?walletFrame->currentWalletModel():nullptr;
+            if (current!=model || !guard() || m_node.shutdownRequested()) return;
+            if (m_staking && m_staking->busy()) m_staking->requestStop();
+            auto* activity=new ProtectedCoverageActivity(m_wallet_controller,this);
+            connect(activity,&WalletControllerActivity::finished,this,[this] {
+                if (m_shield) m_shield->invalidate();
+            });
+            activity->reconcile("/wallet/"+QUrl::toPercentEncoding(name).toStdString(),guard);
+        });
         file->addAction(tr("Quantum Shield send payment..."),this,[this] {
             auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
             if (!model || !model->wallet().hasProtectedRecord() ||

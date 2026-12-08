@@ -10,6 +10,7 @@
 #include <sync.h>
 #include <util/translation.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -114,6 +115,15 @@ protected:
     std::vector<bilingual_str> m_warning_message;
 };
 
+
+// Explicit repair of missing protected wallet history coverage using the
+// existing wallet-controller worker and native rescan RPC.
+class ProtectedCoverageActivity : public WalletControllerActivity
+{
+public:
+    using WalletControllerActivity::WalletControllerActivity;
+    void reconcile(std::string uri,std::function<bool()> guard);
+};
 
 class CreateWalletActivity : public WalletControllerActivity
 {
