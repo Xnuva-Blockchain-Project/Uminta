@@ -358,8 +358,12 @@ void BlockAssembler::addChunks()
         // work here; completed templates still undergo full validation.
         std::optional<std::uint64_t> candidate_work{m_profundus_fixture_work};
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-        if (xnuva::founding::OperationalRegtestPolicy(m_chainstate.m_chainman.GetConsensus()) ||
+        const auto& shield_params=m_chainstate.m_chainman.GetConsensus();
+        if (xnuva::founding::FoundingHybridPolicy(shield_params) ||
             m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
+            const auto rules=profundus::core_adapter::NativeShieldBudget(shield_params.founding_shield);
+            if (!rules || (shield_params.founding_adaptive && !shield_params.founding_shield))
+                throw std::runtime_error("Uminta founding Shield budget unavailable");
             CCoinsViewMemPool view(&m_chainstate.CoinsTip(),*m_mempool);
             std::uint64_t count=0;
             bool missing=false;
@@ -375,8 +379,7 @@ void BlockAssembler::addChunks()
             }
             if (missing) candidate_work.reset();
             else candidate_work=profundus::tx::charge(m_profundus_fixture_work,count,
-                profundus::core_adapter::REGTEST_PROTECTED_COST,
-                profundus::core_adapter::REGTEST_PROTECTED_LIMIT);
+                rules->cost_per_protected_input,rules->limit);
         }
 #endif
         // Check to see if this chunk will fit.

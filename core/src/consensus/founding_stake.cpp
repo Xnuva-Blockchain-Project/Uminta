@@ -202,11 +202,11 @@ std::optional<StakeCandidate> CheckStakeCandidate(
         // witness-committed header with both keys. No classical fallback.
         if (tx.vout[2].scriptPubKey!=coin->out.scriptPubKey ||
             CheckProtectedHeader(block,coin->out.scriptPubKey,genesis,block_signature)!=StakeSignatureStatus::Valid) return {};
+        const auto rules=profundus::core_adapter::NativeShieldBudget(policy.shield);
+        if (!rules) return {};
         profundus::core_adapter::CandidateQueue queue(2,0);
         const auto authorization=profundus::core_adapter::CheckCandidate(tx,parent_view,genesis,true,
-            {0,profundus::core_adapter::REGTEST_PROTECTED_COST,
-             profundus::core_adapter::REGTEST_PROTECTED_LIMIT},
-            nullptr,nullptr,&queue,profundus::validation::LabEncoding::regtest_v2);
+            *rules,nullptr,nullptr,&queue,profundus::validation::LabEncoding::regtest_v2);
         if (authorization.result!=profundus::validation::Result::protected_inputs_valid) return {};
 #else
         return {};

@@ -14,6 +14,7 @@ struct StakePolicy {
     WorkRewardPolicy reward;
     uint256 target_limit;
     uint32_t timestamp_mask;
+    std::optional<Consensus::Params::FoundingShieldParams> shield{};
 };
 struct StakeCandidate {
     IssuanceRecord record;

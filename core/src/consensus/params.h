@@ -98,6 +98,20 @@ struct Params {
         uint32_t retarget_intervals;
     };
     std::optional<FoundingAdaptiveParams> founding_adaptive;
+    // Candidate profile for the existing genesis-bound v2/32 wire format.
+    // No production values or factory assignment are approved.
+    struct FoundingShieldParams {
+        enum class Encoding : uint8_t { unset, genesis_bound_v2_candidate };
+        Encoding encoding{Encoding::unset};
+        uint64_t protected_cost{0}, block_limit{0};
+        bool Valid() const noexcept
+        {
+            // Protected coinstake needs input and header authorizations.
+            return encoding == Encoding::genesis_bound_v2_candidate &&
+                protected_cost != 0 && block_limit / protected_cost >= 2;
+        }
+    };
+    std::optional<FoundingShieldParams> founding_shield;
     int nSubsidyHalvingInterval;
     // Recovery disabled until network-specific integration.
     int nRecoveryActivationHeight{-1};

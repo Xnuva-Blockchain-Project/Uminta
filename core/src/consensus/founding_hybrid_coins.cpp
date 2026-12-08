@@ -98,6 +98,11 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     const CBlock& block,std::span<const unsigned char> signature,script_verify_flags flags,bool template_only)
 {
     AssertLockHeld(cs_main);
+    // Adaptive production cannot silently inherit the laboratory policy.
+    if (params.founding_adaptive && !xnuva::founding::FoundingHybridPolicy(params)) return {};
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
+    if (params.founding_adaptive || params.founding_shield) return {};
+#endif
     if (parent.nHeight<0 || parent.nHeight==std::numeric_limits<int>::max() ||
         !parent.phashBlock || view.GetBestBlock()!=parent.GetBlockHash()) return {};
     const int height=parent.nHeight+1;
@@ -124,14 +129,14 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     CCoinsViewCache staged(&view);
     CBlockUndo undo;
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-    // Reuse the qualified candidate session on the actual staging view.
-    // These are existing lab cost/encoding constants, not mainnet rules.
+    // Preserve the qualified verifier and its existing wire/domain bytes.
+    const auto rules=profundus::core_adapter::NativeShieldBudget(params.founding_shield);
+    if (!rules) return {};
     profundus::core_adapter::CandidateBlockSession shield(
-        profundus::core_adapter::REGTEST_PROTECTED_COST,
+        rules->cost_per_protected_input,
         // Reserve one logical protected authorization for the separately
         // verified header; the coinstake consumes another input charge.
-        profundus::core_adapter::REGTEST_PROTECTED_LIMIT-
-            (protected_stake?profundus::core_adapter::REGTEST_PROTECTED_COST:0),
+        rules->limit-(protected_stake?rules->cost_per_protected_input:0),
         profundus::validation::LabEncoding::regtest_v2);
     profundus::core_adapter::CandidateQueue shield_queue(2,0);
 #endif

@@ -65,7 +65,8 @@ bool HybridPolicy::Valid() const
 
 std::optional<HybridPolicy> OperationalRegtestPolicy(const Consensus::Params& params)
 {
-    if (!params.founding_issuance_limits || !params.fPowNoRetargeting ||
+    if (params.founding_adaptive || params.founding_shield ||
+        !params.founding_issuance_limits || !params.fPowNoRetargeting ||
         params.hashGenesisBlock!=uint256{regtest::BLOCK_ID}) return {};
     arith_uint256 stake;
     stake.SetCompact(0x1d00ffff);
@@ -114,7 +115,8 @@ std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params
 {
     if (!params.founding_adaptive) return OperationalRegtestPolicy(params);
     // Never turn an isolated fixture into an adaptive production profile.
-    if (!params.founding_issuance_limits || params.fPowNoRetargeting ||
+    if (!params.founding_issuance_limits || !params.founding_shield ||
+        !params.founding_shield->Valid() || params.fPowNoRetargeting ||
         params.fPowAllowMinDifficultyBlocks || params.hashGenesisBlock.IsNull() ||
         params.hashGenesisBlock == uint256{regtest::BLOCK_ID} ||
         params.randomx_activation_height != 1 ||
@@ -221,7 +223,8 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
     const CBlockUndo& undo, std::span<const unsigned char> stake_signature)
 {
     AssertLockHeld(cs_main);
-    if (!policy.Valid() || !parent.phashBlock ||
+    if ((params.founding_adaptive && !FoundingHybridPolicy(params)) ||
+        !policy.Valid() || !parent.phashBlock ||
         parent.nHeight == std::numeric_limits<int>::max() ||
         (!parent.IsValid(BLOCK_VALID_SCRIPTS) &&
          !(parent.nHeight==0 && parent.GetBlockHash()==params.hashGenesisBlock &&
@@ -257,7 +260,7 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
     } else {
         if (stake_signature.empty()) return {};
         const auto reward = CheckStakeCandidate(
-            StakePolicy{policy.reward, policy.stake_limit, policy.stake_timestamp_mask},
+            StakePolicy{policy.reward, policy.stake_limit, policy.stake_timestamp_mask, params.founding_shield},
             parent, parent_view, *issuance, block, undo, issuance->hybrid.modifier,
             *expected, stake_signature, params.hashGenesisBlock);
         if (!reward) return {};

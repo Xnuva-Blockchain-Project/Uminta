@@ -3,6 +3,7 @@
 #include <validation.hpp>
 #include <checkqueue.h>
 #include <uint256.h>
+#include <consensus/params.h>
 class CTransaction;
 class CCoinsView;
 class TxValidationState;
@@ -15,6 +16,17 @@ inline constexpr std::size_t MAX_CANDIDATE_CHUNKS=4;
 // Disposable regtest fixture constants only, never mainnet parameters.
 inline constexpr std::uint64_t REGTEST_PROTECTED_COST=5;
 inline constexpr std::uint64_t REGTEST_PROTECTED_LIMIT=10;
+// Absence is permitted only at callers already restricted to isolated
+// qualification or direct component fixtures. Adaptive callers must require
+// a valid explicit profile before using this helper. The existing enum
+// regtest_v2 describes the proposed unchanged byte format, not activation.
+inline std::optional<validation::WorkBudget> NativeShieldBudget(
+    const std::optional<Consensus::Params::FoundingShieldParams>& profile) noexcept
+{
+    if (!profile) return validation::WorkBudget{0,REGTEST_PROTECTED_COST,REGTEST_PROTECTED_LIMIT};
+    if (!profile->Valid()) return std::nullopt;
+    return validation::WorkBudget{0,profile->protected_cost,profile->block_limit};
+}
 struct CandidateCheckJob {
     const tx::Digest* chain;
     std::span<const validation::VerificationTask> tasks;

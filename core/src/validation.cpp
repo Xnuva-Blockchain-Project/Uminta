@@ -920,9 +920,11 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // standardness or accept unknown witness versions on other networks.
     bool protected_regtest=false;
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-    protected_regtest=xnuva::founding::OperationalRegtestPolicy(
-        m_active_chainstate.m_chainman.GetConsensus()).has_value() &&
-        m_active_chainstate.m_chainman.GetParams().GetChainType()==ChainType::REGTEST;
+    const auto& shield_manager=m_active_chainstate.m_chainman;
+    const auto& shield_params=shield_manager.GetConsensus();
+    protected_regtest=xnuva::founding::FoundingHybridPolicy(shield_params).has_value() &&
+        (shield_manager.GetParams().GetChainType()==ChainType::REGTEST ||
+         (shield_manager.GetParams().GetChainType()==ChainType::MAIN && shield_params.founding_adaptive.has_value()));
 #endif
     if (m_pool.m_opts.require_standard && !AreInputsStandard(tx, m_view, protected_regtest)) {
         return state.Invalid(TxValidationResult::TX_INPUTS_NOT_STANDARD, "bad-txns-nonstandard-inputs");
@@ -1170,7 +1172,10 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
     constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
 
     const auto& manager=m_active_chainstate.m_chainman;
-    const bool operational_shield=xnuva::founding::OperationalRegtestPolicy(manager.GetConsensus()).has_value();
+    const auto& shield_params=manager.GetConsensus();
+    const bool operational_shield=xnuva::founding::FoundingHybridPolicy(shield_params).has_value();
+    if (shield_params.founding_adaptive && !operational_shield)
+        return state.Error("profundus-founding-policy-unavailable");
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
     if (operational_shield || manager.m_options.profundus_regtest_enforcement) {
         using namespace profundus;
@@ -1182,15 +1187,17 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
         const bool protected_spend=std::any_of(tx.vin.begin(),tx.vin.end(),
             [&](const CTxIn& input) { return is_protected(m_view.AccessCoin(input.prevout).out.scriptPubKey); });
         if (protected_spend) {
-            if (manager.GetParams().GetChainType()!=ChainType::REGTEST ||
+            const bool native_network=manager.GetParams().GetChainType()==ChainType::REGTEST ||
+                (manager.GetParams().GetChainType()==ChainType::MAIN && shield_params.founding_adaptive && operational_shield);
+            const auto rules=core_adapter::NativeShieldBudget(shield_params.founding_shield);
+            if (!native_network || !rules ||
                 !(GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(),manager) & SCRIPT_VERIFY_WITNESS))
-                return state.Error("profundus-regtest-mempool-prerequisite");
+                return state.Error("profundus-native-mempool-prerequisite");
             try {
                 core_adapter::CandidateQueue queue(2,0);
                 const auto outcome=core_adapter::CheckCandidate(tx,m_view,
                     manager.GetConsensus().hashGenesisBlock,true,
-                    {0,core_adapter::REGTEST_PROTECTED_COST,core_adapter::REGTEST_PROTECTED_LIMIT},
-                    nullptr,nullptr,&queue,validation::LabEncoding::regtest_v2);
+                    *rules,nullptr,nullptr,&queue,validation::LabEncoding::regtest_v2);
                 const auto disposition=core_adapter::TransportCandidate(outcome.result,state);
                 if (disposition==D::defer_local) return false;
                 if (disposition==D::reject_candidate) {
