@@ -415,6 +415,9 @@ struct Peer {
     uint256 m_founding_requested_hash GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     uint256 m_founding_requested_parent GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     SteadyClock::time_point m_founding_request_deadline GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    // Adaptive discovery progress, never a source of validity or work credit.
+    uint256 m_founding_page_cursor GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    SteadyClock::time_point m_founding_next_probe GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
 
 
     /** Protects m_headers_sync **/
@@ -3278,13 +3281,17 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
         peer.m_founding_requested_hash.SetNull();
         peer.m_founding_requested_parent.SetNull();
         LOCK(cs_main);
+        const CBlockIndex* last_authenticated=nullptr;
         for (const auto& header:headers) {
             const auto* known=m_chainman.m_blockman.LookupBlockIndex(header.GetHash());
             if (known && (known->nStatus & BLOCK_HAVE_DATA)) {
-                if (!known->IsValid(BLOCK_VALID_SCRIPTS)) return;
+                if (!known->IsValid(BLOCK_VALID_SCRIPTS) &&
+                    !(known->nHeight==0 && known->IsValid(BLOCK_VALID_TRANSACTIONS) &&
+                      known->GetBlockHash()==m_chainparams.GetConsensus().hashGenesisBlock)) return;
                 const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(known->GetBlockHash());
                 if (!record || !record->WellFormed() || !record->hybrid.Tracked() ||
                     record->height!=known->nHeight || record->block!=known->GetBlockHash()) return;
+                last_authenticated=known;
                 continue;
             }
             const auto* parent=m_chainman.m_blockman.LookupBlockIndex(header.hashPrevBlock);
@@ -3299,8 +3306,20 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
             peer.m_founding_requested_hash=header.GetHash();
             peer.m_founding_requested_parent=header.hashPrevBlock;
             peer.m_founding_request_deadline=SteadyClock::now()+std::chrono::seconds{30};
+            peer.m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
             MakeAndPushMessage(pfrom,NetMsgType::GETDATA,std::vector<CInv>{CInv{MSG_WITNESS_BLOCK,header.GetHash()}});
             return;
+        }
+        // Another peer may have authenticated an entire advertised page.
+        // Continue from its verified endpoint rather than wait for a new INV.
+        // Only the adaptive profile uses this additional discovery path.
+        if (m_chainparams.GetConsensus().founding_adaptive &&
+            nCount==m_opts.max_headers_result && last_authenticated &&
+            last_authenticated->GetBlockHash()!=peer.m_founding_page_cursor) {
+            peer.m_founding_page_cursor=last_authenticated->GetBlockHash();
+            peer.m_last_getheaders_timestamp=NodeClock::now();
+            peer.m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
+            MakeAndPushMessage(pfrom,NetMsgType::GETHEADERS,GetLocator(last_authenticated),uint256{});
         }
         return;
     }
@@ -3780,8 +3799,16 @@ void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlo
             (index->nStatus & BLOCK_HAVE_DATA)) {
             const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(index->GetBlockHash());
             if (record && record->WellFormed() && record->hybrid.Tracked() &&
-                record->height==index->nHeight && record->block==index->GetBlockHash())
+                record->height==index->nHeight && record->block==index->GetBlockHash()) {
+                if (m_chainparams.GetConsensus().founding_adaptive) {
+                    if (auto peer=GetPeerRef(node.GetId())) {
+                        peer->m_founding_page_cursor=index->GetBlockHash();
+                        peer->m_last_getheaders_timestamp=NodeClock::now();
+                        peer->m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
+                    }
+                }
                 MakeAndPushMessage(node,NetMsgType::GETHEADERS,GetLocator(index),uint256{});
+            }
         }
     }
     if (new_block) {
@@ -6189,6 +6216,21 @@ bool PeerManagerImpl::SendMessages(CNode& node)
             }
         }
 
+        // Adaptive discovery does not rely exclusively on a fresh INV or
+        // on the inherited header-sync timer. Recover from an empty page,
+        // locally deferred response or competing peer's progress using the
+        // authenticated active tip. Never retry while a full block is pending.
+        if (consensusParams.founding_adaptive && state.fSyncStarted &&
+            CanServeBlocks(peer) && !m_chainman.m_blockman.LoadingBlocks() &&
+            peer.m_founding_requested_hash.IsNull() &&
+            SteadyClock::now()>=peer.m_founding_next_probe) {
+            const auto* tip=m_chainman.ActiveChain().Tip();
+            if (tip && MaybeSendGetHeaders(node,GetLocator(tip),peer)) {
+                peer.m_founding_page_cursor=tip->GetBlockHash();
+                peer.m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
+            }
+        }
+
         if (!state.fSyncStarted && CanServeBlocks(peer) && !m_chainman.m_blockman.LoadingBlocks()) {
             // Only actively request headers from a single peer, unless we're close to today.
             if ((nSyncStarted == 0 && sync_blocks_and_headers_from_peer) || m_chainman.m_best_header->Time() > NodeClock::now() - 24h) {
@@ -6206,6 +6248,10 @@ bool PeerManagerImpl::SendMessages(CNode& node)
                     LogDebug(BCLog::NET, "initial getheaders (%d) to peer=%d (startheight:%d)\n", pindexStart->nHeight, node.GetId(), peer.m_starting_height);
 
                     state.fSyncStarted = true;
+                    if (consensusParams.founding_adaptive) {
+                        peer.m_founding_page_cursor=pindexStart->GetBlockHash();
+                        peer.m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
+                    }
                     peer.m_headers_sync_timeout = current_time + HEADERS_DOWNLOAD_TIMEOUT_BASE +
                         (
                          // Convert HEADERS_DOWNLOAD_TIMEOUT_PER_HEADER to microseconds before scaling
