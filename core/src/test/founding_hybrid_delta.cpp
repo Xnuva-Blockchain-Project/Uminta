@@ -51,6 +51,19 @@ static CTransactionRef Coinbase(int height, CAmount pub, const CScript& script,
 // Focused arithmetic/history regression only. No mining, database or key work.
 static void CheckIssuanceBoundedStake()
 {
+    // Exercise the changed comparator without repeating the chain campaign.
+    const arith_uint256 score{1};
+    const uint256 low{1},high{2};
+    Require(CompareFoundingOrder(score,low,1000,high,score,high,1,low)==-1 &&
+        CompareFoundingOrder(score,high,1,low,score,low,1000,high)==1,
+        "symmetric native anchor ordering before suffix length");
+    Require(CompareFoundingOrder(score,low,1000,high,score,low,999,low)==1 &&
+        CompareFoundingOrder(score,low,1000,high,score,low,1000,low)==1 &&
+        CompareFoundingOrder(score,low,1000,low,score,low,1000,high)==-1 &&
+        CompareFoundingOrder(score,low,1000,low,score,low,1000,low)==0,
+        "native same-anchor height and tip ordering");
+    Require(CompareFoundingOrder(score+arith_uint256{1},low,1,low,score,high,1000,high)==1,
+        "work preference unchanged");
     arith_uint256 work,stake;
     work.SetCompact(0x1e7f328b);
     stake.SetCompact(0x1d00ffff);

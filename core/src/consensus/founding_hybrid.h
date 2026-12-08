@@ -50,9 +50,9 @@ inline int CompareFoundingOrder(const arith_uint256& aw,const uint256& aa,int ah
     const arith_uint256& bw,const uint256& ba,int bh,const uint256& bt)
 {
     if (aw!=bw) return aw>bw?1:-1;
-    if (aa!=ba) return aa>ba?1:-1;
+    if (aa!=ba) return ba<aa?1:-1; // native uint256 lexicographic order
     if (ah!=bh) return ah>bh?1:-1;
-    if (at!=bt) return at>bt?1:-1;
+    if (at!=bt) return bt<at?1:-1;
     return 0;
 }
 // Only authenticated records may be supplied by the caller.
