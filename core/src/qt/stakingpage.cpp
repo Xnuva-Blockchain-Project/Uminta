@@ -144,8 +144,7 @@ StakingPage::~StakingPage()
 bool StakingPage::ready() const
 {
     if (!m_node.context() || m_node.shutdownRequested() ||
-        Params().GetChainType()!=ChainType::REGTEST ||
-        m_node.getNetworkActive()) return false;
+        !m_node.localStakingSlotSeconds()) return false;
     auto* model=m_wallet();
     return model && !model->wallet().isLocked() &&
         !model->wallet().privateKeysDisabled() && !model->wallet().hasExternalSigner();
@@ -257,7 +256,9 @@ void StakingPage::refresh() try
         }
     }
     if (m_enabled && !m_pending.valid() && available) {
-        const int64_t slot=QDateTime::currentSecsSinceEpoch()/16;
+        const auto slot_seconds=m_node.localStakingSlotSeconds();
+        if (!slot_seconds) { requestStop(); return; }
+        const int64_t slot=QDateTime::currentSecsSinceEpoch()/slot_seconds;
         if (slot!=m_last_slot) {
             m_last_slot=slot;
             auto* node=&m_node;

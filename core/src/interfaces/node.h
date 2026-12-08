@@ -202,6 +202,10 @@ public:
     //! Execute rpc command.
     virtual UniValue executeRpc(const std::string& command, const UniValue& params, const std::string& uri) = 0;
 
+    //! Local cancellable producer capability, zero means unavailable.
+    //! Remote implementations must not advertise support without a
+    //! cancellation-capable admission protocol.
+    virtual uint32_t localStakingSlotSeconds() { return 0; }
     //! Local-only cancellable qualification stake admission; remote nodes fail closed.
     virtual bool submitLocalQualificationStake(const std::string&, std::stop_token) { return false; }
 

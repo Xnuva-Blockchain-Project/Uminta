@@ -1341,8 +1341,9 @@ static RPCHelpMan createqualificationstake()
                 return result;
             };
             const int64_t now=TicksSinceEpoch<std::chrono::seconds>(NodeClock::now());
-            const int64_t first_time=current_slot ? (now&~int64_t{15}) :
-                ((std::max(now,parent->GetMedianTimePast()+1)+15)&~int64_t{15});
+            const int64_t mask=policy->stake_timestamp_mask;
+            const int64_t first_time=current_slot ? (now&~mask) :
+                ((std::max(now,parent->GetMedianTimePast()+1)+mask)&~mask);
             const int64_t last_time=current_slot ? first_time : now+3600;
             COutPoint kernel_out;
             std::optional<Coin> principal;
@@ -1362,7 +1363,7 @@ static RPCHelpMan createqualificationstake()
                 if (!candidate_origin) continue;
                 // For live qualification sessions, never generate a future-dated
                 // stake. The historical bounded search remains fixture-only.
-                for (int64_t time=first_time;time<=last_time;time+=16) {
+                for (int64_t time=first_time;time<=last_time;time+=mask+1) {
                     if (time<=parent->GetMedianTimePast()) continue;
                     xnuva::pos::Kernel kernel{bytes(issued->hybrid.modifier),candidate_origin->nTime,
                         bytes(candidate.hash.ToUint256()),candidate.n,static_cast<uint32_t>(time)};

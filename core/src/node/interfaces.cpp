@@ -354,13 +354,18 @@ public:
         req.URI = uri;
         return ::tableRPC.execute(req);
     }
+    uint32_t localStakingSlotSeconds() override
+    {
+        if (!m_context || !m_context->chainman || shutdownRequested() ||
+            m_context->chainman->m_interrupt ||
+            (m_context->connman && m_context->connman->GetNetworkActive())) return 0;
+        const auto policy=xnuva::founding::OperationalRegtestPolicy(m_context->chainman->GetConsensus());
+        return policy ? policy->stake_timestamp_mask+1 : 0;
+    }
     bool submitLocalQualificationStake(const std::string& hex, std::stop_token stop) override
     {
-        if (!stop.stop_possible() || stop.stop_requested() || shutdownRequested() ||
-            !m_context || !m_context->chainman ||
-            (m_context->connman && m_context->connman->GetNetworkActive())) return false;
+        if (!stop.stop_possible() || stop.stop_requested() || !localStakingSlotSeconds()) return false;
         auto& chain = *m_context->chainman;
-        if (!xnuva::founding::OperationalRegtestPolicy(chain.GetConsensus())) return false;
         auto block = std::make_shared<CBlock>();
         if (!DecodeHexBlk(*block, hex) || !xnuva::founding::DeclaresStake(block->nVersion)) return false;
         const auto id = block->GetHash();

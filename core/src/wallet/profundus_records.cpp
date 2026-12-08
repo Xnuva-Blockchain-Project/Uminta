@@ -4,6 +4,7 @@
 #include <wallet/crypter.h>
 #include <wallet/walletdb.h>
 #include <kernel/regtest_genesis_vector.h>
+#include <chain_identity_security.h>
 #include <consensus/founding_producer.h>
 #include <consensus/merkle.h>
 #include <interfaces/chain.h>
@@ -34,7 +35,25 @@ tx::Digest Raw(const uint256& value)
 bool IsCandidateChain(const tx::Digest& chain)
 {
     const auto expected=uint256::FromHex(xnuva::founding::regtest::BLOCK_ID);
-    return expected && chain==Raw(*expected);
+    if (expected && chain==Raw(*expected)) return true;
+    // A production record must identify the independently pinned Uminta
+    // genesis, never a caller-selected or donor identity. Currently held.
+    const auto& identity=xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY;
+    const auto production=uint256::FromHex(identity.genesis_hash);
+    return identity.production_block_creation_enabled && production &&
+        !production->IsNull() && chain==Raw(*production);
+}
+std::optional<xnuva::founding::HybridPolicy> NativeWalletPolicy(const ChainstateManager& manager)
+{
+    const auto& params=manager.GetConsensus();
+    const auto type=manager.GetParams().GetChainType();
+    if (type==ChainType::REGTEST) return xnuva::founding::OperationalRegtestPolicy(params);
+    if (type!=ChainType::MAIN || !params.founding_adaptive ||
+        !params.founding_shield || !params.founding_shield->Valid() ||
+        !IsCandidateChain(Raw(params.hashGenesisBlock))) return {};
+    // This prepares the internal native path only; mainnet construction and
+    // public wallet entry points remain held by their separate guards.
+    return xnuva::founding::FoundingHybridPolicy(params);
 }
 bool Shape(const Record& record)
 {
@@ -191,8 +210,8 @@ std::optional<CBlock> BuildStakeCandidate(ChainstateManager& manager,
         TRY_LOCK(owner.cs_wallet,wallet_lock);
         if (!wallet_lock) return {};
         const auto& params=manager.GetConsensus();
-        const auto policy=OperationalRegtestPolicy(params);
-        if(!policy || manager.GetParams().GetChainType()!=ChainType::REGTEST ||
+        const auto policy=NativeWalletPolicy(manager);
+        if(!policy ||
             !LocalEncryptedWallet(owner) || !owner.HaveChain() ||
             !owner.IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD) ||
             point.IsNull() || owner.IsLockedCoin(point)) return {};
@@ -718,8 +737,12 @@ std::optional<wallet_lab::SpendPreview> NativePreview(ChainstateManager& manager
     auto* tip=cs.m_chain.Tip();
     auto* pool=cs.GetMempool();
     if(!tip || !pool || tip->nHeight==std::numeric_limits<int>::max() ||
-        !CheckFinalTxAtTip(*tip,transaction) ||
-        transaction.vin.size()>2) return {};
+        !CheckFinalTxAtTip(*tip,transaction)) return {};
+    const auto& shield=manager.GetConsensus().founding_shield;
+    if (shield) {
+        if (!shield->Valid() || !tx::charge(0,transaction.vin.size(),
+            shield->protected_cost,shield->block_limit)) return {};
+    } else if (transaction.vin.size()>2) return {}; // existing isolated budget
     {
         LOCK(pool->cs);
         for(const auto& in:transaction.vin)
@@ -737,7 +760,7 @@ std::optional<Record> NativeRecord(ChainstateManager& manager,::wallet::CWallet&
 {
     AssertLockHeld(cs_main);
     AssertLockHeld(owner.cs_wallet);
-    if(!xnuva::founding::OperationalRegtestPolicy(manager.GetConsensus()) ||
+    if(!NativeWalletPolicy(manager) ||
         !LocalEncryptedWallet(owner) || !owner.HaveChain() ||
         !owner.IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD) ||
         owner.chain().getBlockHash(0)!=manager.GetConsensus().hashGenesisBlock) return {};
