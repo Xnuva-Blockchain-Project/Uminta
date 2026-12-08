@@ -212,7 +212,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     coinbaseTx.vin[0].nSequence = CTxIn::MAX_SEQUENCE_NONFINAL; // Make sure timelock is enforced.
     coinbase_tx.sequence = coinbaseTx.vin[0].nSequence;
 
-    const auto policy=xnuva::founding::OperationalRegtestPolicy(chainparams.GetConsensus());
+    const auto policy=xnuva::founding::FoundingHybridPolicy(chainparams.GetConsensus());
     if (!policy) throw std::runtime_error("Uminta founding mining policy unavailable");
     const auto issuance=m_chainstate.CoinsTip().GetIssuanceAt(pindexPrev->GetBlockHash());
     if (!issuance) throw std::runtime_error("Uminta missing mining parent issuance");
@@ -260,7 +260,11 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     // Fill in header
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
     UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
-    pblock->nBits          = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
+    const auto work_bits = xnuva::founding::NextHybridBits(*policy, *issuance, xnuva::founding::HybridProof::Work);
+    const auto header_bits = xnuva::founding::NextHeaderWorkBits(*policy, *pindexPrev);
+    if (!work_bits || !header_bits || *work_bits != *header_bits)
+        throw std::runtime_error("Uminta authenticated work target disagrees with header history");
+    pblock->nBits = *work_bits;
     pblock->nNonce         = 0;
     pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
 

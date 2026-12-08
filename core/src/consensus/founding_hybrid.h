@@ -22,6 +22,12 @@ struct HybridCandidate {
 };
 // Construct the exact explicit operational-regtest policy from immutable params.
 std::optional<HybridPolicy> OperationalRegtestPolicy(const Consensus::Params& params);
+// Resolve work/reward targets from immutable founding params. The adaptive
+// profile is preparation only: production network construction remains held.
+std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params);
+// Header-only work target projection; no issuance or stake validity is conferred.
+// Requires a parent indexed through the native header admission/reopen path.
+std::optional<uint32_t> NextHeaderWorkBits(const HybridPolicy& policy, const CBlockIndex& parent);
 // Called only after independent genesis authentication; genesis earns no credit.
 HybridHistory GenesisProofHistory(const uint256& genesis);
 std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,

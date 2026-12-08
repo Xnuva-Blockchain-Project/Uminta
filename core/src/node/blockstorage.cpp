@@ -269,6 +269,7 @@ CBlockIndex* BlockManager::AddToBlockIndex(const CBlockHeader& block, CBlockInde
     }
     pindexNew->nTimeMax = (pindexNew->pprev ? std::max(pindexNew->pprev->nTimeMax, pindexNew->nTime) : pindexNew->nTime);
     pindexNew->nChainWork = (pindexNew->pprev ? pindexNew->pprev->nChainWork : 0) + GetBlockProof(*pindexNew);
+    pindexNew->BuildFoundingHeaderHistory();
     pindexNew->RaiseValidity(BLOCK_VALID_TREE);
     if (best_header == nullptr || CBlockIndexWorkComparator()(best_header,pindexNew)) {
         best_header = pindexNew;
@@ -554,6 +555,7 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
 
         proofs.push_back({header, *algorithm, seed, pindex->nHeight});
         }
+        pindex->BuildFoundingHeaderHistory();
         verified_indices.insert(pindex);
         previous_index = pindex;
         if (pindex->pprev) pindex->BuildSkip();

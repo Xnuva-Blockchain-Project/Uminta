@@ -90,6 +90,14 @@ struct Params {
     // No runtime argument or operator-editable subsidy/recipient override.
     std::optional<xnuva::founding::IssuanceLimits> founding_issuance_limits;
     std::vector<unsigned char> founding_development_script;
+    // Unset in every current network factory. Future approved adaptive
+    // founding parameters are immutable network constants, never RPC/CLI overrides.
+    struct FoundingAdaptiveParams {
+        uint256 stake_limit;
+        uint32_t stake_timestamp_mask;
+        uint32_t retarget_intervals;
+    };
+    std::optional<FoundingAdaptiveParams> founding_adaptive;
     int nSubsidyHalvingInterval;
     // Recovery disabled until network-specific integration.
     int nRecoveryActivationHeight{-1};

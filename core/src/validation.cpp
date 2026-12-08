@@ -4423,8 +4423,20 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     if (stake && !xnuva::founding::OperationalRegtestPolicy(consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER,"founding-stake-admission-held");
     // Only the full parent-view validator determines stake difficulty.
-    if (!stake && block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams))
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
+    // For founding work, use the same retarget arithmetic as the full
+    // issuance-bound validator, projected from already admitted headers.
+    if (!stake) {
+        const auto policy = xnuva::founding::FoundingHybridPolicy(consensusParams);
+        if (consensusParams.founding_issuance_limits) {
+            if (!policy) return state.Error("Uminta founding work policy unavailable");
+            const auto expected = xnuva::founding::NextHeaderWorkBits(*policy, *pindexPrev);
+            if (!expected) return state.Error("Uminta founding work header history unavailable");
+            if (block.nBits != *expected)
+                return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect founding work target");
+        } else if (block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams)) {
+            return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
+        }
+    }
 
     // Contextual proof verification uses the selected algorithm and verified parent.
     // Independent RandomX-only founding policy and all remaining consumers
