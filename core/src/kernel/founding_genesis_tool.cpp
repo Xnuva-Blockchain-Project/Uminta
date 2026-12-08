@@ -4,13 +4,79 @@
 #include <consensus/merkle.h>
 #include <script/script.h>
 #include <iostream>
+#include <charconv>
+#include <limits>
+#include <string_view>
 #include <stdexcept>
 #include <vector>
 
-int main()
+namespace {
+uint32_t ParseU32(std::string_view value, int radix)
+{
+    uint32_t out{};
+    if (radix==16 && value.starts_with("0x")) value.remove_prefix(2);
+    const auto result=std::from_chars(value.data(),value.data()+value.size(),out,radix);
+    if (value.empty() || result.ec!=std::errc{} || result.ptr!=value.data()+value.size())
+        throw std::runtime_error("Invalid unsigned 32-bit genesis input");
+    return out;
+}
+
+// Bounded offline solving only. No selected mainnet values, wallet keys,
+// node startup, factory mutation or file writes. Caller supplies an
+// independently derived seed and explicitly selected timestamp/target.
+int Candidate(int argc, char** argv)
+{
+    using namespace xnuva::founding;
+    if (argc!=7 || std::string_view(argv[1])!="--candidate")
+        throw std::runtime_error("Usage: --candidate <unix-time> <compact-bits-hex> <seed-hex> <first-nonce> <attempts>");
+    const uint32_t time=ParseU32(argv[2],10);
+    const uint32_t bits=ParseU32(argv[3],16);
+    const auto seed=uint256::FromHex(argv[4]);
+    const uint32_t start=ParseU32(argv[5],10);
+    const uint32_t attempts=ParseU32(argv[6],10);
+    bool negative=false,overflow=false;
+    arith_uint256 target;
+    target.SetCompact(bits,&negative,&overflow);
+    if (time<=regtest::TIME || !seed || seed->IsNull() || *seed==uint256{regtest::SEED} ||
+        negative || overflow || target==arith_uint256{} || target.GetCompact()!=bits ||
+        attempts==0 || uint64_t{start}+attempts>uint64_t{std::numeric_limits<uint32_t>::max()}+1)
+        throw std::runtime_error("Invalid or fixture-derived genesis candidate parameters");
+    auto block=ConstructGenesis(time,bits,start);
+    for (uint64_t i=0;i<attempts;++i) {
+        block.nNonce=static_cast<uint32_t>(uint64_t{start}+i);
+        const auto proof=xnuva::pow::RandomXHeaderHashV2(block,*seed);
+        if (proof.IsNull() || UintToArith256(proof)>target) continue;
+        Consensus::Params params{};
+        params.hashGenesisBlock=block.GetHash();
+        params.powLimit=ArithToUint256(target);
+        // Enable only the adaptive verifier branch on this disposable
+        // parameter value; do not construct or enable a network.
+        params.founding_adaptive.emplace();
+        params.founding_genesis=Consensus::Params::FoundingGenesisVector{
+            *seed,block.hashMerkleRoot,proof};
+        const auto verified=VerifyFoundingGenesisProof(block,params);
+        if (!verified || *verified!=proof)
+            throw std::runtime_error("Candidate failed independent native verification");
+        std::cout<<"CANDIDATE ONLY — NOT MAINNET ACTIVATION\n"
+                 <<"time="<<time<<"\n"
+                 <<"bits="<<std::hex<<bits<<std::dec<<"\n"
+                 <<"nonce="<<block.nNonce<<"\n"
+                 <<"seed="<<seed->GetHex()<<"\n"
+                 <<"merkle="<<block.hashMerkleRoot.GetHex()<<"\n"
+                 <<"block_id="<<block.GetHash().GetHex()<<"\n"
+                 <<"randomx_proof="<<proof.GetHex()<<"\n";
+        return 0;
+    }
+    std::cerr<<"No candidate within supplied nonce range\n";
+    return 2;
+}
+} // namespace
+
+int main(int argc,char** argv)
 {
     using namespace xnuva::founding;
     try {
+        if (argc!=1) return Candidate(argc,argv);
         const auto block = ConstructGenesis(regtest::TIME, regtest::BITS, regtest::NONCE);
         if (block.vtx.size() != 1 || !block.vtx[0]->IsCoinBase() ||
             block.vtx[0]->vin.size() != 1 || block.vtx[0]->vout.size() != 1 ||
