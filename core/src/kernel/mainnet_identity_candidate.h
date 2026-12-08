@@ -47,5 +47,7 @@ inline constexpr uint64_t BRANCH_SCRATCH_BYTES=1024ULL*1024*1024;
 inline constexpr std::array<unsigned char,22> DEVELOPMENT_SCRIPT{
     0x00,0x14,0x64,0xb5,0x04,0x42,0x81,0xc9,0xd8,0x60,0x54,
     0xcb,0x75,0x36,0x71,0x9a,0xfd,0x13,0x8a,0x11,0x21,0xce};
-inline constexpr bool RELEASE_ENABLED=false;
+// Owner-authorised mainnet startup and P2P activation for pre-release operation.
+// This is not a public package release or a claim of completed operational QA.
+inline constexpr bool RELEASE_ENABLED=true;
 } // namespace xnuva::founding::mainnet_candidate
