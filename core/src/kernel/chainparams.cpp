@@ -22,9 +22,12 @@ namespace {
 std::optional<Consensus::Params> CChainParams::MainnetConsensusCandidate(const CScript& development)
 {
     using namespace xnuva::founding;
-    // Require a nonzero genesis-bound protected receiving commitment.
-    // Public script shape is not evidence of ownership or spendability.
-    if (development.size()!=34 || development[0]!=OP_2 || development[1]!=32 ||
+    // A dedicated standard witness or protected receiving script is allowed.
+    // Wallet encryption is not consensus. Shape alone is not proof of custody.
+    const bool standard=(development.size()==22 && development[0]==OP_0 && development[1]==20) ||
+        (development.size()==34 && development[0]==OP_1 && development[1]==32);
+    const bool protected_output=development.size()==34 && development[0]==OP_2 && development[1]==32;
+    if ((!standard && !protected_output) ||
         std::all_of(development.begin()+2,development.end(),[](unsigned char b){return b==0;})) return {};
     const auto genesis=VerifiedMainnetGenesisCandidate();
     if (!genesis) return {};
@@ -121,7 +124,20 @@ std::unique_ptr<const CChainParams> CChainParams::MainnetCustodySetup()
     c.nPowTargetTimespan=TARGET_BLOCK_SECONDS*RANDOMX_SEED_EPOCH_BLOCKS;
     return p;
 }
-std::unique_ptr<const CChainParams> CChainParams::Main() { FoundingHold(); }
+std::unique_ptr<const CChainParams> CChainParams::Main()
+{
+    using namespace xnuva::founding;
+    // No runtime recipient override. All nodes use the same compiled policy.
+    const CScript development(mainnet_candidate::DEVELOPMENT_SCRIPT.begin(),
+                              mainnet_candidate::DEVELOPMENT_SCRIPT.end());
+    if (development.empty()) throw std::runtime_error("Uminta mainnet requires the owner's public development receiving script");
+    const auto c=MainnetConsensusCandidate(development);
+    if (!c) throw std::runtime_error("Uminta invalid production consensus profile");
+    if (!mainnet_candidate::RELEASE_ENABLED) FoundingHold();
+    auto p=MainnetIdentityCandidate();
+    p->consensus=*c;
+    return p;
+}
 std::unique_ptr<const CChainParams> CChainParams::TestNet() { FoundingHold(); }
 std::unique_ptr<const CChainParams> CChainParams::TestNet4() { FoundingHold(); }
 std::unique_ptr<const CChainParams> CChainParams::SigNet(const SigNetOptions&) { FoundingHold(); }
@@ -204,8 +220,9 @@ std::vector<int> CChainParams::GetAvailableSnapshotHeights() const
     return heights;
 }
 
-std::optional<ChainType> GetNetworkForMagic(const MessageStartChars&)
+std::optional<ChainType> GetNetworkForMagic(const MessageStartChars& magic)
 {
-    // No network is active at this commit. Never recognise a legacy magic.
+    if (xnuva::founding::mainnet_candidate::RELEASE_ENABLED &&
+        magic==xnuva::founding::mainnet_candidate::MAGIC) return ChainType::MAIN;
     return std::nullopt;
 }

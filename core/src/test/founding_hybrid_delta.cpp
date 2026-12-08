@@ -24,6 +24,7 @@
 #include <util/translation.h>
 #include <array>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 

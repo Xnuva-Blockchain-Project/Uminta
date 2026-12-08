@@ -43,10 +43,14 @@ inline std::optional<uint256> VerifyFoundingGenesisProof(const CBlockHeader& hea
         return uint256{regtest::PROOF};
     }
     if (!params.founding_genesis || header.nVersion!=1 || !header.hashPrevBlock.IsNull() ||
-        params.hashGenesisBlock==uint256{regtest::BLOCK_ID}) return {};
+        params.hashGenesisBlock!=uint256{mainnet_candidate::GENESIS_BLOCK_ID} ||
+        header.nTime!=mainnet_candidate::GENESIS_TIME ||
+        header.nBits!=mainnet_candidate::GENESIS_BITS ||
+        header.nNonce!=mainnet_candidate::GENESIS_NONCE) return {};
     const auto& vector=*params.founding_genesis;
     if (vector.seed!=uint256{mainnet_candidate::SEED} ||
-        vector.proof.IsNull() || vector.merkle.IsNull() ||
+        vector.proof!=uint256{mainnet_candidate::GENESIS_PROOF} ||
+        vector.merkle!=uint256{mainnet_candidate::GENESIS_MERKLE} ||
         header.hashMerkleRoot!=vector.merkle) return {};
     const auto expected=ConstructGenesis(header.nTime,header.nBits,header.nNonce);
     if (expected.GetHash()!=params.hashGenesisBlock || expected.hashMerkleRoot!=vector.merkle)

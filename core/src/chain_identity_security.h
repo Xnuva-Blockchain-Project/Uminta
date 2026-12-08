@@ -9,6 +9,7 @@
 #include <optional>
 #include <uint256.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string_view>
 
@@ -26,17 +27,17 @@ struct ChainIdentityPolicy {
 
 // No inherited network anchor is valid for Uminta. Fail closed until independent qualification.
 inline constexpr ChainIdentityPolicy MAINNET_CHAIN_IDENTITY_POLICY{
-    /* buried_anchor_height = */ -1,
-    /* genesis_hash = */ "",
+    /* buried_anchor_height = */ 0,
+    /* genesis_hash = */ xnuva::founding::mainnet_candidate::GENESIS_BLOCK_ID,
     /* block1_hash = */ "",
     /* buried_anchor_hash = */ "",
     /* minimum_chainwork = */ "",
-    /* production_block_creation_enabled = */ false,
+    /* production_block_creation_enabled = */ xnuva::founding::mainnet_candidate::RELEASE_ENABLED,
 };
 
 // Independent explicit release gate. No CLI option can lift the public
 // peer hold; use the same decision in startup, receive and send paths.
-inline constexpr bool MAINNET_PUBLIC_PEERS_ENABLED=false;
+inline constexpr bool MAINNET_PUBLIC_PEERS_ENABLED=xnuva::founding::mainnet_candidate::RELEASE_ENABLED;
 inline bool FoundingPublicPeersEnabled(const CChainParams& params)
 {
     const auto& c=params.GetConsensus();
@@ -46,6 +47,11 @@ inline bool FoundingPublicPeersEnabled(const CChainParams& params)
         c.hashGenesisBlock==uint256{xnuva::founding::mainnet_candidate::GENESIS_BLOCK_ID} &&
         c.founding_issuance_limits &&
         xnuva::founding::MatchesProductionLimits(*c.founding_issuance_limits) &&
+        !c.founding_custody_only && params.MessageStart()==xnuva::founding::mainnet_candidate::MAGIC &&
+        c.founding_development_script.size()==xnuva::founding::mainnet_candidate::DEVELOPMENT_SCRIPT.size() &&
+        !c.founding_development_script.empty() &&
+        std::equal(c.founding_development_script.begin(),c.founding_development_script.end(),
+            xnuva::founding::mainnet_candidate::DEVELOPMENT_SCRIPT.begin()) &&
         c.founding_adaptive && c.founding_shield && c.founding_shield->Valid();
 }
 

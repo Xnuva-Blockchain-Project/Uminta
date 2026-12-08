@@ -103,7 +103,10 @@ CTxDestination DecodeDestination(const std::string& str, const CChainParams& par
 
     // A Base58 address can begin with the Bech32 HRP.
     // A valid Base58Check payload must be examined before HRP heuristics.
-    if (DecodeBase58Check(str, data, 21)) {
+    const auto prefix_size=std::max({params.Base58Prefix(CChainParams::PUBKEY_ADDRESS).size(),
+        params.Base58Prefix(CChainParams::SCRIPT_ADDRESS).size(),
+        params.Base58Prefix(CChainParams::SCRIPT_ADDRESS2).size()});
+    if (DecodeBase58Check(str, data, static_cast<int>(hash.size()+prefix_size))) {
         // base58-encoded Bitcoin addresses.
         // Public-key-hash-addresses have version 0 (or 111 testnet).
         // The data vector contains RIPEMD160(SHA256(pubkey)), where pubkey is the serialized public key.
@@ -249,8 +252,8 @@ CKey DecodeSecret(const std::string& str)
 {
     CKey key;
     std::vector<unsigned char> data;
-    if (DecodeBase58Check(str, data, 34)) {
-        const std::vector<unsigned char>& privkey_prefix = Params().Base58Prefix(CChainParams::SECRET_KEY);
+    const std::vector<unsigned char>& privkey_prefix = Params().Base58Prefix(CChainParams::SECRET_KEY);
+    if (DecodeBase58Check(str, data, static_cast<int>(33+privkey_prefix.size()))) {
         if ((data.size() == 32 + privkey_prefix.size() || (data.size() == 33 + privkey_prefix.size() && data.back() == 1)) &&
             std::equal(privkey_prefix.begin(), privkey_prefix.end(), data.begin())) {
             bool compressed = data.size() == 33 + privkey_prefix.size();

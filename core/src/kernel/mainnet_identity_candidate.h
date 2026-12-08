@@ -42,5 +42,8 @@ inline constexpr uint32_t RETARGET_INTERVALS=16;
 inline constexpr int BRANCH_STEPS=8;
 inline constexpr uint64_t BRANCH_CACHE_BYTES=32ULL*1024*1024;
 inline constexpr uint64_t BRANCH_SCRATCH_BYTES=1024ULL*1024*1024;
-// No production recipient, final approval or activation here.
+// Immutable public destination is populated only from owner-verified custody.
+// Empty is deliberately unlaunchable, never a fixture or burn address.
+inline constexpr std::array<unsigned char,0> DEVELOPMENT_SCRIPT{};
+inline constexpr bool RELEASE_ENABLED=false;
 } // namespace xnuva::founding::mainnet_candidate
