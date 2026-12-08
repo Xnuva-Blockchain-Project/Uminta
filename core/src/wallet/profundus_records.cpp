@@ -929,6 +929,7 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
         auto* pool=cs.GetMempool();
         if(!tip || !pool || owner.GetLastBlockHash()!=tip->GetBlockHash()) return {};
         std::vector<COutPoint> points,eligible;
+        std::vector<std::pair<COutPoint,CAmount>> spendable;
         CAmount eligible_amount{0};
         size_t tracked{};
         LOCK(pool->cs);
@@ -941,6 +942,10 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
                 const auto coin=cs.CoinsTip().GetCoin(point);
                 if(coin && !coin->IsSpent() && coin->out.scriptPubKey==*script) {
                     points.push_back(point);
+                    if ((!coin->IsCoinBase() || int64_t{tip->nHeight}+1-coin->nHeight>=COINBASE_MATURITY) &&
+                        !owner.IsLockedCoin(point) && !pool->GetConflictTx(point) &&
+                        MoneyRange(coin->out.nValue) && coin->out.nValue>0)
+                        spendable.emplace_back(point,coin->out.nValue);
                     if(coin->ValidStakeEligibility() &&
                         coin->stake_eligible>=xnuva::founding::MINIMUM_STAKE_ATOMS &&
                         int64_t{tip->nHeight}+1-coin->nHeight>=xnuva::founding::STAKE_MATURITY_BLOCKS &&
@@ -970,12 +975,19 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
         const auto balance=InspectOutputs(manager,owner,points);
         if(!balance || balance->tip!=tip->GetBlockHash()) return {};
         std::sort(eligible.begin(),eligible.end());
+        std::sort(spendable.begin(),spendable.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+        CAmount available{0};
+        for (const auto& entry:spendable) {
+            if (entry.second>MAX_MONEY-available) return {};
+            available+=entry.second;
+        }
+        if (available!=balance->available_verified) return {};
         std::pair<CScript,uint256> coverage;
         auto batch=owner.GetDatabase().MakeBatch();
         const auto* covered=batch->Read(std::string{"uminta-protected-coverage-v1"},coverage) &&
             coverage.first==*script ? manager.m_blockman.LookupBlockIndex(coverage.second):nullptr;
         return TrackedInventory{*balance,std::move(eligible),tracked,
-            covered && cs.m_chain.Contains(covered),eligible_amount};
+            covered && cs.m_chain.Contains(covered),eligible_amount,std::move(spendable)};
     } catch(...) {return {};}
 }
 }

@@ -178,6 +178,7 @@ struct TrackedInventory {
     size_t tracked_outputs{};
     bool full_rescan_covered{false};
     CAmount eligible_amount{0}; // Sum of authenticated staking weight, not total UTXO face value.
+    std::vector<std::pair<COutPoint,CAmount>> spendable; // authenticated unreserved mature payment inputs
 };
 // Derived from persisted wallet transactions and authenticated active coins.
 // Full historical coverage requires a successful rescan of a marked wallet.

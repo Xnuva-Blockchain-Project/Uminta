@@ -24,5 +24,11 @@ inline constexpr uint32_t WORK_LIMIT_BITS=0x1f03a411; // 100 H/s reference floor
 inline constexpr uint32_t INITIAL_WORK_BITS=0x1e7f328b; // measured four-worker host
 inline constexpr uint32_t STAKE_LIMIT_BITS=0x1d0174b7; // 1 UMTA / 16s / 472s reference
 inline constexpr uint32_t INITIAL_STAKE_BITS=STAKE_LIMIT_BITS; // issuance-clamped
-// No production nonce, recipient, final approval or activation here.
+// Operator-generated public vector, held pending independent fresh-process
+// re-verification and final production approval.
+inline constexpr uint32_t GENESIS_NONCE=83;
+inline constexpr char GENESIS_MERKLE[]="c9f72ebd8c0c10b4daa4500031861ba71082f6216f2fc4c747e5b398aee7ecf7";
+inline constexpr char GENESIS_BLOCK_ID[]="2747cbcdc7fe738c13bb2aa2c317a2bc947710dc338a12fbdb5608b6ed5ee6e4";
+inline constexpr char GENESIS_PROOF[]="00035245c2d66d55ddceb3f141c337ece4e0370d4de4c0efa2e7b6f893700d9d";
+// No production recipient, final approval or activation here.
 } // namespace xnuva::founding::mainnet_candidate

@@ -10,6 +10,7 @@
 #include <qt/stakingpage.h>
 #include <qt/overviewpage.h>
 #include <common/args.h>
+#include <core_io.h>
 #include <util/fs.h>
 #include <QSignalBlocker>
 #include <QRegularExpression>
@@ -644,6 +645,101 @@ void BitcoinGUI::createMenuBar()
                     QLineEdit::Normal,QString::fromStdString(address.get_str()));
             } catch (...) {
                 QMessageBox::warning(this,tr("Quantum Shield"),tr("Protected address unavailable. Check the selected wallet, unlock state and network readiness."));
+            }
+        });
+        file->addAction(tr("Quantum Shield send payment..."),this,[this] {
+            auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
+            if (!model || !model->wallet().hasProtectedRecord() ||
+                model->getEncryptionStatus()!=WalletModel::Unlocked ||
+                model->wallet().privateKeysDisabled() || model->wallet().hasExternalSigner() ||
+                m_node.shutdownRequested() || isPrivacyModeActivated()) {
+                QMessageBox::warning(this,tr("Protected payment"),tr("Select and unlock the encrypted protected wallet and turn off privacy mode."));
+                return;
+            }
+            const auto wallet_name=model->getWalletName();
+            const auto still_current=[this,model,wallet_name] {
+                auto* current=walletFrame?walletFrame->currentWalletModel():nullptr;
+                return current && current==model && current->getWalletName()==wallet_name &&
+                    current->getEncryptionStatus()==WalletModel::Unlocked &&
+                    current->wallet().hasProtectedRecord() && !isPrivacyModeActivated() &&
+                    !m_node.shutdownRequested();
+            };
+            bool ok=false;
+            const auto recipient=QInputDialog::getText(this,tr("Protected payment"),tr("Recipient address:"),QLineEdit::Normal,QString{},&ok).trimmed();
+            if (!ok || recipient.isEmpty() || !still_current()) return;
+            const auto value=QInputDialog::getText(this,tr("Protected payment"),tr("Exact amount (UMTA):"),QLineEdit::Normal,QString{},&ok);
+            CAmount amount{0},fee{0};
+            if (!ok || !still_current()) return;
+            if (!BitcoinUnits::parse(BitcoinUnit::BTC,value,&amount) || !MoneyRange(amount) || amount<=0) {
+                QMessageBox::warning(this,tr("Protected payment"),tr("Invalid amount.")); return;
+            }
+            const auto fee_text=QInputDialog::getText(this,tr("Protected payment"),tr("Exact total fee (UMTA):"),QLineEdit::Normal,QString{},&ok);
+            if (!ok || !still_current()) return;
+            if (!BitcoinUnits::parse(BitcoinUnit::BTC,fee_text,&fee) || !MoneyRange(fee) || fee<=0 || fee>MAX_MONEY-amount) {
+                QMessageBox::warning(this,tr("Protected payment"),tr("Invalid fee.")); return;
+            }
+            bool broadcast_attempted=false;
+            QString signed_id;
+            try {
+                const std::string uri="/wallet/"+QUrl::toPercentEncoding(wallet_name).toStdString();
+                const auto status=m_node.executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"");
+                if (!status["consensus_integrated"].isTrue() || !status["provider_available"].isTrue())
+                    throw std::runtime_error("Shield unavailable");
+                const auto inventory=m_node.executeRpc("getprotectedwallet",UniValue(UniValue::VARR),uri);
+                if (inventory["coverage"].get_str()!="full-rescan" || inventory["tip"].get_str()!=status["bestblockhash"].get_str())
+                    throw std::runtime_error("Protected inventory needs reconciliation");
+                UniValue points(UniValue::VARR);
+                CAmount selected{0};
+                for (const auto& item:inventory["spendable"].getValues()) {
+                    CAmount available{0};
+                    if (!item["amount"].isNum() || !BitcoinUnits::parse(BitcoinUnit::BTC,QString::fromStdString(item["amount"].getValStr()),&available) ||
+                        !MoneyRange(available) || available<=0 || available>MAX_MONEY-selected)
+                        throw std::runtime_error("Invalid protected input amount");
+                    UniValue point(UniValue::VOBJ);
+                    point.pushKV("txid",item["txid"]); point.pushKV("vout",item["vout"]);
+                    points.push_back(point); selected+=available;
+                    if (selected>=amount+fee) break;
+                }
+                if (selected<amount+fee) throw std::runtime_error("Insufficient protected funds");
+                UniValue build(UniValue::VARR);
+                build.push_back(points); build.push_back(recipient.toStdString());
+                build.push_back(ValueFromAmount(amount)); build.push_back(ValueFromAmount(fee));
+                const auto raw=m_node.executeRpc("createprotectedpayment",build,uri);
+                UniValue preview_args(UniValue::VARR); preview_args.push_back(raw);
+                const auto preview=m_node.executeRpc("previewprotectedspend",preview_args,uri);
+                CAmount preview_fee{0};
+                if (preview["tip"].get_str()!=inventory["tip"].get_str() ||
+                    !preview["fee"].isNum() || !BitcoinUnits::parse(BitcoinUnit::BTC,QString::fromStdString(preview["fee"].getValStr()),&preview_fee) || preview_fee!=fee)
+                    throw std::runtime_error("Protected approval changed");
+                if (!still_current()) return;
+                QMessageBox approval(QMessageBox::Question,tr("Approve protected payment"),
+                    tr("Send %1 to %2?\nTotal fee: %3\nProtected change: %4\nApprove this exact transaction for dual signing?")
+                        .arg(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,amount),recipient,
+                             BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,fee),
+                             BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,selected-amount-fee)),
+                    QMessageBox::Yes|QMessageBox::No,this);
+                approval.setTextFormat(Qt::PlainText);
+                approval.setDefaultButton(QMessageBox::No);
+                if (approval.exec()!=QMessageBox::Yes || !still_current()) return;
+                UniValue sign(UniValue::VARR);
+                sign.push_back(raw); sign.push_back(preview["tip"]); sign.push_back(preview["digest"]); sign.push_back(ValueFromAmount(fee));
+                const auto signed_tx=m_node.executeRpc("signprotectedspend",sign,uri);
+                signed_id=QString::fromStdString(signed_tx["txid"].get_str());
+                if (!still_current()) return;
+                if (QMessageBox::question(this,tr("Broadcast protected payment"),
+                    tr("The signed payment passed local admission checks. Broadcast transaction %1?").arg(signed_id),
+                    QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes || !still_current()) return;
+                UniValue broadcast(UniValue::VARR); broadcast.push_back(signed_tx["hex"]);
+                broadcast_attempted=true;
+                const auto result=m_node.executeRpc("sendrawtransaction",broadcast,"");
+                if (QString::fromStdString(result.get_str())!=signed_id) throw std::runtime_error("Unexpected transaction identifier");
+                if (m_shield) m_shield->invalidate();
+                QMessageBox::information(this,tr("Protected payment"),tr("Transaction submitted: %1").arg(signed_id));
+            } catch (...) {
+                if (m_shield) m_shield->invalidate();
+                QMessageBox::warning(this,tr("Protected payment"),broadcast_attempted?
+                    tr("Broadcast outcome is uncertain. Check transaction %1 before retrying.").arg(signed_id):
+                    tr("Payment was not broadcast. Check protected coverage, funds, fee, recipient and wallet state."));
             }
         });
 #endif

@@ -60,4 +60,20 @@ inline std::optional<uint256> VerifyFoundingGenesisProof(const CBlockHeader& hea
     if (digest!=vector.proof || UintToArith256(digest)>target) return {};
     return digest;
 }
+// Held factory input: verify the exact public candidate against the work
+// limit, without constructing or enabling a production network.
+inline std::optional<CBlock> VerifiedMainnetGenesisCandidate()
+{
+    auto block=ConstructGenesis(mainnet_candidate::GENESIS_TIME,mainnet_candidate::GENESIS_BITS,mainnet_candidate::GENESIS_NONCE);
+    Consensus::Params params{};
+    params.hashGenesisBlock=uint256{mainnet_candidate::GENESIS_BLOCK_ID};
+    arith_uint256 limit;
+    limit.SetCompact(mainnet_candidate::WORK_LIMIT_BITS);
+    params.powLimit=ArithToUint256(limit);
+    params.founding_adaptive.emplace();
+    params.founding_genesis=Consensus::Params::FoundingGenesisVector{
+        uint256{mainnet_candidate::SEED},uint256{mainnet_candidate::GENESIS_MERKLE},uint256{mainnet_candidate::GENESIS_PROOF}};
+    if (!VerifyFoundingGenesisProof(block,params)) return {};
+    return block;
+}
 } // namespace xnuva::founding

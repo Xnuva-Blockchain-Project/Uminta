@@ -1317,6 +1317,11 @@ static RPCHelpMan ProtectedWalletInventoryRPC(bool production)
             {RPCResult::Type::NUM,"tracked_outputs","Historical output references in native wallet"},
             {RPCResult::Type::STR,"coverage","History coverage caveat"},
             {RPCResult::Type::STR_AMOUNT,"eligible_amount","Total authenticated mature unreserved staking-eligible value"},
+            {RPCResult::Type::ARR,"spendable","Verified available payment inputs",{
+                {RPCResult::Type::OBJ,"","Outpoint",{
+                    {RPCResult::Type::STR_HEX,"txid","Transaction identifier"},
+                    {RPCResult::Type::NUM,"vout","Output index"},
+                    {RPCResult::Type::STR_AMOUNT,"amount","Confirmed available amount"}}}}},
             {RPCResult::Type::ARR,"eligible","Eligible tracked staking outputs",{
                 {RPCResult::Type::OBJ,"","Outpoint",{
                     {RPCResult::Type::STR_HEX,"txid","Transaction identifier"},
@@ -1330,7 +1335,7 @@ static RPCHelpMan ProtectedWalletInventoryRPC(bool production)
             const auto inventory=profundus::wallet_native::InspectTracked(manager,*owner);
             if(!inventory) throw JSONRPCError(RPC_WALLET_ERROR,"Verified tracked protected inventory unavailable");
             const auto& balance=inventory->balance;
-            UniValue out(UniValue::VOBJ),eligible(UniValue::VARR);
+            UniValue out(UniValue::VOBJ),eligible(UniValue::VARR),spendable(UniValue::VARR);
             out.pushKV("tip",balance.tip.GetHex());
             out.pushKV("available_verified",ValueFromAmount(balance.available_verified));
             out.pushKV("confirmed_reserved",ValueFromAmount(balance.confirmed_reserved));
@@ -1346,6 +1351,14 @@ static RPCHelpMan ProtectedWalletInventoryRPC(bool production)
             }
             out.pushKV("eligible_amount",ValueFromAmount(inventory->eligible_amount));
             out.pushKV("eligible",eligible);
+            for (const auto& [point,amount]:inventory->spendable) {
+                UniValue item(UniValue::VOBJ);
+                item.pushKV("txid",point.hash.ToString());
+                item.pushKV("vout",point.n);
+                item.pushKV("amount",ValueFromAmount(amount));
+                spendable.push_back(item);
+            }
+            out.pushKV("spendable",spendable);
             return out;
         }};
 }

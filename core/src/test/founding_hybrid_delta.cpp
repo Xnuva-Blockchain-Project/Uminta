@@ -3,6 +3,7 @@
 // RandomX work through native UTXO caches; synthetic historical prefix.
 // Not network admission, daemon startup, or validation of the prefix.
 #include <consensus/founding_hybrid.h>
+#include <kernel/founding_genesis_proof.h>
 #include <consensus/founding_hybrid_coins.h>
 #include <consensus/founding_producer.h>
 #include <kernel/coinstats.h>
@@ -97,11 +98,16 @@ static void CheckIssuanceBoundedStake()
     Require(!policy.Valid(),"reject initial work target above limit");
     policy.initial_work_bits=0;
     Require(!policy.Valid(),"reject missing adaptive initial target");
-    std::cout<<"PASS: production issuance-bounded stake target arithmetic and history\\n";
+    std::cout<<"PASS: production issuance-bounded stake target arithmetic and history\n";
 }
 
 int main(int argc, char** argv) {
     try {
+        if (argc==2 && std::string_view{argv[1]}=="--pinned-mainnet-genesis-only") {
+            Require(VerifiedMainnetGenesisCandidate().has_value(),"pinned mainnet candidate verification");
+            std::cout<<"PASS: exact held mainnet genesis candidate\n";
+            return 0;
+        }
         if (argc==2 && std::string_view{argv[1]}=="--issuance-bounded-stake-only") {
             CheckIssuanceBoundedStake();
             return 0;
