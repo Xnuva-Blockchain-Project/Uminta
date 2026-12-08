@@ -198,9 +198,11 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     connect(m_shield_refresh, &QPushButton::clicked, this, [this] {
         m_shield_age.invalidate(); refreshShieldStatus();
     });
-    auto* shield_timer=new QTimer(this);
-    connect(shield_timer,&QTimer::timeout,this,&OverviewPage::refreshShieldStatus);
-    shield_timer->start(250);
+    m_shield_timer = new QTimer(this);
+    m_shield_timer->setObjectName("quantumShieldStatusTimer");
+    m_shield_timer->setInterval(250);
+    connect(m_shield_timer, &QTimer::timeout, this, &OverviewPage::refreshShieldStatus);
+    // Start only when both models are attached.
 
     // use a SingleColorIcon for the "out of sync warning" icon
     QIcon icon = m_platform_style->SingleColorIcon(QStringLiteral(":/icons/warning"));
@@ -230,6 +232,7 @@ void OverviewPage::handleTransactionClicked(const QModelIndex &index)
 void OverviewPage::setPrivacy(bool privacy)
 {
     m_privacy = privacy;
+    if (!clientModel || !walletModel) return;
     clientModel->getOptionsModel()->setOption(OptionsModel::OptionID::MaskValues, privacy);
     const auto& balances = walletModel->getCachedBalance();
     if (balances.balance != -1) {
@@ -246,12 +249,14 @@ void OverviewPage::setPrivacy(bool privacy)
 
 OverviewPage::~OverviewPage()
 {
+    m_shield_timer->stop();
     if (m_shield_status.valid()) m_shield_status.wait();
     delete ui;
 }
 
 void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
 {
+    if (!walletModel || !walletModel->getOptionsModel()) return;
     BitcoinUnit unit = walletModel->getOptionsModel()->getDisplayUnit();
     ui->labelBalance->setText(BitcoinUnits::formatWithPrivacy(unit, balances.balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
     ui->labelUnconfirmed->setText(BitcoinUnits::formatWithPrivacy(unit, balances.unconfirmed_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
@@ -268,9 +273,19 @@ void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
 void OverviewPage::refreshShieldStatus()
 {
     using namespace std::chrono_literals;
+    // The shutdown path detaches the client before deleting wallet models.
+    // Never touch the native wallet interface once either model is detached.
+    if (!clientModel || !walletModel) {
+        m_shield_timer->stop();
+        ui->labelQuantumShieldStatus->hide();
+        m_shield_refresh->hide();
+        m_shield_age.invalidate();
+        ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
+        return;
+    }
     // Match Shield navigation: the native record marker is independent of
     // display aliases and lock state. Ordinary wallets do not poll Shield.
-    const bool has_record=walletModel && walletModel->wallet().hasProtectedRecord();
+    const bool has_record=walletModel->wallet().hasProtectedRecord();
     ui->labelQuantumShieldStatus->setVisible(has_record);
     m_shield_refresh->setVisible(has_record);
     if (m_shield_status.valid() && m_shield_status.wait_for(0s)==std::future_status::ready) {
@@ -284,7 +299,7 @@ void OverviewPage::refreshShieldStatus()
         ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
         return;
     }
-    if (!clientModel || !isVisible() || m_shield_status.valid() ||
+    if (!isVisible() || m_shield_status.valid() ||
         (m_shield_age.isValid() && m_shield_age.elapsed()<10000)) return;
     auto* node=&clientModel->node();
     if (node->shutdownRequested()) return;
@@ -299,6 +314,8 @@ void OverviewPage::refreshShieldStatus()
 
 void OverviewPage::setClientModel(ClientModel *model)
 {
+    // Quiesce before the controller can destroy wallet models.
+    m_shield_timer->stop();
     if (m_shield_status.valid()) { m_shield_status.wait(); m_shield_status=std::future<QString>{}; }
     m_shield_age.invalidate();
     this->clientModel = model;
@@ -311,12 +328,17 @@ void OverviewPage::setClientModel(ClientModel *model)
         connect(model->getOptionsModel(), &OptionsModel::fontForMoneyChanged, this, &OverviewPage::setMonospacedFont);
         setMonospacedFont(clientModel->getOptionsModel()->getFontForMoney());
     }
+    if (clientModel && walletModel) m_shield_timer->start();
+    refreshShieldStatus();
 }
 
 void OverviewPage::setWalletModel(WalletModel *model)
 {
+    m_shield_timer->stop();
+    if (m_shield_status.valid()) { m_shield_status.wait(); m_shield_status=std::future<QString>{}; }
     this->walletModel = model;
     m_shield_age.invalidate();
+    if (clientModel && walletModel) m_shield_timer->start();
     refreshShieldStatus();
     if(model && model->getOptionsModel())
     {

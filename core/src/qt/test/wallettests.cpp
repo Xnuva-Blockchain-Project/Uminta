@@ -304,6 +304,9 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
     auto* shield_refresh = overviewPage.findChild<QPushButton*>("refreshQuantumShieldStatus");
     QVERIFY(shield_status);
     QVERIFY(shield_refresh);
+    auto* shield_timer = overviewPage.findChild<QTimer*>("quantumShieldStatusTimer");
+    QVERIFY(shield_timer);
+    QVERIFY(!shield_timer->isActive());
     const auto unavailable = OverviewPage::tr("Quantum Shield: status unavailable. Protection is not verified.");
     const auto inactive = OverviewPage::tr("Quantum Shield: production protection inactive. Existing holdings are not automatically protected.");
     QCOMPARE(shield_status->text(), unavailable);
@@ -317,6 +320,16 @@ void TestGUI(interfaces::Node& node, const std::shared_ptr<CWallet>& wallet)
     overviewPage.setClientModel(nullptr);
     QCOMPARE(shield_status->text(), unavailable);
     overviewPage.setWalletModel(&walletModel);
+    QVERIFY(!shield_timer->isActive());
+    overviewPage.setClientModel(mini_gui.clientModel.get());
+    QVERIFY(shield_timer->isActive());
+    overviewPage.setClientModel(nullptr);
+    QVERIFY(!shield_timer->isActive());
+    QTest::qWait(300);
+    shield_refresh->click();
+    QVERIFY(!shield_timer->isActive());
+    QCOMPARE(shield_status->text(), unavailable);
+    QVERIFY(shield_refresh->isHidden());
     walletModel.pollBalanceChanged(); // Manual balance polling update
     CompareBalance(walletModel, walletModel.wallet().getBalance(), overviewPage.findChild<QLabel*>("labelBalance"));
 
