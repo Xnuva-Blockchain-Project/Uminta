@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <cstdint>
 #include <thread>
 #include <vector>
 
@@ -90,6 +92,15 @@ struct NodeContext {
     //! Manages all the node warnings
     std::unique_ptr<node::Warnings> warnings;
     std::thread background_init_thread;
+
+    // Explicit local headless staking session. Shutdown joins it before
+    // chain clients, connection manager or chainstate are destroyed.
+    std::mutex headless_staking_mutex;
+    std::atomic_bool headless_staking_shutdown{false};
+    std::atomic_bool headless_staking_running{false};
+    std::atomic<uint64_t> headless_staking_accepted{0};
+    std::mutex local_stake_submission_mutex;
+    std::jthread headless_staking_thread;
 
     //! Declare default constructor and destructor that are not inline, so code
     //! instantiating the NodeContext struct doesn't need to #include class

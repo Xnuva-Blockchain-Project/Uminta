@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include <chain_identity_security.h>
+#include <core_io.h>
+#include <mutex>
 #include <consensus/founding_hybrid.h>
 #include <kernel/chainparams.h>
 #include <net.h>
@@ -43,5 +45,34 @@ inline std::optional<xnuva::founding::HybridPolicy> ProductionStakingPolicy(Node
         record->height!=tip->nHeight || record->block!=tip->GetBlockHash()) return {};
     return policy;
 #endif
+}
+// Shared local submission path. The producer stop token remains effective
+// through native admission; a settled block is never retroactively invalidated.
+inline bool SubmitFoundingStake(NodeContext& node,const std::string& hex,std::stop_token stop)
+{
+    if (!node.chainman || node.exit_status.load()!=EXIT_SUCCESS ||
+        (node.shutdown_signal && *node.shutdown_signal) ||
+        !stop.stop_possible() || stop.stop_requested()) return false;
+    std::unique_lock admission(node.local_stake_submission_mutex,std::try_to_lock);
+    if (!admission) return false;
+    auto& chain=*node.chainman;
+    if (chain.GetParams().GetChainType()==ChainType::MAIN) {
+        if (!ProductionStakingPolicy(node)) return false;
+    } else if (!xnuva::founding::OperationalRegtestPolicy(chain.GetConsensus()) ||
+        (node.connman && node.connman->GetNetworkActive())) return false;
+    auto block=std::make_shared<CBlock>();
+    if (!DecodeHexBlk(*block,hex) || !xnuva::founding::DeclaresStake(block->nVersion)) return false;
+    const auto id=block->GetHash();
+    {
+        LOCK(cs_main);
+        if (stop.stop_requested() || chain.m_interrupt || node.exit_status.load()!=EXIT_SUCCESS) return false;
+        const auto* tip=chain.ActiveChain().Tip();
+        if (!tip || tip->GetBlockHash()!=block->hashPrevBlock) return false;
+        chain.UpdateUncommittedBlockStructures(*block,tip);
+    }
+    if (!chain.ProcessNewBlock(block,true,true,nullptr,stop)) return false;
+    LOCK(cs_main);
+    const auto* accepted=chain.m_blockman.LookupBlockIndex(id);
+    return accepted && chain.ActiveChain().Contains(accepted);
 }
 } // namespace node

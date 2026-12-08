@@ -782,6 +782,9 @@ private:
     void MaybeSendFeefilter(CNode& node, Peer& peer, std::chrono::microseconds current_time) EXCLUSIVE_LOCKS_REQUIRED(g_msgproc_mutex);
 
     FastRandomContext m_rng GUARDED_BY(NetEventsInterface::g_msgproc_mutex);
+    // Adaptive full-block request budget across all peers. Unknown hashes
+    // are inventory only and never enter the block index via this map.
+    std::map<uint256,std::pair<NodeId,SteadyClock::time_point>> m_founding_inflight GUARDED_BY(NetEventsInterface::g_msgproc_mutex);
 
     FeeFilterRounder m_fee_filter_rounder GUARDED_BY(NetEventsInterface::g_msgproc_mutex);
 
@@ -3320,9 +3323,23 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
             const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(parent->GetBlockHash());
             if (!record || !record->WellFormed() || !record->hybrid.Tracked() ||
                 record->height!=parent->nHeight || record->block!=parent->GetBlockHash()) return;
+            const auto deadline=SteadyClock::now()+std::chrono::seconds{30};
+            if (adaptive) {
+                const auto now=SteadyClock::now();
+                for (auto it=m_founding_inflight.begin();it!=m_founding_inflight.end();) {
+                    if (it->second.second<=now) it=m_founding_inflight.erase(it);
+                    else ++it;
+                }
+                // Provisional local bound, not a consensus parameter.
+                if (m_founding_inflight.size()>=4 || m_founding_inflight.contains(header.GetHash())) {
+                    peer.m_founding_next_probe=now+HEADERS_RESPONSE_TIME;
+                    return;
+                }
+                m_founding_inflight.emplace(header.GetHash(),std::make_pair(pfrom.GetId(),deadline));
+            }
             peer.m_founding_requested_hash=header.GetHash();
             peer.m_founding_requested_parent=header.hashPrevBlock;
-            peer.m_founding_request_deadline=SteadyClock::now()+std::chrono::seconds{30};
+            peer.m_founding_request_deadline=deadline;
             peer.m_founding_next_probe=SteadyClock::now()+HEADERS_RESPONSE_TIME;
             MakeAndPushMessage(pfrom,NetMsgType::GETDATA,std::vector<CInv>{CInv{MSG_WITNESS_BLOCK,header.GetHash()}});
             return;
@@ -5283,6 +5300,11 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
             return;
         }
 
+        // Drop unrequested adaptive full-block payloads before allocating
+        // transaction objects. The exact hash and parent are checked below.
+        const bool adaptive=m_chainparams.GetConsensus().founding_adaptive.has_value();
+        if (adaptive && (peer.m_founding_requested_hash.IsNull() ||
+            SteadyClock::now()>=peer.m_founding_request_deadline)) return;
         std::shared_ptr<CBlock> pblock = std::make_shared<CBlock>();
         vRecv >> TX_WITH_WITNESS(*pblock);
         if (m_chainparams.GetConsensus().founding_issuance_limits) {
@@ -5291,6 +5313,12 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
                 SteadyClock::now()>=peer.m_founding_request_deadline || !vRecv.empty()) {
                 LogDebug(BCLog::NET,"Ignoring unmatched founding full-block response from peer %d\n",pfrom.GetId());
                 return;
+            }
+            if (adaptive) {
+                const auto it=m_founding_inflight.find(pblock->GetHash());
+                if (it==m_founding_inflight.end() || it->second.first!=pfrom.GetId() ||
+                    it->second.second<=SteadyClock::now()) return;
+                m_founding_inflight.erase(it);
             }
             peer.m_founding_requested_hash.SetNull();
             peer.m_founding_requested_parent.SetNull();

@@ -268,6 +268,11 @@ static void ShutdownNotify(const ArgsManager& args)
 
 void Interrupt(NodeContext& node)
 {
+    node.headless_staking_shutdown.store(true);
+    {
+        std::lock_guard lock(node.headless_staking_mutex);
+        node.headless_staking_thread.request_stop();
+    }
 #if HAVE_SYSTEM
     ShutdownNotify(*node.args);
 #endif
@@ -305,6 +310,12 @@ void Shutdown(NodeContext& node)
     StopREST();
     StopRPC();
     StopHTTPServer();
+    node.headless_staking_shutdown.store(true);
+    {
+        std::lock_guard lock(node.headless_staking_mutex);
+        node.headless_staking_thread.request_stop();
+        if (node.headless_staking_thread.joinable()) node.headless_staking_thread.join();
+    }
     for (auto& client : node.chain_clients) {
         try {
             client->stop();

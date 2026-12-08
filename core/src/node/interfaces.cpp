@@ -358,6 +358,8 @@ public:
     uint32_t localStakingSlotSeconds() override
     {
         if (!m_context || !m_context->chainman || shutdownRequested() ||
+            m_context->exit_status.load()!=EXIT_SUCCESS ||
+            m_context->headless_staking_running.load() ||
             m_context->chainman->m_interrupt) return 0;
         if (m_context->chainman->GetParams().GetChainType()==ChainType::MAIN) {
             const auto policy=node::ProductionStakingPolicy(*m_context);
@@ -370,21 +372,7 @@ public:
     bool submitLocalQualificationStake(const std::string& hex, std::stop_token stop) override
     {
         if (!stop.stop_possible() || stop.stop_requested() || !localStakingSlotSeconds()) return false;
-        auto& chain = *m_context->chainman;
-        auto block = std::make_shared<CBlock>();
-        if (!DecodeHexBlk(*block, hex) || !xnuva::founding::DeclaresStake(block->nVersion)) return false;
-        const auto id = block->GetHash();
-        {
-            LOCK(cs_main);
-            if (stop.stop_requested() || chain.m_interrupt) return false;
-            const auto* tip = chain.ActiveChain().Tip();
-            if (!tip || tip->GetBlockHash() != block->hashPrevBlock) return false;
-            chain.UpdateUncommittedBlockStructures(*block, tip);
-        }
-        if (!chain.ProcessNewBlock(block, true, true, nullptr, stop)) return false;
-        LOCK(cs_main);
-        const auto* accepted = chain.m_blockman.LookupBlockIndex(id);
-        return accepted && chain.ActiveChain().Contains(accepted);
+        return node::SubmitFoundingStake(*m_context,hex,stop);
     }
     std::vector<std::string> listRpcCommands() override { return ::tableRPC.listCommands(); }
     std::optional<Coin> getUnspentOutput(const COutPoint& output) override

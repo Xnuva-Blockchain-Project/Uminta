@@ -55,6 +55,7 @@
 #include <validation.h>
 
 #include <algorithm>
+#include <stdexcept>
 
 #include <QAction>
 #include <QActionGroup>
@@ -605,6 +606,46 @@ void BitcoinGUI::createMenuBar()
 #ifdef XNUVA_NATIVE_CPU_MINING
         m_rename_display_action=file->addAction(tr("Rename wallet display name..."),this,&BitcoinGUI::renameWalletDisplayName);
         m_rename_display_action->setEnabled(false);
+        file->addAction(tr("Quantum Shield receiving address..."),this,[this] {
+            auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
+            if (!model || m_node.shutdownRequested() || isPrivacyModeActivated()) {
+                QMessageBox::warning(this,tr("Quantum Shield"),tr("Select a wallet and turn off privacy mode to display a public receiving address."));
+                return;
+            }
+            if (model->getEncryptionStatus()!=WalletModel::Unlocked ||
+                model->wallet().privateKeysDisabled() || model->wallet().hasExternalSigner()) {
+                QMessageBox::warning(this,tr("Quantum Shield"),tr("An unlocked encrypted local wallet is required."));
+                return;
+            }
+            const auto wallet_name=model->getWalletName();
+            const bool create=!model->wallet().hasProtectedRecord();
+            if (create && QMessageBox::question(this,tr("Create protected receiving record"),
+                tr("Create the protected receiving record for this wallet? Back up the encrypted wallet after creation. Its protected receiving address will be reused."),
+                QMessageBox::Yes|QMessageBox::No,QMessageBox::No)!=QMessageBox::Yes) return;
+            model=walletFrame?walletFrame->currentWalletModel():nullptr;
+            if (!model || model->getWalletName()!=wallet_name ||
+                model->getEncryptionStatus()!=WalletModel::Unlocked ||
+                isPrivacyModeActivated() || m_node.shutdownRequested()) return;
+            try {
+                const auto status=m_node.executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"");
+                if (!status["consensus_integrated"].isTrue() || !status["protected_receiving_enabled"].isTrue()) {
+                    QMessageBox::warning(this,tr("Quantum Shield"),tr("Production protected receiving is not available on this network."));
+                    return;
+                }
+                const std::string uri="/wallet/"+QUrl::toPercentEncoding(wallet_name).toStdString();
+                UniValue args(UniValue::VARR); args.push_back(create);
+                const auto address=m_node.executeRpc("getprotectedaddress",args,uri);
+                if (!address.isStr() || address.get_str().empty()) throw std::runtime_error("Protected address unavailable");
+                refreshParticipationActions();
+                if (m_shield) m_shield->invalidate();
+                QInputDialog::getText(this,tr("Protected receiving address"),
+                    create?tr("Back up your wallet before receiving funds. Copy this public address:"):
+                           tr("Copy this public protected receiving address:"),
+                    QLineEdit::Normal,QString::fromStdString(address.get_str()));
+            } catch (...) {
+                QMessageBox::warning(this,tr("Quantum Shield"),tr("Protected address unavailable. Check the selected wallet, unlock state and network readiness."));
+            }
+        });
 #endif
         file->addAction(m_migrate_wallet_action);
         file->addSeparator();
@@ -1282,13 +1323,14 @@ void BitcoinGUI::gotoShieldPage()
                 try {
                     if (node->shutdownRequested()) return snapshot;
                     const auto status=node->executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"");
-                    snapshot.status=ShieldStatusText(status);
+                    const bool production=status["consensus_integrated"].isTrue();
+                    snapshot.status=production?tr("Production Quantum Shield active"):ShieldStatusText(status);
                     if (!scope.loaded || !scope.has_record || scope.masked || scope.locked) return snapshot;
-                    if (!status["operational_regtest_enforcement"].isTrue() || !status["provider_available"].isTrue()) {
+                    if ((!production && !status["operational_regtest_enforcement"].isTrue()) || !status["provider_available"].isTrue()) {
                         snapshot.detail=tr("Protected inventory is not available on this network."); return snapshot;
                     }
                     const std::string uri="/wallet/"+QUrl::toPercentEncoding(scope.wallet).toStdString();
-                    const auto inventory=node->executeRpc("getqualificationprotectedwallet",UniValue(UniValue::VARR),uri);
+                    const auto inventory=node->executeRpc(production?"getprotectedwallet":"getqualificationprotectedwallet",UniValue(UniValue::VARR),uri);
                     if (inventory["coverage"].get_str()!="full-rescan" || inventory["tip"].get_str()!=status["bestblockhash"].get_str()) {
                         snapshot.detail=tr("Protected inventory is not reconciled to the observed chain tip. Refresh to retry."); return snapshot;
                     }
@@ -1303,7 +1345,8 @@ void BitcoinGUI::gotoShieldPage()
                     for(size_t i=0;i<4;++i) snapshot.amounts[i]=BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,values[i]);
                     snapshot.amounts[4]=BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,total);
                     snapshot.amounts[5]=BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,values[4]);
-                    snapshot.detail=tr("Verified qualification inventory, separate from ordinary balances. Stake eligibility is not added to total.");
+                    snapshot.detail=production?tr("Verified protected inventory, separate from ordinary balances. Stake eligibility is not added to total."):
+                        tr("Verified qualification inventory, separate from ordinary balances. Stake eligibility is not added to total.");
                 } catch (...) { snapshot.detail=tr("Inventory unavailable. The wallet may be locked, busy, or lack a protected record."); }
                 return snapshot;
             },m_wallet_pages);

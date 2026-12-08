@@ -4805,7 +4805,8 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
             tip=db->GetBestBlock();
         }
         auto* cursor=manager.m_blockman.LookupBlockIndex(tip);
-        if (!cursor || !matches(*cursor)) return {};
+        if (!cursor || !matches(*cursor) ||
+            (cursor->nHeight>0 && !cursor->IsValid(BLOCK_VALID_SCRIPTS))) return {};
         const auto* root_index=cursor->GetAncestor(0);
         if (!root_index || root_index->GetBlockHash()!=params.hashGenesisBlock) return {};
         const auto* fork=LastCommonAncestor(cursor,&target);
@@ -4814,7 +4815,7 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
             if (manager.m_interrupt || stop.stop_requested() || !space_available()) return {};
             CCoinsViewCache view(db.get());
             if (cursor!=fork && cursor->nHeight>fork->nHeight &&
-                cursor!=target.GetAncestor(cursor->nHeight)) {
+                (cursor->nHeight>target.nHeight || cursor!=target.GetAncestor(cursor->nHeight))) {
                 CBlock block;
                 CBlockUndo undo;
                 if (!cursor->pprev || !matches(*cursor->pprev) ||

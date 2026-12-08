@@ -62,6 +62,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "utxoupdatepsbt", 1, "descriptors" },
     { "generatetoaddress", 0, "nblocks" },
     { "generatetoaddress", 2, "maxtries" },
+    { "startproductionstaking", 1, "protected" },
     { "createproductionstake", 0, "kernel_height" },
     { "createproductionstake", 2, "current_slot" },
     { "selectprotectedstake", 0, "outputs" },

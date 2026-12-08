@@ -59,6 +59,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <thread>
+#include <chrono>
+#include <mutex>
 
 using interfaces::BlockRef;
 using interfaces::BlockTemplate;
@@ -1448,6 +1451,150 @@ static RPCHelpMan CreateStakeRPC(bool production)
 static RPCHelpMan createqualificationstake() { return CreateStakeRPC(false); }
 static RPCHelpMan createproductionstake() { return CreateStakeRPC(true); }
 
+// Explicitly selected local wallet. Never unlock a wallet, accept a passphrase,
+// expose a key, or fall back to fixture signing in a headless session.
+static bool HeadlessWalletReady(NodeContext& node,const std::string& name,bool protected_mode)
+{
+    if (!node.wallet_loader) return false;
+    for (auto& wallet:node.wallet_loader->getWallets()) {
+        if (wallet->getWalletName()==name)
+            return !wallet->isLocked() && !wallet->privateKeysDisabled() &&
+                !wallet->hasExternalSigner() && (!protected_mode || wallet->hasProtectedRecord());
+    }
+    return false;
+}
+static std::string HeadlessWalletURI(const std::string& name)
+{
+    constexpr char digits[]="0123456789ABCDEF";
+    std::string uri="/wallet/";
+    for (unsigned char byte:name) {
+        uri.push_back('%');
+        uri.push_back(digits[byte>>4]);
+        uri.push_back(digits[byte&15]);
+    }
+    return uri;
+}
+static UniValue HeadlessStakeRPC(NodeContext& node,const std::string& method,
+    const UniValue& args,const std::string& uri={})
+{
+    JSONRPCRequest req;
+    req.context=&node;
+    req.strMethod=method;
+    req.params=args;
+    req.URI=uri;
+    return tableRPC.execute(req);
+}
+static void RunHeadlessStaking(NodeContext& node,std::stop_token stop,
+    std::string wallet,bool protected_mode)
+{
+    struct RunningReset {
+        NodeContext& node;
+        ~RunningReset() { node.headless_staking_running.store(false); }
+    } reset{node};
+    int64_t last_slot=-1;
+    try {
+        const auto uri=HeadlessWalletURI(wallet);
+        while (!stop.stop_requested() && !node.headless_staking_shutdown.load() &&
+            node.exit_status.load()==EXIT_SUCCESS && IsRPCRunning()) {
+            const auto policy=node::ProductionStakingPolicy(node);
+            if (!policy || !HeadlessWalletReady(node,wallet,protected_mode)) break;
+            const int64_t slot=GetTime()/(policy->stake_timestamp_mask+1);
+            if (slot!=last_slot) {
+                last_slot=slot;
+                try {
+                    UniValue candidate;
+                    if (protected_mode) {
+                        const auto inventory=HeadlessStakeRPC(node,"getprotectedwallet",UniValue(UniValue::VARR),uri);
+                        if (inventory["coverage"].get_str()!="full-rescan") break;
+                        const auto& eligible=inventory["eligible"].getValues();
+                        if (!eligible.empty()) {
+                            const size_t groups=(eligible.size()+15)/16;
+                            const size_t first=16*(static_cast<uint64_t>(slot)%groups);
+                            UniValue points(UniValue::VARR),args(UniValue::VARR);
+                            for (size_t i=first;i<eligible.size() && i<first+16;++i) points.push_back(eligible[i]);
+                            args.push_back(points);
+                            candidate=HeadlessStakeRPC(node,"selectprotectedstake",args,uri);
+                        }
+                    } else {
+                        UniValue args(UniValue::VARR);
+                        args.push_back(0); args.push_back(wallet); args.push_back(true);
+                        candidate=HeadlessStakeRPC(node,"createproductionstake",args);
+                    }
+                    if (!candidate.isNull() && !stop.stop_requested() &&
+                        HeadlessWalletReady(node,wallet,protected_mode) &&
+                        node::SubmitFoundingStake(node,candidate["hex"].get_str(),stop))
+                        ++node.headless_staking_accepted;
+                } catch (const UniValue& error) {
+                    // No eligible kernel is ordinary waiting; other errors stop
+                    // the session, rather than retry an unknown wallet failure.
+                    if (!error["code"].isNum() || error["code"].getInt<int>()!=RPC_INVALID_PARAMETER) break;
+                }
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds{250});
+        }
+    } catch (...) {
+        // Fail closed. A fresh explicit start is required.
+    }
+}
+static RPCHelpMan startproductionstaking()
+{
+    return RPCHelpMan{"startproductionstaking","Start one explicit local named-wallet staking session on the enabled production chain. Never unlocks a wallet.",
+        {{"wallet_name",RPCArg::Type::STR,RPCArg::Optional::NO,"Loaded local wallet name"},
+         {"protected",RPCArg::Type::BOOL,RPCArg::Default{true},"Use the native protected record rather than P2PK kernels"}},
+        RPCResult{RPCResult::Type::BOOL,"","Session started"},
+        RPCExamples{HelpExampleCli("startproductionstaking","wallet true")},
+        [](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            const auto wallet=self.Arg<std::string>("wallet_name");
+            const bool protected_mode=self.Arg<bool>("protected");
+            std::lock_guard lock(node.headless_staking_mutex);
+            if (node.headless_staking_shutdown.load() || node.headless_staking_running.load() ||
+                !node::ProductionStakingPolicy(node) || !HeadlessWalletReady(node,wallet,protected_mode))
+                throw JSONRPCError(RPC_MISC_ERROR,"Production staking not ready or session already running");
+            if (node.headless_staking_thread.joinable()) node.headless_staking_thread.join();
+            node.headless_staking_accepted.store(0);
+            node.headless_staking_running.store(true);
+            try {
+                node.headless_staking_thread=std::jthread([&node,wallet,protected_mode](std::stop_token stop){
+                    RunHeadlessStaking(node,stop,wallet,protected_mode);
+                });
+            } catch (...) {
+                node.headless_staking_running.store(false);
+                throw;
+            }
+            return true;
+        }};
+}
+static RPCHelpMan stopproductionstaking()
+{
+    return RPCHelpMan{"stopproductionstaking","Request stop and wait for outstanding local headless staking admission to settle.",
+        {},RPCResult{RPCResult::Type::NUM,"","Accepted blocks in the session"},
+        RPCExamples{HelpExampleCli("stopproductionstaking","")},
+        [](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            std::lock_guard lock(node.headless_staking_mutex);
+            node.headless_staking_thread.request_stop();
+            if (node.headless_staking_thread.joinable()) node.headless_staking_thread.join();
+            return node.headless_staking_accepted.load();
+        }};
+}
+static RPCHelpMan getproductionstakingstatus()
+{
+    return RPCHelpMan{"getproductionstakingstatus","Report local headless staking session status.",
+        {},RPCResult{RPCResult::Type::OBJ,"","",{
+            {RPCResult::Type::BOOL,"running","Session running"},
+            {RPCResult::Type::NUM,"accepted","Accepted blocks"}}},
+        RPCExamples{HelpExampleCli("getproductionstakingstatus","")},
+        [](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            UniValue result(UniValue::VOBJ);
+            result.pushKV("running",node.headless_staking_running.load());
+            result.pushKV("accepted",node.headless_staking_accepted.load());
+            return result;
+        }};
+}
+
+
 #ifdef XNUVA_NATIVE_CPU_MINING
 static RPCHelpMan qualifycontinuousmining()
 {
@@ -1506,6 +1653,9 @@ void RegisterMiningRPCCommands(CRPCTable& t)
         {"mining", &submitheader},
 
         {"mining", &createproductionstake},
+        {"mining", &startproductionstaking},
+        {"mining", &stopproductionstaking},
+        {"mining", &getproductionstakingstatus},
         {"hidden", &createqualificationstake},
         {"hidden", &getqualificationstakedescriptor},
 #ifdef XNUVA_NATIVE_CPU_MINING

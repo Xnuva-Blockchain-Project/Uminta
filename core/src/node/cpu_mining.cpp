@@ -41,7 +41,9 @@ const uint256 REGTEST_GENESIS{xnuva::founding::regtest::BLOCK_ID};
 // Never hold cs_main while checking the connection manager.
 bool MiningReady(NodeContext& node)
 {
-    if (!node.chainman || !node.args || node.chainman->m_interrupt) return false;
+    if (!node.chainman || !node.args || node.chainman->m_interrupt ||
+        node.exit_status.load()!=EXIT_SUCCESS ||
+        (node.shutdown_signal && *node.shutdown_signal)) return false;
     auto& chain=*node.chainman;
     const auto type=chain.GetParams().GetChainType();
     if (type==ChainType::REGTEST)
