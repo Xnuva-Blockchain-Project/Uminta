@@ -23,7 +23,7 @@ namespace interfaces { class Node; }
 class StakingPage final : public QWidget {
     Q_OBJECT
 public:
-    StakingPage(interfaces::Node& node, std::function<WalletModel*()> wallet, QWidget* parent);
+    StakingPage(interfaces::Node& node, std::function<WalletModel*()> wallet, QWidget* parent, std::function<QString(WalletModel*)> display_name = {});
     ~StakingPage() override;
     void requestStop();
     bool busy() const { return m_enabled || m_pending.valid(); }
@@ -44,6 +44,7 @@ private:
     void refresh();
     interfaces::Node& m_node;
     std::function<WalletModel*()> m_wallet;
+    std::function<QString(WalletModel*)> m_display_name;
     std::future<Attempt> m_pending;
     std::stop_source m_cancel;
     std::string m_session_wallet;

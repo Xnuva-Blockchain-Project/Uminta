@@ -83,6 +83,9 @@ public:
     //! Return whether wallet is locked.
     virtual bool isLocked() = 0;
 
+    //! Native immutable protected-record marker; not proof of funds or activation.
+    virtual bool hasProtectedRecord() { return false; }
+
     //! Change wallet passphrase.
     virtual bool changeWalletPassphrase(const SecureString& old_wallet_passphrase,
         const SecureString& new_wallet_passphrase) = 0;

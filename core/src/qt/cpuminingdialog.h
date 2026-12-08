@@ -18,7 +18,7 @@ class CpuMiningPage final : public QWidget
 {
     Q_OBJECT
 public:
-    CpuMiningPage(interfaces::Node& node, std::function<WalletModel*()> wallet, QWidget* parent);
+    CpuMiningPage(interfaces::Node& node, std::function<WalletModel*()> wallet, QWidget* parent, std::function<QString(WalletModel*)> display_name = {});
     ~CpuMiningPage() override;
     void requestStop();
     bool busy() const { return bool(m_session); }
@@ -29,6 +29,7 @@ private:
     void refresh();
     interfaces::Node& m_node;
     std::function<WalletModel*()> m_wallet;
+    std::function<QString(WalletModel*)> m_display_name;
     std::unique_ptr<node::CpuMiningSession> m_session;
     QString m_reward_wallet_name;
     QLabel* m_reward_wallet;

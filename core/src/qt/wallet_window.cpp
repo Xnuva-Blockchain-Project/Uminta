@@ -332,6 +332,8 @@ void BitcoinGUI::createActions()
     connect(m_staking_action, &QAction::triggered, this, &BitcoinGUI::gotoStakingPage);
     m_shield_action=new QAction(platformStyle->SingleColorIcon(":/icons/tx_protected_stake"),tr("Quantum Shield"),this);
     m_shield_action->setCheckable(true);
+    m_shield_action->setVisible(false);
+    m_shield_action->setEnabled(false);
     m_shield_action->setShortcut(QKeySequence(QStringLiteral("Alt+7")));
     tabGroup->addAction(m_shield_action);
     connect(m_shield_action,&QAction::triggered,this,&BitcoinGUI::gotoShieldPage);
@@ -745,7 +747,7 @@ void BitcoinGUI::setClientModel(ClientModel *_clientModel, interfaces::BlockAndH
         m_shield.reset();
         m_staking.reset();
         m_cpu_mining.reset();
-        if (m_shield_action) m_shield_action->setEnabled(false);
+        if (m_shield_action) { m_shield_action->setEnabled(false); m_shield_action->setVisible(false); }
         if (m_staking_action) m_staking_action->setEnabled(false);
         if (m_mining_action) m_mining_action->setEnabled(false);
     }
@@ -929,6 +931,7 @@ void BitcoinGUI::removeWallet(WalletModel* walletModel)
     walletFrame->removeWallet(walletModel);
 #ifdef XNUVA_NATIVE_CPU_MINING
     if (m_shield) m_shield->invalidate();
+    refreshParticipationActions();
 #endif
     updateWindowTitle();
 }
@@ -943,6 +946,7 @@ void BitcoinGUI::setCurrentWallet(WalletModel* wallet_model)
     walletFrame->setCurrentWallet(wallet_model);
 #ifdef XNUVA_NATIVE_CPU_MINING
     if (m_shield) m_shield->invalidate();
+    refreshParticipationActions();
 #endif
     for (int index = 0; index < m_wallet_selector->count(); ++index) {
         if (m_wallet_selector->itemData(index).value<WalletModel*>() == wallet_model) {
@@ -979,7 +983,7 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     receiveCoinsAction->setEnabled(enabled);
     historyAction->setEnabled(enabled && !isPrivacyModeActivated());
 #ifdef XNUVA_NATIVE_CPU_MINING
-    m_shield_action->setEnabled(enabled);
+    if (!enabled) { m_shield_action->setEnabled(false); m_shield_action->setVisible(false); }
     if (m_rename_display_action) m_rename_display_action->setEnabled(enabled);
     if (!enabled && m_wallet_selector_row) m_wallet_selector_row->hide();
     refreshParticipationActions();
@@ -1148,7 +1152,8 @@ void BitcoinGUI::gotoMiningPage()
     }
     if (!m_cpu_mining) {
         m_cpu_mining = std::make_unique<CpuMiningPage>(m_node,
-            [this]{ return walletFrame->currentWalletModel(); }, m_wallet_pages);
+            [this]{ return walletFrame->currentWalletModel(); }, m_wallet_pages,
+            [this](WalletModel* model){ return friendlyWalletName(model); });
         m_wallet_pages->addWidget(m_cpu_mining.get());
         connect(m_cpu_mining.get(), &CpuMiningPage::activityChanged, this,
             [this](bool active, bool stopping) {
@@ -1169,7 +1174,8 @@ void BitcoinGUI::gotoStakingPage()
     }
     if (!m_staking) {
         m_staking = std::make_unique<StakingPage>(m_node,
-            [this]{ return walletFrame->currentWalletModel(); },m_wallet_pages);
+            [this]{ return walletFrame->currentWalletModel(); },m_wallet_pages,
+            [this](WalletModel* model){ return friendlyWalletName(model); });
         m_wallet_pages->addWidget(m_staking.get());
     }
     m_staking_action->setChecked(true);
@@ -1184,6 +1190,11 @@ void BitcoinGUI::refreshParticipationActions()
     m_staking_action->setEnabled(usable && staking);
     m_mining_action->setVisible((walletFrame && mining) || (m_cpu_mining && m_cpu_mining->busy()));
     m_staking_action->setVisible((walletFrame && staking) || (m_staking && m_staking->busy()));
+    auto* model=usable?walletFrame->currentWalletModel():nullptr;
+    const bool shield=model && model->wallet().hasProtectedRecord();
+    if (!shield && m_shield && m_wallet_pages && m_wallet_pages->currentWidget()==m_shield.get()) gotoOverviewPage();
+    m_shield_action->setVisible(shield);
+    m_shield_action->setEnabled(shield);
 }
 void BitcoinGUI::applyParticipation()
 {
@@ -1214,6 +1225,7 @@ QString BitcoinGUI::friendlyWalletName(WalletModel* model) const
     QString fallback=raw.isEmpty()?tr("Default Wallet"):raw;
     if (Params().GetChainType()==ChainType::REGTEST) {
         if (raw==QStringLiteral("hybrid-qualification")) fallback=tr("Main Wallet (test)");
+        if (raw==QStringLiteral("batch1-fresh-classical")) fallback=tr("Standard Wallet (test)");
         if (raw==QStringLiteral("batch1-fresh-protected")) fallback=tr("Quantum Shield Wallet (test)");
     }
     return xnuva::gui::walletDisplayName(WalletDisplayIdentity(model),fallback);
@@ -1256,13 +1268,14 @@ void BitcoinGUI::renameWalletDisplayName()
 }
 void BitcoinGUI::gotoShieldPage()
 {
-    if (!clientModel || !m_wallet_pages || !walletFrame || !walletFrame->currentWalletModel()) { gotoOverviewPage(); return; }
+    if (!clientModel || !m_wallet_pages || !walletFrame || !walletFrame->currentWalletModel() ||
+        !walletFrame->currentWalletModel()->wallet().hasProtectedRecord()) { gotoOverviewPage(); return; }
     if (!m_shield) {
         auto* node=&m_node;
         m_shield=std::make_unique<xnuva::gui::ShieldPage>(
             [this] {
                 auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
-                return xnuva::gui::ShieldScope{model?model->getWalletName():QString{},bool(model),isPrivacyModeActivated(),friendlyWalletName(model)};
+                return xnuva::gui::ShieldScope{model?model->getWalletName():QString{},bool(model),isPrivacyModeActivated(),friendlyWalletName(model),model && model->wallet().hasProtectedRecord(),model && model->getEncryptionStatus()==WalletModel::Locked};
             },
             [node](xnuva::gui::ShieldScope scope) {
                 xnuva::gui::ShieldSnapshot snapshot;
@@ -1270,7 +1283,7 @@ void BitcoinGUI::gotoShieldPage()
                     if (node->shutdownRequested()) return snapshot;
                     const auto status=node->executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"");
                     snapshot.status=ShieldStatusText(status);
-                    if (!scope.loaded || scope.masked) return snapshot;
+                    if (!scope.loaded || !scope.has_record || scope.masked || scope.locked) return snapshot;
                     if (!status["operational_regtest_enforcement"].isTrue() || !status["provider_available"].isTrue()) {
                         snapshot.detail=tr("Protected inventory is not available on this network."); return snapshot;
                     }
@@ -1294,6 +1307,17 @@ void BitcoinGUI::gotoShieldPage()
                 } catch (...) { snapshot.detail=tr("Inventory unavailable. The wallet may be locked, busy, or lack a protected record."); }
                 return snapshot;
             },m_wallet_pages);
+        m_shield->setLockControls([this] {
+            auto* view=walletFrame?walletFrame->currentWalletView():nullptr;
+            auto* model=view?view->getWalletModel():nullptr;
+            if (model && model->wallet().hasProtectedRecord() && model->getEncryptionStatus()==WalletModel::Locked) view->unlockWallet();
+        },[this] {
+            auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
+            if (!model || !model->wallet().hasProtectedRecord()) return;
+            if (m_staking && m_staking->busy()) m_staking->requestStop();
+            if (m_cpu_mining && m_cpu_mining->busy()) m_cpu_mining->requestStop();
+            if (!model->setWalletLocked(true)) QMessageBox::warning(this,tr("Lock wallet"),tr("Wallet could not be locked."));
+        });
         m_wallet_pages->addWidget(m_shield.get());
         connect(this,&BitcoinGUI::setPrivacy,m_shield.get(),[this](bool){ if(m_shield) m_shield->invalidate(); });
     }

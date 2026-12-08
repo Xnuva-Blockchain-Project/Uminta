@@ -79,8 +79,8 @@ protected:
     }
 };
 
-StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wallet,QWidget* parent)
-    : QWidget(parent),m_node(node),m_wallet(std::move(wallet))
+StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wallet,QWidget* parent,std::function<QString(WalletModel*)> display_name)
+    : QWidget(parent),m_node(node),m_wallet(std::move(wallet)),m_display_name(std::move(display_name))
 {
     auto* layout=new QVBoxLayout(this);
     auto* title=new QLabel(tr("Staking"),this);
@@ -155,7 +155,7 @@ void StakingPage::start()
 {
     if (m_enabled || m_pending.valid() || !xnuva::gui::stakingEnabled() || !ready()) return;
     m_session_wallet=m_wallet()->wallet().getWalletName();
-    m_protected_session=m_protected_mode->isChecked();
+    m_protected_session=m_protected_mode->isChecked() && m_wallet()->wallet().hasProtectedRecord();
     m_cancel=std::stop_source{};
     m_enabled=true;
     m_last_slot=-1;
@@ -195,7 +195,7 @@ void StakingPage::refresh() try
 {
     using namespace std::chrono_literals;
     auto* model=m_node.context() && !m_node.shutdownRequested()?m_wallet():nullptr;
-    m_selected->setText(model?model->getDisplayName():tr("No wallet loaded"));
+    m_selected->setText(model?(m_display_name?m_display_name(model):model->getDisplayName()):tr("No wallet loaded"));
     const bool available=ready();
     if (m_enabled && (!available || !model || model->wallet().getWalletName()!=m_session_wallet)) requestStop();
     if (m_pending.valid() && m_pending.wait_for(0s)==std::future_status::ready) {
@@ -311,7 +311,10 @@ void StakingPage::refresh() try
             m_chart->append(elapsed,m_accepted);
         }
     }
-    m_protected_mode->setEnabled(!m_enabled && !m_pending.valid());
+    const bool has_protected=model && model->wallet().hasProtectedRecord();
+    if (!has_protected && !m_enabled && !m_pending.valid()) m_protected_mode->setChecked(false);
+    m_protected_mode->setVisible(has_protected);
+    m_protected_mode->setEnabled(has_protected && !m_enabled && !m_pending.valid());
     m_start->setEnabled(!m_enabled && !m_pending.valid() && available && xnuva::gui::stakingEnabled());
     m_stop->setEnabled(m_enabled);
 }
