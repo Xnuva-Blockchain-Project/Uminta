@@ -36,7 +36,6 @@ using xnuva::consensus_pow::PoWAlgorithm;
 using Clock = std::chrono::steady_clock;
 const uint256 REGTEST_GENESIS{xnuva::founding::regtest::BLOCK_ID};
 
-const uint256 MAIN_GENESIS{"3371d05fac15f3aa5ceb494538e736ea3b9fcb5c78613ef57c0abe3205ac44a3"};
 
 // No policy change to consensus; this is a local safety interlock.
 // Never hold cs_main while checking the connection manager.
@@ -48,7 +47,12 @@ bool MiningReady(NodeContext& node)
     if (type==ChainType::REGTEST)
         return chain.GetConsensus().hashGenesisBlock==REGTEST_GENESIS &&
             xnuva::founding::OperationalRegtestPolicy(chain.GetConsensus()).has_value();
-    if (type!=ChainType::MAIN || chain.GetConsensus().hashGenesisBlock!=MAIN_GENESIS ||
+    // Use the independently approved Uminta identity, never a donor genesis.
+    // Production creation remains explicitly held until that policy is set.
+    const auto main_genesis = uint256::FromHex(xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY.genesis_hash);
+    if (type!=ChainType::MAIN ||
+        !xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled ||
+        !main_genesis || main_genesis->IsNull() || chain.GetConsensus().hashGenesisBlock!=*main_genesis ||
         !node.args->GetBoolArg("-enablemainnetmining",false) ||
         !node.connman ||
         !node.connman->GetNetworkActive() ||

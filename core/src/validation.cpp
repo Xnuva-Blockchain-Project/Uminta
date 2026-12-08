@@ -3009,10 +3009,11 @@ bool Chainstate::FlushStateToDisk(
             {
                 LOG_TIME_MILLIS_WITH_CATEGORY("write block and undo data to disk", BCLog::BENCH);
 
-                // For the native hybrid candidate, every dirty file (including
-                // an older side-branch undo file) must be durable before the
-                // index or issuance/UTXO checkpoint can reference it.
-                if (xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus())) {
+                // Every issuance-tracked founding chain must persist dirty files
+                // (including older side-branch undo) before the index or
+                // issuance/UTXO checkpoint can reference them. This storage
+                // requirement is independent of the selected proof profile.
+                if (m_chainman.GetConsensus().founding_issuance_limits.has_value()) {
                     for (const int file : m_blockman.m_dirty_fileinfo) {
                         // Pruned file entries have no remaining block data.
                         if (m_blockman.m_blockfile_info[file].nSize == 0) continue;
@@ -4947,7 +4948,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
     // branch records even when activation did not change the active tip.
     // Do not force a checkpoint for every historical import record here:
     // the importer has its own activation path and qualification boundary.
-    if (xnuva::founding::OperationalRegtestPolicy(GetConsensus())) {
+    if (GetConsensus().founding_issuance_limits.has_value()) {
         LOCK(cs_main);
         if (!ActiveChainstate().FlushStateToDisk(state, FlushStateMode::FORCE_SYNC)) {
             LogError("%s: hybrid acceptance checkpoint failed (%s)", __func__, state.ToString());
