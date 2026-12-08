@@ -190,10 +190,12 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     ui->setupUi(this);
     ui->labelQuantumShieldStatus->setTextFormat(Qt::PlainText);
     ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
-    auto* shield_refresh = new QPushButton(tr("Refresh Quantum Shield status"), this);
-    shield_refresh->setObjectName("refreshQuantumShieldStatus");
-    ui->topLayout->insertWidget(2, shield_refresh);
-    connect(shield_refresh, &QPushButton::clicked, this, [this] {
+    m_shield_refresh = new QPushButton(tr("Refresh Quantum Shield status"), this);
+    m_shield_refresh->setObjectName("refreshQuantumShieldStatus");
+    ui->topLayout->insertWidget(2, m_shield_refresh);
+    ui->labelQuantumShieldStatus->hide();
+    m_shield_refresh->hide();
+    connect(m_shield_refresh, &QPushButton::clicked, this, [this] {
         m_shield_age.invalidate(); refreshShieldStatus();
     });
     auto* shield_timer=new QTimer(this);
@@ -266,9 +268,21 @@ void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
 void OverviewPage::refreshShieldStatus()
 {
     using namespace std::chrono_literals;
+    // Match Shield navigation: the native record marker is independent of
+    // display aliases and lock state. Ordinary wallets do not poll Shield.
+    const bool has_record=walletModel && walletModel->wallet().hasProtectedRecord();
+    ui->labelQuantumShieldStatus->setVisible(has_record);
+    m_shield_refresh->setVisible(has_record);
     if (m_shield_status.valid() && m_shield_status.wait_for(0s)==std::future_status::ready) {
-        try { ui->labelQuantumShieldStatus->setText(m_shield_status.get()); }
-        catch (...) { ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{})); }
+        try {
+            const auto result=m_shield_status.get();
+            if (has_record) ui->labelQuantumShieldStatus->setText(result);
+        } catch (...) { ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{})); }
+    }
+    if (!has_record) {
+        m_shield_age.invalidate();
+        ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
+        return;
     }
     if (!clientModel || !isVisible() || m_shield_status.valid() ||
         (m_shield_age.isValid() && m_shield_age.elapsed()<10000)) return;
@@ -302,6 +316,8 @@ void OverviewPage::setClientModel(ClientModel *model)
 void OverviewPage::setWalletModel(WalletModel *model)
 {
     this->walletModel = model;
+    m_shield_age.invalidate();
+    refreshShieldStatus();
     if(model && model->getOptionsModel())
     {
         // Set up transaction list

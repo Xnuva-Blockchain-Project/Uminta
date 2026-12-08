@@ -26,6 +26,7 @@ namespace Ui {
 
 QT_BEGIN_NAMESPACE
 class QModelIndex;
+class QPushButton;
 QT_END_NAMESPACE
 
 /** Overview ("home") page widget */
@@ -59,6 +60,7 @@ private:
     bool m_privacy{false};
     std::future<QString> m_shield_status;
     QElapsedTimer m_shield_age;
+    QPushButton* m_shield_refresh{nullptr};
     void refreshShieldStatus();
 
     const PlatformStyle* m_platform_style;
