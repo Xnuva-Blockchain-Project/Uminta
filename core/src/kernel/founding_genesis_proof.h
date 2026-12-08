@@ -6,6 +6,7 @@
 #include <consensus/params.h>
 #include <optional>
 #include <kernel/regtest_genesis_vector.h>
+#include <kernel/mainnet_identity_candidate.h>
 #include <arith_uint256.h>
 #include <crypto/pow/randomx.h>
 #include <uint256.h>
@@ -44,7 +45,7 @@ inline std::optional<uint256> VerifyFoundingGenesisProof(const CBlockHeader& hea
     if (!params.founding_genesis || header.nVersion!=1 || !header.hashPrevBlock.IsNull() ||
         params.hashGenesisBlock==uint256{regtest::BLOCK_ID}) return {};
     const auto& vector=*params.founding_genesis;
-    if (vector.seed.IsNull() || vector.seed==uint256{regtest::SEED} ||
+    if (vector.seed!=uint256{mainnet_candidate::SEED} ||
         vector.proof.IsNull() || vector.merkle.IsNull() ||
         header.hashMerkleRoot!=vector.merkle) return {};
     const auto expected=ConstructGenesis(header.nTime,header.nBits,header.nNonce);

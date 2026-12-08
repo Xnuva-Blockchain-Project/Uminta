@@ -37,7 +37,7 @@ int Candidate(int argc, char** argv)
     bool negative=false,overflow=false;
     arith_uint256 target;
     target.SetCompact(bits,&negative,&overflow);
-    if (time<=regtest::TIME || !seed || seed->IsNull() || *seed==uint256{regtest::SEED} ||
+    if (time<=regtest::TIME || !seed || *seed!=uint256{mainnet_candidate::SEED} ||
         negative || overflow || target==arith_uint256{} || target.GetCompact()!=bits ||
         attempts==0 || uint64_t{start}+attempts>uint64_t{std::numeric_limits<uint32_t>::max()}+1)
         throw std::runtime_error("Invalid or fixture-derived genesis candidate parameters");
