@@ -9,6 +9,11 @@
 #include <qt/cpuminingdialog.h>
 #include <qt/stakingpage.h>
 #include <qt/overviewpage.h>
+#include <common/args.h>
+#include <util/fs.h>
+#include <QSignalBlocker>
+#include <QRegularExpression>
+#include <QLineEdit>
 #include <walletgui.h>
 #include <QUrl>
 #include <univalue.h>
@@ -135,7 +140,15 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
 #ifdef XNUVA_NATIVE_CPU_MINING
         m_wallet_pages = new QStackedWidget(this);
         m_wallet_pages->addWidget(walletFrame);
-        setCentralWidget(m_wallet_pages);
+        auto* wallet_host=new QWidget(this);
+        auto* host_layout=new QVBoxLayout(wallet_host);
+        host_layout->setContentsMargins(0,0,0,0);
+        host_layout->setSpacing(0);
+        m_wallet_selector_row=xnuva::gui::walletSelectorRow(wallet_host,m_wallet_selector);
+        m_wallet_selector_row->hide();
+        host_layout->addWidget(m_wallet_selector_row);
+        host_layout->addWidget(m_wallet_pages,1);
+        setCentralWidget(wallet_host);
 #else
         setCentralWidget(walletFrame);
 #endif
@@ -312,6 +325,8 @@ void BitcoinGUI::createActions()
     connect(m_mining_action, &QAction::triggered, this, &BitcoinGUI::gotoMiningPage);
     m_staking_action = new QAction(platformStyle->SingleColorIcon(":/icons/tx_staked"), tr("&Staking"), this);
     m_staking_action->setCheckable(true);
+    m_mining_action->setVisible(xnuva::gui::miningEnabled());
+    m_staking_action->setVisible(xnuva::gui::stakingEnabled());
     m_staking_action->setShortcut(QKeySequence(QStringLiteral("Alt+6")));
     tabGroup->addAction(m_staking_action);
     connect(m_staking_action, &QAction::triggered, this, &BitcoinGUI::gotoStakingPage);
@@ -585,6 +600,10 @@ void BitcoinGUI::createMenuBar()
         file->addAction(m_open_wallet_action);
         file->addAction(m_close_wallet_action);
         file->addAction(m_close_all_wallets_action);
+#ifdef XNUVA_NATIVE_CPU_MINING
+        m_rename_display_action=file->addAction(tr("Rename wallet display name..."),this,&BitcoinGUI::renameWalletDisplayName);
+        m_rename_display_action->setEnabled(false);
+#endif
         file->addAction(m_migrate_wallet_action);
         file->addSeparator();
         file->addAction(backupWalletAction);
@@ -691,6 +710,11 @@ void BitcoinGUI::createToolBars()
         overviewAction->setChecked(true);
 
 #ifdef ENABLE_WALLET
+#ifdef XNUVA_NATIVE_CPU_MINING
+        // A central, non-overflowing selector row is created before actions.
+        connect(m_wallet_selector,qOverload<int>(&QComboBox::currentIndexChanged),this,&BitcoinGUI::setCurrentWalletBySelectorIndex);
+        refreshParticipationActions();
+#else
         QWidget *spacer = new QWidget();
         spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         toolbar->addWidget(spacer);
@@ -708,6 +732,7 @@ void BitcoinGUI::createToolBars()
 
         m_wallet_selector_label_action->setVisible(false);
         m_wallet_selector_action->setVisible(false);
+#endif // XNUVA_NATIVE_CPU_MINING
 #endif
     }
 }
@@ -844,10 +869,13 @@ void BitcoinGUI::addWallet(WalletModel* walletModel)
     rpcConsole->addWallet(walletModel);
     if (m_wallet_selector->count() == 0) {
         setWalletActionsEnabled(true);
-    } else if (m_wallet_selector->count() == 1) {
+    }
+#ifndef XNUVA_NATIVE_CPU_MINING
+    else if (m_wallet_selector->count() == 1) {
         m_wallet_selector_label_action->setVisible(true);
         m_wallet_selector_action->setVisible(true);
     }
+#endif
 
     connect(wallet_view, &WalletView::outOfSyncWarningClicked, this, &BitcoinGUI::showModalOverlay);
     connect(wallet_view, &WalletView::transactionClicked, this, &BitcoinGUI::gotoHistoryPage);
@@ -859,8 +887,17 @@ void BitcoinGUI::addWallet(WalletModel* walletModel)
     connect(wallet_view, &WalletView::incomingTransaction, this, &BitcoinGUI::incomingTransaction);
     connect(this, &BitcoinGUI::setPrivacy, wallet_view, &WalletView::setPrivacy);
     wallet_view->setPrivacy(isPrivacyModeActivated());
-    const QString display_name = walletModel->getDisplayName();
+#ifdef XNUVA_NATIVE_CPU_MINING
+    const QString display_name=friendlyWalletName(walletModel);
+#else
+    const QString display_name=walletModel->getDisplayName();
+#endif
     m_wallet_selector->addItem(display_name, QVariant::fromValue(walletModel));
+#ifdef XNUVA_NATIVE_CPU_MINING
+    m_wallet_selector->setItemData(m_wallet_selector->count()-1, walletModel->getWalletName(), Qt::ToolTipRole);
+    m_wallet_selector_row->setVisible(m_wallet_selector->count()>0);
+    updateWindowTitle();
+#endif
 }
 
 void BitcoinGUI::removeWallet(WalletModel* walletModel)
@@ -879,10 +916,15 @@ void BitcoinGUI::removeWallet(WalletModel* walletModel)
     if (m_wallet_selector->count() == 0) {
         setWalletActionsEnabled(false);
         overviewAction->setChecked(true);
-    } else if (m_wallet_selector->count() == 1) {
+    }
+#ifndef XNUVA_NATIVE_CPU_MINING
+    else if (m_wallet_selector->count() == 1) {
         m_wallet_selector_label_action->setVisible(false);
         m_wallet_selector_action->setVisible(false);
     }
+#else
+    m_wallet_selector_row->setVisible(m_wallet_selector->count()>0);
+#endif
     rpcConsole->removeWallet(walletModel);
     walletFrame->removeWallet(walletModel);
 #ifdef XNUVA_NATIVE_CPU_MINING
@@ -938,6 +980,8 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     historyAction->setEnabled(enabled && !isPrivacyModeActivated());
 #ifdef XNUVA_NATIVE_CPU_MINING
     m_shield_action->setEnabled(enabled);
+    if (m_rename_display_action) m_rename_display_action->setEnabled(enabled);
+    if (!enabled && m_wallet_selector_row) m_wallet_selector_row->hide();
     refreshParticipationActions();
     if (!enabled && m_staking) m_staking->requestStop();
     if (!enabled && m_wallet_pages) {
@@ -1135,11 +1179,11 @@ void BitcoinGUI::refreshParticipationActions()
 {
     if (!m_mining_action || !m_staking_action) return;
     const bool mining=xnuva::gui::miningEnabled(), staking=xnuva::gui::stakingEnabled();
-    const bool usable=overviewAction && overviewAction->isEnabled() && clientModel;
+    const bool usable=overviewAction && overviewAction->isEnabled() && clientModel && walletFrame;
     m_mining_action->setEnabled(usable && mining);
     m_staking_action->setEnabled(usable && staking);
-    m_mining_action->setVisible(mining || (m_cpu_mining && m_cpu_mining->busy()));
-    m_staking_action->setVisible(staking || (m_staking && m_staking->busy()));
+    m_mining_action->setVisible((walletFrame && mining) || (m_cpu_mining && m_cpu_mining->busy()));
+    m_staking_action->setVisible((walletFrame && staking) || (m_staking && m_staking->busy()));
 }
 void BitcoinGUI::applyParticipation()
 {
@@ -1153,6 +1197,63 @@ void BitcoinGUI::applyParticipation()
     }
     refreshParticipationActions();
 }
+static QString WalletDisplayIdentity(WalletModel* model)
+{
+    // Alias namespace is local to the chain data directory and wallet directory.
+    // Length prefixes avoid ambiguity in names containing delimiters.
+    const auto data=QString::fromStdString(fs::PathToString(gArgs.GetDataDirNet()));
+    const auto dir=QString::fromStdString(gArgs.GetArg("-walletdir",""));
+    const auto name=model->getWalletName();
+    return QString::number(data.size())+QStringLiteral(":")+data+
+        QString::number(dir.size())+QStringLiteral(":")+dir+name;
+}
+QString BitcoinGUI::friendlyWalletName(WalletModel* model) const
+{
+    if (!model) return tr("No wallet loaded");
+    const auto raw=model->getWalletName();
+    QString fallback=raw.isEmpty()?tr("Default Wallet"):raw;
+    if (Params().GetChainType()==ChainType::REGTEST) {
+        if (raw==QStringLiteral("hybrid-qualification")) fallback=tr("Main Wallet (test)");
+        if (raw==QStringLiteral("batch1-fresh-protected")) fallback=tr("Quantum Shield Wallet (test)");
+    }
+    return xnuva::gui::walletDisplayName(WalletDisplayIdentity(model),fallback);
+}
+void BitcoinGUI::renameWalletDisplayName()
+{
+    auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
+    if (!model) return;
+    const auto identity=WalletDisplayIdentity(model);
+    const auto old=friendlyWalletName(model);
+    bool ok=false;
+    const auto name=QInputDialog::getText(this,tr("Rename wallet display name"),
+        tr("Display name only. Keys, addresses and wallet files remain unchanged. Leave blank to restore the default name."),
+        QLineEdit::Normal,old,&ok).trimmed();
+    if (!ok) return;
+    // Dialog runs a nested event loop: recheck the selected identity before saving.
+    model=walletFrame?walletFrame->currentWalletModel():nullptr;
+    if (!model || WalletDisplayIdentity(model)!=identity) return;
+    if (name.size()>64 || name.contains(QRegularExpression(QStringLiteral("[\\x00-\\x1f\\x7f]")))) {
+        QMessageBox::warning(this,tr("Invalid display name"),tr("Use at most 64 printable characters."));
+        return;
+    }
+    if (!name.isEmpty()) {
+        for(int i=0;i<m_wallet_selector->count();++i) {
+            auto* other=m_wallet_selector->itemData(i).value<WalletModel*>();
+            if (other && other!=model && friendlyWalletName(other).compare(name,Qt::CaseInsensitive)==0) {
+                QMessageBox::warning(this,tr("Duplicate display name"),tr("Choose a different name to distinguish your wallets."));
+                return;
+            }
+        }
+    }
+    xnuva::gui::saveWalletDisplayName(identity,name);
+    const int index=m_wallet_selector->findData(QVariant::fromValue(model));
+    if(index>=0) {
+        const QSignalBlocker blocker(m_wallet_selector);
+        m_wallet_selector->setItemText(index,friendlyWalletName(model));
+    }
+    if(m_shield) m_shield->invalidate();
+    updateWindowTitle();
+}
 void BitcoinGUI::gotoShieldPage()
 {
     if (!clientModel || !m_wallet_pages || !walletFrame || !walletFrame->currentWalletModel()) { gotoOverviewPage(); return; }
@@ -1161,7 +1262,7 @@ void BitcoinGUI::gotoShieldPage()
         m_shield=std::make_unique<xnuva::gui::ShieldPage>(
             [this] {
                 auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
-                return xnuva::gui::ShieldScope{model?model->getWalletName():QString{},bool(model),isPrivacyModeActivated()};
+                return xnuva::gui::ShieldScope{model?model->getWalletName():QString{},bool(model),isPrivacyModeActivated(),friendlyWalletName(model)};
             },
             [node](xnuva::gui::ShieldScope scope) {
                 xnuva::gui::ShieldSnapshot snapshot;
@@ -1772,9 +1873,13 @@ void BitcoinGUI::updateWindowTitle()
 #ifdef ENABLE_WALLET
     if (walletFrame) {
         WalletModel* const wallet_model = walletFrame->currentWalletModel();
+#ifdef XNUVA_NATIVE_CPU_MINING
+        if(wallet_model) window_title += " - " + friendlyWalletName(wallet_model);
+#else
         if (wallet_model && !wallet_model->getWalletName().isEmpty()) {
             window_title += " - " + wallet_model->getDisplayName();
         }
+#endif
     }
 #endif
     if (!m_network_style->getTitleAddText().isEmpty()) {

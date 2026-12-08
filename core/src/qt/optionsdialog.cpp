@@ -95,7 +95,7 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
 {
     ui->setupUi(this);
 #ifdef XNUVA_NATIVE_CPU_MINING
-    if (enableWallet) ui->tabWidget->addTab(xnuva::gui::participationOptions(ui->tabWidget,m_mining_opt,m_staking_opt),tr("Mining & Staking"));
+    if (enableWallet) ui->tabWidget->addTab(xnuva::gui::participationOptions(ui->tabWidget,m_mining_opt,m_staking_opt),tr("Mining and Staking"));
 #endif
 
     ui->verticalLayout->setStretchFactor(ui->tabWidget, 1);

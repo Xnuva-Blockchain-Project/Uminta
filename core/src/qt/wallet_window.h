@@ -138,6 +138,10 @@ private:
     void gotoShieldPage();
     void applyParticipation();
     void refreshParticipationActions();
+    QWidget* m_wallet_selector_row{nullptr};
+    QAction* m_rename_display_action{nullptr};
+    QString friendlyWalletName(WalletModel* model) const;
+    void renameWalletDisplayName();
 #endif
 
     UnitDisplayStatusBarControl* unitDisplayControl = nullptr;
