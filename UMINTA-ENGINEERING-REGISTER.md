@@ -1,6 +1,10 @@
 # Uminta Profundus — authoritative engineering register
 Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
 
+## Consolidated link correction: owned staking RPC argument — 8 December 2026
+
+Operator evidence: b80c9b5 reached final umintad link; the prior comparator diagnostics are cleared. Link failed on unsupported RPCHelpMan::ArgValue<const std::string&> from startproductionstaking. Existing rpc/util.cpp explicitly instantiates std::string_view, not std::string. Use supported Arg<std::string_view> and copy immediately into an owning std::string before capture by the asynchronous worker. No generic RPC template or session semantics change. Reviewed argument types in mining.cpp and wallet/rpc/wallet.cpp against existing specializations. This recurring class of integration defect should have been caught before operator compilation; maintain compile/link and packaged executable smoke as release gates, not repeat completed regtest campaigns. Resume existing incremental build only. Not linked or qualified yet.
+
 ## Consolidated build correction: native hash ordering — 8 December 2026
 
 T620 build of 3fc6c961 failed compiling wallet/rpc/wallet.cpp through founding_hybrid.h lines 53/55. Both diagnostics are unsupported uint256 operator>; no successful consolidated build or focused assertion yet. Native uint256 exposes lexicographic operator< (not numeric arith_uint256 ordering). Replace aa>ba and at>bt with equivalent reversed less-than comparisons, preserving work-first, anchor, suffix height, tip tie order. Added assertions to the existing arithmetic-only invocation for symmetric anchor/tip ties and work precedence; no repeated chain campaign. Resume the same verified incremental build cache at this correction. Preserve all prior scoped passes. Public release remains NO-GO; publish only qualified packaged binaries after dependency, clean installation/startup and required operational checks; no end-user compilation repair. Source correction not yet compiled.

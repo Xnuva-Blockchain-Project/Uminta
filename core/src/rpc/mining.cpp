@@ -1551,7 +1551,8 @@ static RPCHelpMan startproductionstaking()
         RPCExamples{HelpExampleCli("startproductionstaking","wallet true")},
         [](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
             auto& node=EnsureAnyNodeContext(request.context);
-            const auto wallet=self.Arg<std::string>("wallet_name");
+            // Copy the request view before the asynchronous staking worker captures it.
+            const std::string wallet{self.Arg<std::string_view>("wallet_name")};
             const bool protected_mode=self.Arg<bool>("protected");
             std::lock_guard lock(node.headless_staking_mutex);
             if (node.headless_staking_shutdown.load() || node.headless_staking_running.load() ||
