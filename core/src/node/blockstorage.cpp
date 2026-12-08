@@ -494,6 +494,9 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
     proofs.reserve(vSortedByHeight.size());
     std::unordered_set<const CBlockIndex*> verified_indices;
     CBlockIndex* previous_index{nullptr};
+    const auto adaptive_policy = GetConsensus().founding_adaptive
+        ? xnuva::founding::FoundingHybridPolicy(GetConsensus()) : std::nullopt;
+    if (GetConsensus().founding_adaptive && !adaptive_policy) return false;
     for (CBlockIndex* pindex : vSortedByHeight) {
         if (m_interrupt) return false;
         if (previous_index && pindex->nHeight > previous_index->nHeight + 1) {
@@ -533,6 +536,13 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
                 !(pindex->nStatus & BLOCK_HAVE_UNDO) || !(pindex->nStatus & BLOCK_HAVE_DATA) ||
                 !ReadBlock(stored,*pindex)) return false;
         } else {
+        if (adaptive_policy && parent) {
+            const auto expected=xnuva::founding::NextHeaderWorkBits(*adaptive_policy,*parent);
+            if (!expected || header.nBits != *expected) {
+                LogError("Uminta startup: adaptive work target mismatch at height %d", pindex->nHeight);
+                return false;
+            }
+        }
         const auto algorithm = xnuva::consensus_pow::SelectPoWAlgorithm(
             pindex->nHeight, GetConsensus());
         if (!algorithm) return false;

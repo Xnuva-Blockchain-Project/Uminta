@@ -3280,12 +3280,22 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
         LOCK(cs_main);
         for (const auto& header:headers) {
             const auto* known=m_chainman.m_blockman.LookupBlockIndex(header.GetHash());
-            if (known && (known->nStatus & BLOCK_HAVE_DATA)) continue;
+            if (known && (known->nStatus & BLOCK_HAVE_DATA)) {
+                if (!known->IsValid(BLOCK_VALID_SCRIPTS)) return;
+                const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(known->GetBlockHash());
+                if (!record || !record->WellFormed() || !record->hybrid.Tracked() ||
+                    record->height!=known->nHeight || record->block!=known->GetBlockHash()) return;
+                continue;
+            }
             const auto* parent=m_chainman.m_blockman.LookupBlockIndex(header.hashPrevBlock);
             if (!parent || !(parent->nStatus & BLOCK_HAVE_DATA)) return;
             // Never request a descendant before its full parent is authenticated.
             if (!parent->IsValid(BLOCK_VALID_SCRIPTS) &&
-                parent->GetBlockHash()!=m_chainparams.GetConsensus().hashGenesisBlock) return;
+                !(parent->nHeight==0 && parent->IsValid(BLOCK_VALID_TRANSACTIONS) &&
+                  parent->GetBlockHash()==m_chainparams.GetConsensus().hashGenesisBlock)) return;
+            const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(parent->GetBlockHash());
+            if (!record || !record->WellFormed() || !record->hybrid.Tracked() ||
+                record->height!=parent->nHeight || record->block!=parent->GetBlockHash()) return;
             peer.m_founding_requested_hash=header.GetHash();
             peer.m_founding_requested_parent=header.hashPrevBlock;
             peer.m_founding_request_deadline=SteadyClock::now()+std::chrono::seconds{30};
@@ -3760,12 +3770,19 @@ void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlo
 {
     bool new_block{false};
     const bool accepted=m_chainman.ProcessNewBlock(block, force_processing, min_pow_checked, &new_block);
-    if (accepted && new_block && m_chainparams.GetConsensus().founding_issuance_limits && node.addr.IsLocal()) {
-        // Continue sequential full-block sync from the accepted index entry.
-        // This supports the active-parent candidate, not arbitrary stake forks.
+    if (accepted && m_chainparams.GetConsensus().founding_issuance_limits && node.addr.IsLocal()) {
+        // ProcessNewBlock success can mean stored data without a connected
+        // block, or an already known block supplied concurrently by another
+        // peer. Continue only from authenticated, durable history.
         LOCK(cs_main);
-        if (const auto* index=m_chainman.m_blockman.LookupBlockIndex(block->GetHash()))
-            MakeAndPushMessage(node,NetMsgType::GETHEADERS,GetLocator(index),uint256{});
+        const auto* index=m_chainman.m_blockman.LookupBlockIndex(block->GetHash());
+        if (index && index->IsValid(BLOCK_VALID_SCRIPTS) &&
+            (index->nStatus & BLOCK_HAVE_DATA)) {
+            const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(index->GetBlockHash());
+            if (record && record->WellFormed() && record->hybrid.Tracked() &&
+                record->height==index->nHeight && record->block==index->GetBlockHash())
+                MakeAndPushMessage(node,NetMsgType::GETHEADERS,GetLocator(index),uint256{});
+        }
     }
     if (new_block) {
         node.m_last_block_time = GetTime<std::chrono::seconds>();
@@ -5147,6 +5164,8 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
 
     if (msg_type == NetMsgType::BLOCKTXN)
     {
+        // Founding framing requires the full block, including detached stake signatures.
+        if (m_chainparams.GetConsensus().founding_issuance_limits) return;
         // Ignore blocktxn received while importing
         if (m_chainman.m_blockman.LoadingBlocks()) {
             LogDebug(BCLog::NET, "Unexpected blocktxn message received from peer %d\n", pfrom.GetId());
@@ -6538,7 +6557,9 @@ bool PeerManagerImpl::SendMessages(CNode& node)
         // Message: getdata (blocks)
         //
         std::vector<CInv> vGetData;
-        if (CanServeBlocks(peer) && ((sync_blocks_and_headers_from_peer && !IsLimitedPeer(peer)) || !m_chainman.IsInitialBlockDownload()) && state.vBlocksInFlight.size() < MAX_BLOCKS_IN_TRANSIT_PER_PEER) {
+        // Founding peers use the exact parent-bound full-block request path,
+        // not the inherited parallel headers-first block scheduler.
+        if (!consensusParams.founding_issuance_limits && CanServeBlocks(peer) && ((sync_blocks_and_headers_from_peer && !IsLimitedPeer(peer)) || !m_chainman.IsInitialBlockDownload()) && state.vBlocksInFlight.size() < MAX_BLOCKS_IN_TRANSIT_PER_PEER) {
             std::vector<const CBlockIndex*> vToDownload;
             NodeId staller = -1;
             auto get_inflight_budget = [&state]() {

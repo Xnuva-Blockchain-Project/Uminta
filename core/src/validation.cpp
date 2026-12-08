@@ -2458,8 +2458,9 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
 
     const auto& monetary_params = params.GetConsensus();
     const auto work_policy = FoundingWorkPolicy(monetary_params);
-    if (monetary_params.founding_issuance_limits && (!work_policy || params.GetChainType() != ChainType::REGTEST))
-        return state.Error("Uminta invalid isolated founding reward configuration");
+    if (monetary_params.founding_issuance_limits && (!work_policy || params.GetChainType() != ChainType::REGTEST ||
+        !xnuva::founding::OperationalRegtestPolicy(monetary_params)))
+        return state.Error("Uminta invalid or held founding hybrid configuration");
 
     // Special case for the genesis block, skipping connection of its transactions
     // (its coinbase is unspendable)
