@@ -4,6 +4,8 @@
 // Founding isolation hold: no legacy network can be constructed by Uminta.
 #include <kernel/chainparams.h>
 #include <kernel/founding_genesis.h>
+#include <kernel/founding_genesis_proof.h>
+#include <algorithm>
 #include <kernel/regtest_genesis_vector.h>
 #include <consensus/founding_monetary_policy.h>
 #include <arith_uint256.h>
@@ -15,6 +17,59 @@ namespace {
 {
     throw std::runtime_error("Uminta founding hold: independent genesis and native consensus are not yet qualified");
 }
+}
+
+std::optional<Consensus::Params> CChainParams::MainnetConsensusCandidate(const CScript& development)
+{
+    using namespace xnuva::founding;
+    // Require a nonzero genesis-bound protected receiving commitment.
+    // Public script shape is not evidence of ownership or spendability.
+    if (development.size()!=34 || development[0]!=OP_2 || development[1]!=32 ||
+        std::all_of(development.begin()+2,development.end(),[](unsigned char b){return b==0;})) return {};
+    const auto genesis=VerifiedMainnetGenesisCandidate();
+    if (!genesis) return {};
+    Consensus::Params c{};
+    c.hashGenesisBlock=genesis->GetHash();
+    c.nSubsidyHalvingInterval=std::numeric_limits<int>::max();
+    c.nRecoveryActivationHeight=-1;
+    c.BIP34Height=1;
+    c.BIP65Height=1;
+    c.BIP66Height=1;
+    c.CSVHeight=1;
+    c.SegwitHeight=1;
+    c.MinBIP9WarningHeight=1;
+    c.vDeployments[Consensus::DEPLOYMENT_TESTDUMMY].bit=28;
+    c.vDeployments[Consensus::DEPLOYMENT_TAPROOT].bit=2;
+    c.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nStartTime=Consensus::BIP9Deployment::ALWAYS_ACTIVE;
+    c.vDeployments[Consensus::DEPLOYMENT_TAPROOT].nTimeout=Consensus::BIP9Deployment::NO_TIMEOUT;
+    c.randomx_activation_height=1;
+    c.randomx_seed_epoch_length=RANDOMX_SEED_EPOCH_BLOCKS;
+    arith_uint256 work,stake;
+    work.SetCompact(mainnet_candidate::WORK_LIMIT_BITS);
+    stake.SetCompact(mainnet_candidate::STAKE_LIMIT_BITS);
+    c.powLimit=ArithToUint256(work);
+    c.fPowAllowMinDifficultyBlocks=false;
+    c.fPowNoRetargeting=false;
+    c.enforce_BIP94=false;
+    c.nPowTargetSpacing=TARGET_BLOCK_SECONDS;
+    c.nPowTargetTimespan=TARGET_BLOCK_SECONDS*RANDOMX_SEED_EPOCH_BLOCKS;
+    c.founding_issuance_limits=PRODUCTION_ISSUANCE_LIMITS;
+    c.founding_development_script.assign(development.begin(),development.end());
+    c.founding_adaptive=Consensus::Params::FoundingAdaptiveParams{
+        ArithToUint256(stake),mainnet_candidate::STAKE_TIMESTAMP_MASK,
+        mainnet_candidate::RETARGET_INTERVALS,mainnet_candidate::BRANCH_STEPS,
+        mainnet_candidate::BRANCH_CACHE_BYTES,mainnet_candidate::BRANCH_SCRATCH_BYTES,
+        mainnet_candidate::INITIAL_WORK_BITS,mainnet_candidate::INITIAL_STAKE_BITS};
+    c.founding_genesis=Consensus::Params::FoundingGenesisVector{
+        uint256{mainnet_candidate::SEED},uint256{mainnet_candidate::GENESIS_MERKLE},
+        uint256{mainnet_candidate::GENESIS_PROOF}};
+    c.founding_shield=Consensus::Params::FoundingShieldParams{
+        Consensus::Params::FoundingShieldParams::Encoding::genesis_bound_v2_candidate,
+        mainnet_candidate::SHIELD_AUTHORIZATION_COST,mainnet_candidate::SHIELD_BLOCK_LIMIT};
+    if (!c.founding_shield->Valid()) return {};
+    c.nMinimumChainWork.SetNull();
+    c.defaultAssumeValid.SetNull();
+    return c;
 }
 
 std::unique_ptr<const CChainParams> CChainParams::Main() { FoundingHold(); }

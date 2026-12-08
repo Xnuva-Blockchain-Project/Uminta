@@ -3,6 +3,8 @@
 
 #include <arith_uint256.h>
 #include <chain.h>
+#include <kernel/mainnet_identity_candidate.h>
+#include <kernel/chainparams.h>
 #include <consensus/founding_issuance_record.h>
 #include <optional>
 #include <uint256.h>
@@ -31,6 +33,21 @@ inline constexpr ChainIdentityPolicy MAINNET_CHAIN_IDENTITY_POLICY{
     /* minimum_chainwork = */ "",
     /* production_block_creation_enabled = */ false,
 };
+
+// Independent explicit release gate. No CLI option can lift the public
+// peer hold; use the same decision in startup, receive and send paths.
+inline constexpr bool MAINNET_PUBLIC_PEERS_ENABLED=false;
+inline bool FoundingPublicPeersEnabled(const CChainParams& params)
+{
+    const auto& c=params.GetConsensus();
+    return MAINNET_PUBLIC_PEERS_ENABLED &&
+        MAINNET_CHAIN_IDENTITY_POLICY.production_block_creation_enabled &&
+        params.GetChainType()==ChainType::MAIN &&
+        c.hashGenesisBlock==uint256{xnuva::founding::mainnet_candidate::GENESIS_BLOCK_ID} &&
+        c.founding_issuance_limits &&
+        xnuva::founding::MatchesProductionLimits(*c.founding_issuance_limits) &&
+        c.founding_adaptive && c.founding_shield && c.founding_shield->Valid();
+}
 
 // Caller holds cs_main when inspecting the live block index.
 // The explicit policy parameter permits isolated positive and negative tests.

@@ -30,5 +30,17 @@ inline constexpr uint32_t GENESIS_NONCE=83;
 inline constexpr char GENESIS_MERKLE[]="c9f72ebd8c0c10b4daa4500031861ba71082f6216f2fc4c747e5b398aee7ecf7";
 inline constexpr char GENESIS_BLOCK_ID[]="2747cbcdc7fe738c13bb2aa2c317a2bc947710dc338a12fbdb5608b6ed5ee6e4";
 inline constexpr char GENESIS_PROOF[]="00035245c2d66d55ddceb3f141c337ece4e0370d4de4c0efa2e7b6f893700d9d";
+// Explicit candidate verification units: one dual authorization costs
+// one unit; a protected coinstake plus header consumes two. Conservative
+// founding budget pending affected-path performance and security review.
+inline constexpr uint64_t SHIELD_AUTHORIZATION_COST=1;
+inline constexpr uint64_t SHIELD_BLOCK_LIMIT=16;
+inline constexpr uint32_t STAKE_TIMESTAMP_MASK=15;
+inline constexpr uint32_t RETARGET_INTERVALS=16;
+// Local branch service resource bounds; NOT a consensus reorg limit or a
+// hard filesystem quota. Public service remains held.
+inline constexpr int BRANCH_STEPS=8;
+inline constexpr uint64_t BRANCH_CACHE_BYTES=32ULL*1024*1024;
+inline constexpr uint64_t BRANCH_SCRATCH_BYTES=1024ULL*1024*1024;
 // No production recipient, final approval or activation here.
 } // namespace xnuva::founding::mainnet_candidate

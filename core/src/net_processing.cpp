@@ -18,6 +18,8 @@
 #include <blockfilter.h>
 #include <chain.h>
 #include <chainparams.h>
+#include <chain_identity_security.h>
+#include <consensus/consensus.h>
 #include <common/bloom.h>
 #include <consensus/amount.h>
 #include <consensus/params.h>
@@ -3284,7 +3286,7 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
     if (m_chainparams.GetConsensus().founding_issuance_limits) {
         // Loopback campaign: headers are inventory hints only. Request one
         // full block at a time; no unverified header receives work or stake credit.
-        if (!pfrom.addr.IsLocal() || via_compact_block || !CheckHeadersAreContinuous(headers)) return;
+        if ((!pfrom.addr.IsLocal() && !xnuva::security::FoundingPublicPeersEnabled(m_chainparams)) || via_compact_block || !CheckHeadersAreContinuous(headers)) return;
         const bool adaptive=m_chainparams.GetConsensus().founding_adaptive.has_value();
         if (adaptive) {
             const auto now=SteadyClock::now();
@@ -3833,7 +3835,8 @@ void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlo
             peer->m_founding_headers_deadline={};
         }
     }
-    if (accepted && m_chainparams.GetConsensus().founding_issuance_limits && node.addr.IsLocal()) {
+    if (accepted && m_chainparams.GetConsensus().founding_issuance_limits &&
+        (node.addr.IsLocal() || xnuva::security::FoundingPublicPeersEnabled(m_chainparams))) {
         // ProcessNewBlock success can mean stored data without a connected
         // block, or an already known block supplied concurrently by another
         // peer. Continue only from authenticated, durable history.
@@ -4008,7 +4011,8 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
     AssertLockHeld(g_msgproc_mutex);
     // Enforce the existing founding local-only hold before dispatching ANY
     // peer message, not merely during SendMessages or BLOCK handling.
-    if (m_chainparams.GetConsensus().founding_issuance_limits && !pfrom.addr.IsLocal()) {
+    if (m_chainparams.GetConsensus().founding_issuance_limits && !pfrom.addr.IsLocal() &&
+        !xnuva::security::FoundingPublicPeersEnabled(m_chainparams)) {
         pfrom.fDisconnect=true;
         return;
     }
@@ -5258,6 +5262,9 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
             return;
         }
 
+        const bool founding_adaptive=m_chainparams.GetConsensus().founding_adaptive.has_value();
+        if (founding_adaptive && (SteadyClock::now()>=peer.m_founding_headers_deadline ||
+            SteadyClock::now()<peer.m_founding_retry_after)) return;
         std::vector<CBlockHeader> headers;
 
         // Bypass the normal CBlock deserialization, as we don't want to risk deserializing 2000 full blocks.
@@ -5269,8 +5276,10 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         headers.resize(nCount);
         for (unsigned int n = 0; n < nCount; n++) {
             vRecv >> headers[n];
-            ReadCompactSize(vRecv); // ignore tx count; assume it is 0.
+            const auto tx_count=ReadCompactSize(vRecv);
+            if (founding_adaptive && tx_count!=0) return;
         }
+        if (founding_adaptive && !vRecv.empty()) return;
 
         ProcessHeadersMessage(pfrom, peer, std::move(headers), /*via_compact_block=*/false);
 
@@ -5293,7 +5302,8 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
 
     if (msg_type == NetMsgType::BLOCK)
     {
-        if (m_chainparams.GetConsensus().founding_issuance_limits && !pfrom.addr.IsLocal()) return;
+        if (m_chainparams.GetConsensus().founding_issuance_limits && !pfrom.addr.IsLocal() &&
+            !xnuva::security::FoundingPublicPeersEnabled(m_chainparams)) return;
         // Ignore block received while importing
         if (m_chainman.m_blockman.LoadingBlocks()) {
             LogDebug(BCLog::NET, "Unexpected block message received from peer %d\n", pfrom.GetId());
@@ -5303,8 +5313,22 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         // Drop unrequested adaptive full-block payloads before allocating
         // transaction objects. The exact hash and parent are checked below.
         const bool adaptive=m_chainparams.GetConsensus().founding_adaptive.has_value();
-        if (adaptive && (peer.m_founding_requested_hash.IsNull() ||
-            SteadyClock::now()>=peer.m_founding_request_deadline)) return;
+        if (adaptive) {
+            const auto now=SteadyClock::now();
+            if (peer.m_founding_requested_hash.IsNull() || now>=peer.m_founding_request_deadline ||
+                vRecv.size()<=80 || vRecv.size()>MAX_BLOCK_WEIGHT) return;
+            const auto pending=m_founding_inflight.find(peer.m_founding_requested_hash);
+            if (pending==m_founding_inflight.end() || pending->second.first!=pfrom.GetId() ||
+                pending->second.second<=now) return;
+            // Authenticate request binding using only the fixed header before
+            // deserializing any attacker-supplied transaction or witness.
+            CBlockHeader header;
+            const auto size_before=vRecv.size();
+            vRecv >> header;
+            if (header.GetHash()!=peer.m_founding_requested_hash ||
+                header.hashPrevBlock!=peer.m_founding_requested_parent ||
+                !vRecv.Rewind(size_before-vRecv.size())) return;
+        }
         std::shared_ptr<CBlock> pblock = std::make_shared<CBlock>();
         vRecv >> TX_WITH_WITNESS(*pblock);
         if (m_chainparams.GetConsensus().founding_issuance_limits) {
@@ -6188,7 +6212,8 @@ bool PeerManagerImpl::SendMessages(CNode& node)
 
     // We must call MaybeDiscourageAndDisconnect first, to ensure that we'll
     // disconnect misbehaving peers even before the version handshake is complete.
-    if (m_chainparams.GetConsensus().founding_issuance_limits && !node.addr.IsLocal()) {
+    if (m_chainparams.GetConsensus().founding_issuance_limits && !node.addr.IsLocal() &&
+        !xnuva::security::FoundingPublicPeersEnabled(m_chainparams)) {
         node.fDisconnect=true;
         return true;
     }

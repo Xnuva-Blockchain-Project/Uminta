@@ -14,6 +14,7 @@
 #include <blockfilter.h>
 #include <chain.h>
 #include <chainparams.h>
+#include <chain_identity_security.h>
 #include <chainparamsbase.h>
 #include <clientversion.h>
 #include <common/args.h>
@@ -952,6 +953,16 @@ bool AppInitParameterInteraction(const ArgsManager& args)
             !args.GetArgs("-whitebind").empty() || !args.GetArgs("-externalip").empty() ||
             args.IsArgSet("-proxy") || args.IsArgSet("-i2psam"))
             return InitError(Untranslated("Uminta peer qualification requires explicit loopback bind/connect, isolated regtest and no external discovery or proxies"));
+    } else if (chainparams.GetConsensus().founding_adaptive) {
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
+        return InitError(Untranslated("Uminta adaptive founding requires compiled Quantum Shield"));
+#else
+        if (!xnuva::security::FoundingPublicPeersEnabled(chainparams))
+            return InitError(Untranslated("Uminta public founding peer activation is held"));
+        if (args.GetIntArg("-prune",0)!=0 || args.IsArgSet("-assumevalid") ||
+            args.IsArgSet("-minimumchainwork"))
+            return InitError(Untranslated("Uminta founding requires full block history and native verified work without imported anchors"));
+#endif
     } else if (chainparams.GetConsensus().founding_issuance_limits &&
         (chainparams.GetChainType()!=ChainType::REGTEST || !args.IsArgSet("-datadir") ||
          args.GetBoolArg("-listen",true) || args.GetBoolArg("-networkactive",true) ||

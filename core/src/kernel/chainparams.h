@@ -160,6 +160,10 @@ public:
     static std::unique_ptr<const CChainParams> RegTestForQualification(bool operational = false);
     static std::unique_ptr<const CChainParams> RegTest(const RegTestOptions& options);
     static std::unique_ptr<const CChainParams> SigNet(const SigNetOptions& options);
+    // Assemble an offline native consensus profile, with no CChainParams
+    // instance, network or runtime recipient override. The final Main()
+    // must supply the independently verified immutable public destination.
+    static std::optional<Consensus::Params> MainnetConsensusCandidate(const CScript& development);
     static std::unique_ptr<const CChainParams> Main();
     static std::unique_ptr<const CChainParams> TestNet();
     static std::unique_ptr<const CChainParams> TestNet4();
