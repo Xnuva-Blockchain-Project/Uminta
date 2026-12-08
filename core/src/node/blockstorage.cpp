@@ -179,27 +179,15 @@ namespace node {
 
 bool CBlockIndexWorkComparator::operator()(const CBlockIndex* pa, const CBlockIndex* pb) const
 {
-    // First sort by most total work, ...
-    if (pa->nChainWork > pb->nChainWork) return false;
-    if (pa->nChainWork < pb->nChainWork) return true;
-
-    // Isolated founding candidate: equal-work branches are grouped by their
-    // most recent work anchor, then by height within that anchor. A stable
-    // hash order resolves distinct anchors for this qualification only.
-    // No unknown stake header enters the index; never add stake chainwork.
+    // A single ordering for native index candidates and authenticated
+    // issuance records. Index headers alone never establish full validity.
+    if (pa->nChainWork!=pb->nChainWork) return pa->nChainWork<pb->nChainWork;
     const auto* a=pa; const auto* b=pb;
     while (a->pprev && xnuva::founding::DeclaresStake(a->nVersion)) a=a->pprev;
     while (b->pprev && xnuva::founding::DeclaresStake(b->nVersion)) b=b->pprev;
-    if (a->GetBlockHash()!=b->GetBlockHash()) return a->GetBlockHash()<b->GetBlockHash();
-    if (pa->nHeight!=pb->nHeight) return pa->nHeight<pb->nHeight;
-
-    // Isolated candidate: equal-height stakes on the same work anchor
-    // must not depend on message arrival, sequence ID or process address.
-    // Stable ordering is not a production finality or grinding defence.
-    if (xnuva::founding::DeclaresStake(pa->nVersion) &&
-        xnuva::founding::DeclaresStake(pb->nVersion) &&
-        pa->GetBlockHash()!=pb->GetBlockHash())
-        return pa->GetBlockHash()<pb->GetBlockHash();
+    const int order=xnuva::founding::CompareFoundingOrder(pa->nChainWork,a->GetBlockHash(),pa->nHeight,pa->GetBlockHash(),
+        pb->nChainWork,b->GetBlockHash(),pb->nHeight,pb->GetBlockHash());
+    if (order!=0) return order<0;
 
     // ... then by earliest activatable time, ...
     if (pa->nSequenceId < pb->nSequenceId) return false;

@@ -294,6 +294,18 @@ int main(int argc, char** argv) {
             Require(!AccountWorkBlock(policy.reward,parent_record,stake,HEIGHT,undo),"no stake as work reward");
             stake_record=accepted->record;
             Require(CompareHybridCandidates(stake_record,parent_record)==1,"stake extension of same work anchor");
+            // Ordering-only synthetic scores: no proof/branch admission claim.
+            const arith_uint256 score=UintToArith256(stake_record.hybrid.proven_work);
+            const uint256 low{1},high{2};
+            Require(CompareFoundingOrder(score,low,1000,high,score,high,1,low)==-1,
+                "longer stake suffix cannot override distinct equal-work anchor");
+            Require(CompareFoundingOrder(score,low,1000,high,score,low,999,low)==1,
+                "longer stake suffix within common anchor");
+            Require(CompareFoundingOrder(score,low,1000,high,score,low,1000,low)==1 &&
+                CompareFoundingOrder(score,low,1000,low,score,low,1000,high)==-1,
+                "stable symmetric equal-height tie");
+            Require(CompareFoundingOrder(score+arith_uint256{1},low,1,low,score,high,1000,high)==1,
+                "greater work overrides anchor and height");
             auto fraudulent=stake_record;
             fraudulent.hybrid.proven_work=uint256{1};
             Require(!fraudulent.StorageFollows(parent_record),"reject fabricated stake work");

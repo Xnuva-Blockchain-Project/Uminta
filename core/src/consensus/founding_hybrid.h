@@ -37,9 +37,23 @@ std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,
 std::optional<HybridHistory> DeriveVerifiedHistory(const HybridPolicy& policy,
     const IssuanceRecord& parent, const CBlockHeader& header,
     const std::optional<COutPoint>& stake_kernel);
-// Independent work score first; stake-only continuation of the same work
-// anchor can be compared by count. No final long-range/weak-subjectivity
-// policy or tie resolution between different work anchors is selected.
+// Shared deterministic candidate ordering. Greater computational work
+// first; compare anchor hashes before comparing height, so a longer
+// stake suffix cannot win across different equal-work anchors. Within an
+// anchor, height represents the length of the stake suffix. Stable tip hash
+// breaks equal-height ties. This is ordering, not proof authentication,
+// finality, or resistance to grinding. All inputs must come from the same
+// genesis and independently verified history before selecting a live tip.
+inline int CompareFoundingOrder(const arith_uint256& aw,const uint256& aa,int ah,const uint256& at,
+    const arith_uint256& bw,const uint256& ba,int bh,const uint256& bt)
+{
+    if (aw!=bw) return aw>bw?1:-1;
+    if (aa!=ba) return aa>ba?1:-1;
+    if (ah!=bh) return ah>bh?1:-1;
+    if (at!=bt) return at>bt?1:-1;
+    return 0;
+}
+// Only authenticated records may be supplied by the caller.
 std::optional<int> CompareHybridCandidates(const IssuanceRecord& a,
     const IssuanceRecord& b);
 // Host must have already validated ordinary transaction/script rules and

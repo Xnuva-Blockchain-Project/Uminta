@@ -1,6 +1,10 @@
 # Uminta Profundus — authoritative engineering register
 Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
 
+## Unified deterministic fork ordering — 8 December 2026
+
+Source-only, uncompiled. Native CBlockIndexWorkComparator and authenticated CompareHybridCandidates share CompareFoundingOrder, preserving the existing native work-first, equal-work anchor hash, same-anchor height and equal-height tip hash ordering. Genesis anchor handling explicitly uses its own block ID. The former shared candidate helper returned no decision for distinct equal-work anchors and no tip-hash tie within the same anchor; that discrepancy is removed. Neither header ranking nor a structurally well-formed record alone establishes authenticated consensus. No change to zero PoS work credit, wire encoding, disk schema or monetary policy; deterministic tie ordering is not long-range/finality or grinding protection. Added focused ordering assertions to existing hybrid delta source only, not another standalone campaign. Added explicit consensus/params.h dependency to founding_stake.h for its existing nested Shield type. Deep competing branches still defer at configured reconstruction bounds; a durable resumable isolated branch-state implementation and public threat/resource policy remain genuine blockers. Mainnet/public networking remain held. No rebuild, reindex, repeated qualification, real wallet access or production changes.
+
 ## Mainnet identity candidate and development custody decision — 8 December 2026
 
 The owner approved proceeding with a dedicated encrypted Uminta development wallet, separate from all existing treasury custody. No production public recipient script has been supplied; no key creation or wallet access. Choose the final production recipient under the owner's control and independently demonstrate custody/spendability before pinning the immutable script. If using protected custody, generate the commitment against the actual production genesis domain, not regtest. Development issuance/fees and zero originating stake eligibility remain unchanged.

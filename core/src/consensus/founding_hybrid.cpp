@@ -212,15 +212,10 @@ std::optional<int> CompareHybridCandidates(const IssuanceRecord& a,
 {
     if (!a.WellFormed() || !b.WellFormed() ||
         !a.hybrid.Tracked() || !b.hybrid.Tracked()) return {};
-    const auto aw = UintToArith256(a.hybrid.proven_work);
-    const auto bw = UintToArith256(b.hybrid.proven_work);
-    if (aw != bw) return aw > bw ? 1 : -1;
-    // Candidate policy only: no stake-only preference across competing
-    // work anchors. Finality and long-range defence remain unapproved.
-    if (a.hybrid.work.last_block != b.hybrid.work.last_block) return {};
-    if (a.hybrid.stake.count != b.hybrid.stake.count)
-        return a.hybrid.stake.count > b.hybrid.stake.count ? 1 : -1;
-    return 0;
+    const auto& aa=a.height==0?a.block:a.hybrid.work.last_block;
+    const auto& ba=b.height==0?b.block:b.hybrid.work.last_block;
+    return CompareFoundingOrder(UintToArith256(a.hybrid.proven_work),aa,a.height,a.block,
+        UintToArith256(b.hybrid.proven_work),ba,b.height,b.block);
 }
 
 std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,

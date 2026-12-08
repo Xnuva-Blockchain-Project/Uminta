@@ -6,6 +6,7 @@
 #include <chain.h>
 #include <coins.h>
 #include <consensus/founding_reward.h>
+#include <consensus/params.h>
 #include <pubkey.h>
 #include <xnuva/pos.hpp>
 
