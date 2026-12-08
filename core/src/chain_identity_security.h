@@ -3,6 +3,8 @@
 
 #include <arith_uint256.h>
 #include <chain.h>
+#include <consensus/founding_issuance_record.h>
+#include <optional>
 #include <uint256.h>
 
 #include <cstdint>
@@ -56,6 +58,39 @@ inline bool CanCreateProductionBlock(const ChainIdentityPolicy& policy,
            anchor && anchor->phashBlock && anchor->GetBlockHash() == *anchor_hash &&
            anchor->nChainWork >= UintToArith256(*work) &&
            tip->nChainWork >= UintToArith256(*work);
+}
+
+// Founding mode is an explicit identity policy (anchor height zero, no
+// historical anchors). It is not enabled by the held default policy.
+// The caller supplies the active chainstate's authenticated issuance record,
+// under cs_main. Only the exact genesis may bypass ordinary IBD readiness:
+// no positive-height tip, stale continuation or competing header may do so.
+inline bool CanCreateFoundingBlock(const ChainIdentityPolicy& policy,
+                                   const uint256& configured_genesis,
+                                   const CBlockIndex* tip, const CBlockIndex* best_header,
+                                   const std::optional<xnuva::founding::IssuanceRecord>& record,
+                                   bool loading, bool initial_download, bool has_peer,
+                                   bool opted_in, int64_t now)
+{
+    if (!opted_in || !policy.production_block_creation_enabled ||
+        policy.buried_anchor_height != 0 || !policy.block1_hash.empty() ||
+        !policy.buried_anchor_hash.empty() || !policy.minimum_chainwork.empty() ||
+        loading || !has_peer || !tip || tip != best_header ||
+        !tip->phashBlock || tip->nHeight < 0 || !record ||
+        !record->WellFormed() || !record->hybrid.Tracked() ||
+        record->height != tip->nHeight || record->block != tip->GetBlockHash()) return false;
+    const auto expected = uint256::FromHex(policy.genesis_hash);
+    const auto* genesis = tip->GetAncestor(0);
+    if (!expected || expected->IsNull() || configured_genesis != *expected ||
+        !genesis || !genesis->phashBlock || genesis->GetBlockHash() != *expected) return false;
+    if (tip->nHeight == 0) {
+        return !tip->pprev && tip->IsValid(BLOCK_VALID_TRANSACTIONS) &&
+            record->hybrid.Is(xnuva::founding::HybridProof::Genesis);
+    }
+    return !initial_download && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
+        tip->pprev && tip->pprev->phashBlock &&
+        record->parent == tip->pprev->GetBlockHash() &&
+        tip->GetBlockTime() >= now - 2 * 60 * 60;
 }
 
 // Local, explicitly opted-in recovery for one independently corroborated parent.

@@ -91,6 +91,8 @@ public:
         std::function<bool()> has_mining_peer{};
         // Native recovery is opt-in; generic template callers retain normal IBD checks.
         bool allow_stale_tip_recovery{false};
+        // Explicit opt-in by the native producer; generic callers cannot bypass IBD.
+        bool allow_founding_bootstrap{false};
     };
 
     explicit BlockAssembler(Chainstate& chainstate, const CTxMemPool* mempool, const Options& options);

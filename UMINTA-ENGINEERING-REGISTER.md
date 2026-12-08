@@ -1,6 +1,10 @@
 # Uminta Profundus — authoritative engineering register
 Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
 
+## Production founding-mining readiness increment — 8 December 2026
+
+Source delta, not compiled or runtime-qualified. Shared local CanCreateFoundingBlock policy in core/src/chain_identity_security.h is consumed by native CPU readiness and BlockAssembler. An explicitly enabled genesis-rooted identity mode (anchor height zero, no invented historical anchors) requires configured and indexed genesis agreement, active tip equal to best header, authenticated matching issuance/proof history, non-loading state, connected peer and explicit native mining opt-in. Only exact genesis with a validated transaction index and genesis issuance record may bypass ordinary IBD; positive-height continuation still requires scripts-valid current parent, fresh tip, and no IBD. Existing anchored and stale-parent paths are retained; no consensus validation changed. Mainnet identity policy remains disabled; reward template and production chain factory are still held. This is a proposed launch readiness policy requiring approval/changed-boundary verification, not permission to launch. No rebuild, reindex, recovery repetition, production deployment or legacy/treasury changes. Next integrate approved production policy across consensus and producer call sites; do not claim first-block runtime acceptance yet.
+
 ## Controlling production-integration delta — 8 December 2026, post-Dot reconciliation
 
 This entry supersedes earlier pending statements for the same assertions. Independent QA and operator instructions prohibit repeating F11A reconstruction, F11B settled-acceptance crash testing, rebuild or reindex at this stage. Preserve C01–C19, Q01–Q03, Q04 observed staking/settled Stop, F01/F02, F05/F06, F09/F10 and F10E scoped evidence. F03 fatal-ordering and F07 invalid-work-warning focused regressions passed; concurrent/live-path assertions distinct. No parallel qualification programme.

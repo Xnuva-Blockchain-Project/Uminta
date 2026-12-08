@@ -60,6 +60,15 @@ bool MiningReady(NodeContext& node)
     LOCK(cs_main);
     const auto* tip=chain.ActiveChain().Tip();
     const bool loading=chain.m_blockman.LoadingBlocks();
+    if (xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY.buried_anchor_height == 0) {
+        if (loading || !tip || tip != chain.m_best_header || !tip->phashBlock) return false;
+        const auto record=chain.ActiveChainstate().CoinsTip().GetIssuanceAt(tip->GetBlockHash());
+        return xnuva::security::CanCreateFoundingBlock(
+            xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY,
+            chain.GetConsensus().hashGenesisBlock, tip, chain.m_best_header, record,
+            loading, tip->nHeight != 0 && chain.IsInitialBlockDownload(),
+            /*has_peer=*/true, /*opted_in=*/true, GetTime());
+    }
     // Normal mining readiness uses the reusable local policy.
     // No telemetry signal participates in this permission.
     namespace resilience = xnuva::resilience;
@@ -133,6 +142,7 @@ public:
                 node->connman->GetNodeCount(ConnectionDirection::Both)>0;
         };
         options.allow_stale_tip_recovery=context.args->GetBoolArg("-recoverstalemainnettip",false);
+        options.allow_founding_bootstrap=context.args->GetBoolArg("-enablemainnetmining",false);
         ApplyArgsManOptions(*context.args,options);
         auto t=BlockAssembler{chain.ActiveChainstate(),context.mempool.get(),options}.CreateNewBlock();
         if (!t || stop.stop_requested() || chain.m_interrupt) return {};
