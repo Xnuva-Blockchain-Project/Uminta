@@ -115,7 +115,9 @@ std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params
 {
     if (!params.founding_adaptive) return OperationalRegtestPolicy(params);
     // Never turn an isolated fixture into an adaptive production profile.
-    if (!params.founding_issuance_limits || !params.founding_genesis || !params.founding_shield ||
+    if (!params.founding_issuance_limits ||
+        !MatchesProductionLimits(*params.founding_issuance_limits) ||
+        !params.founding_genesis || !params.founding_shield ||
         !params.founding_shield->Valid() || params.fPowNoRetargeting ||
         params.fPowAllowMinDifficultyBlocks || params.hashGenesisBlock.IsNull() ||
         params.hashGenesisBlock == uint256{regtest::BLOCK_ID} ||
