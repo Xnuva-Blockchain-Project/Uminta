@@ -109,6 +109,7 @@ std::unique_ptr<const CChainParams> CChainParams::MainnetCustodySetup()
     auto& c=p->consensus;
     c=Consensus::Params{};
     c.founding_custody_only=true;
+    c.nRecoveryActivationHeight=-1;
     c.hashGenesisBlock=p->genesis.GetHash();
     c.founding_genesis=Consensus::Params::FoundingGenesisVector{
         uint256{mainnet_candidate::SEED},uint256{mainnet_candidate::GENESIS_MERKLE},
@@ -128,9 +129,10 @@ std::unique_ptr<const CChainParams> CChainParams::Main()
 {
     using namespace xnuva::founding;
     // No runtime recipient override. All nodes use the same compiled policy.
+    if (mainnet_candidate::DEVELOPMENT_SCRIPT.empty())
+        throw std::runtime_error("Uminta mainnet requires the owner's public development receiving script");
     const CScript development(mainnet_candidate::DEVELOPMENT_SCRIPT.begin(),
                               mainnet_candidate::DEVELOPMENT_SCRIPT.end());
-    if (development.empty()) throw std::runtime_error("Uminta mainnet requires the owner's public development receiving script");
     const auto c=MainnetConsensusCandidate(development);
     if (!c) throw std::runtime_error("Uminta invalid production consensus profile");
     if (!mainnet_candidate::RELEASE_ENABLED) FoundingHold();
