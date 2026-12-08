@@ -1,6 +1,10 @@
 # Uminta Profundus — authoritative engineering register
 Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
 
+## Founding parameter evidence — offline accelerated throughput — 8 December 2026
+
+Source-only extension of the same xnuva_founding_genesis utility, not a new qualification programme. Historical operator evidence provides block acceptance counts and settlement throughput, not a calibrated full-mode native RandomX hash rate. Add bounded --benchmark workers seconds mode using the existing accelerated RandomXFullHasher with a separate VM per worker, unique nonces, full/light reference parity and steady-clock elapsed time, dataset setup excluded and reported separately. No daemon, wallet, chain, new key, mining reward, new block, network or consensus setting. One incremental build of the utility serves both the rate measurement and subsequent independent genesis generation; do not repeat previous RandomX/self-test or client campaigns. Measure actual intended initial mining worker count; distinguish a host's raw rate from total launch network rate and use conservative assumptions for initial work target. Stake target/weighting policy and genesis epoch remain unresolved; no production parameter pinned. Batch 1 OPEN and mainnet held.
+
 ## Independent continuity reconciliation and founding target gate — 8 December 2026
 
 Independent QA correctly rejects the transition to Batch 2: f366509 is a Batch 1 checkpoint, not a completed implementation or a production candidate. All scoped C01–C19, Q01–Q04, F01–F11B and exact 26-block issuance reconciliation evidence remain closed as already recorded. Mainnet factory/public P2P holds remain intact. No repeated build, reconstruction, reindex, maturity or crash campaign.

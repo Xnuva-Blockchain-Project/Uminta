@@ -5,6 +5,10 @@
 #include <script/script.h>
 #include <iostream>
 #include <charconv>
+#include <atomic>
+#include <chrono>
+#include <span>
+#include <thread>
 #include <limits>
 #include <string_view>
 #include <stdexcept>
@@ -25,6 +29,68 @@ uint32_t ParseU32(std::string_view value, int radix)
 // node startup, factory mutation or file writes. Caller supplies an
 // independently derived seed, explicitly selected timestamp/target and
 // separately selected production work limit. No network is enabled.
+// Measure the actual accelerated full-memory adapter on one host without
+// starting a chain or accepting blocks. Dataset setup is reported separately.
+int Benchmark(int argc, char** argv)
+{
+    using namespace xnuva::founding;
+    using Clock=std::chrono::steady_clock;
+    if (argc!=4) throw std::runtime_error("Usage: --benchmark <workers:1-16> <seconds:5-60>");
+    const auto workers=ParseU32(argv[2],10);
+    const auto seconds=ParseU32(argv[3],10);
+    if (workers==0 || workers>16 || seconds<5 || seconds>60)
+        throw std::runtime_error("Invalid benchmark bounds");
+    const uint256 seed{mainnet_candidate::SEED};
+    const auto bytes=std::span<const unsigned char>{seed.data(),seed.size()};
+    const auto setup_begin=Clock::now();
+    std::stop_source preparation;
+    xnuva::pow::RandomXFullHasher full{std::as_bytes(bytes),workers,preparation.get_token()};
+    const auto setup_end=Clock::now();
+    auto header=ConstructGenesis(regtest::TIME+1,0x2000ffff,0);
+    // Check one full-memory digest against the native reference; exclude
+    // this warm-up and dataset construction from raw throughput.
+    if (full.HashHeaderForWorker(0,header)!=xnuva::pow::RandomXHeaderHashV2(header,seed))
+        throw std::runtime_error("Accelerated/reference digest mismatch");
+    std::vector<uint64_t> counts(workers,0);
+    std::atomic<bool> failed{false};
+    const auto start=Clock::now();
+    const auto deadline=start+std::chrono::seconds{seconds};
+    {
+        std::vector<std::jthread> threads;
+        threads.reserve(workers);
+        for (uint32_t i=0;i<workers;++i) {
+            threads.emplace_back([&,i] {
+                try {
+                    auto candidate=header;
+                    uint64_t nonce=i;
+                    while (Clock::now()<deadline && !failed.load() &&
+                           nonce<=std::numeric_limits<uint32_t>::max()) {
+                        candidate.nNonce=static_cast<uint32_t>(nonce);
+                        (void)full.HashHeaderForWorker(i,candidate);
+                        ++counts[i];
+                        nonce+=workers;
+                    }
+                } catch (...) { failed.store(true); }
+            });
+        }
+    }
+    const double elapsed=std::chrono::duration<double>(Clock::now()-start).count();
+    uint64_t total=0;
+    for (auto count:counts) {
+        if (count==0) throw std::runtime_error("Benchmark worker made no progress");
+        total+=count;
+    }
+    if (failed.load() || elapsed<=0 || total==0)
+        throw std::runtime_error("Benchmark failed");
+    std::cout<<"OFFLINE ACCELERATED RANDOMX RATE — NOT NETWORK QUALIFICATION\n"
+             <<"workers="<<workers<<"\n"
+             <<"dataset_setup_seconds="<<std::chrono::duration<double>(setup_end-setup_begin).count()<<"\n"
+             <<"hashes="<<total<<"\n"
+             <<"elapsed_seconds="<<elapsed<<"\n"
+             <<"hashes_per_second="<<static_cast<double>(total)/elapsed<<"\n";
+    return 0;
+}
+
 int Candidate(int argc, char** argv)
 {
     using namespace xnuva::founding;
@@ -82,6 +148,7 @@ int main(int argc,char** argv)
 {
     using namespace xnuva::founding;
     try {
+        if (argc>1 && std::string_view(argv[1])=="--benchmark") return Benchmark(argc,argv);
         if (argc!=1) return Candidate(argc,argv);
         const auto block = ConstructGenesis(regtest::TIME, regtest::BITS, regtest::NONCE);
         if (block.vtx.size() != 1 || !block.vtx[0]->IsCoinBase() ||
