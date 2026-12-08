@@ -98,7 +98,9 @@ int Candidate(int argc, char** argv)
         throw std::runtime_error("Usage: --candidate <unix-time> <compact-bits-hex> <seed-hex> <first-nonce> <attempts> <production-pow-limit-bits-hex>");
     const uint32_t time=ParseU32(argv[2],10);
     const uint32_t bits=ParseU32(argv[3],16);
-    const auto seed=uint256::FromHex(argv[4]);
+    // Only the canonical pinned production seed is accepted. No runtime
+    // hex decoding or general utility-library dependency is needed.
+    const uint256 seed{mainnet_candidate::SEED};
     const uint32_t start=ParseU32(argv[5],10);
     const uint32_t attempts=ParseU32(argv[6],10);
     const uint32_t limit_bits=ParseU32(argv[7],16);
@@ -106,7 +108,7 @@ int Candidate(int argc, char** argv)
     arith_uint256 target,work_limit;
     target.SetCompact(bits,&negative,&overflow);
     work_limit.SetCompact(limit_bits,&limit_negative,&limit_overflow);
-    if (time<=regtest::TIME || !seed || *seed!=uint256{mainnet_candidate::SEED} ||
+    if (time<=regtest::TIME || std::string_view(argv[4])!=mainnet_candidate::SEED ||
         negative || overflow || target==arith_uint256{} || target.GetCompact()!=bits ||
         limit_negative || limit_overflow || work_limit==arith_uint256{} ||
         work_limit.GetCompact()!=limit_bits || target>work_limit ||
@@ -115,7 +117,7 @@ int Candidate(int argc, char** argv)
     auto block=ConstructGenesis(time,bits,start);
     for (uint64_t i=0;i<attempts;++i) {
         block.nNonce=static_cast<uint32_t>(uint64_t{start}+i);
-        const auto proof=xnuva::pow::RandomXHeaderHashV2(block,*seed);
+        const auto proof=xnuva::pow::RandomXHeaderHashV2(block,seed);
         if (proof.IsNull() || UintToArith256(proof)>target) continue;
         Consensus::Params params{};
         params.hashGenesisBlock=block.GetHash();
@@ -124,7 +126,7 @@ int Candidate(int argc, char** argv)
         // parameter value; do not construct or enable a network.
         params.founding_adaptive.emplace();
         params.founding_genesis=Consensus::Params::FoundingGenesisVector{
-            *seed,block.hashMerkleRoot,proof};
+            seed,block.hashMerkleRoot,proof};
         const auto verified=VerifyFoundingGenesisProof(block,params);
         if (!verified || *verified!=proof)
             throw std::runtime_error("Candidate failed independent native verification");
@@ -133,7 +135,7 @@ int Candidate(int argc, char** argv)
                  <<"bits="<<std::hex<<bits<<std::dec<<"\n"
                  <<"pow_limit_bits="<<std::hex<<limit_bits<<std::dec<<"\n"
                  <<"nonce="<<block.nNonce<<"\n"
-                 <<"seed="<<seed->GetHex()<<"\n"
+                 <<"seed="<<seed.GetHex()<<"\n"
                  <<"merkle="<<block.hashMerkleRoot.GetHex()<<"\n"
                  <<"block_id="<<block.GetHash().GetHex()<<"\n"
                  <<"randomx_proof="<<proof.GetHex()<<"\n";
