@@ -26,6 +26,7 @@ public:
     StakingPage(interfaces::Node& node, std::function<WalletModel*()> wallet, QWidget* parent);
     ~StakingPage() override;
     void requestStop();
+    bool busy() const { return m_enabled || m_pending.valid(); }
 private:
     struct Attempt {
         bool submitted{false};

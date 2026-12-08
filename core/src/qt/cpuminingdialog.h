@@ -21,6 +21,7 @@ public:
     CpuMiningPage(interfaces::Node& node, std::function<WalletModel*()> wallet, QWidget* parent);
     ~CpuMiningPage() override;
     void requestStop();
+    bool busy() const { return bool(m_session); }
 Q_SIGNALS:
     void activityChanged(bool active, bool stopping);
 private:

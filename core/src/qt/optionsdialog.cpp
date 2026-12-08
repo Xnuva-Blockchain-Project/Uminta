@@ -5,6 +5,9 @@
 #include <bitcoin-build-config.h> // IWYU pragma: keep
 
 #include <qt/optionsdialog.h>
+#ifdef XNUVA_NATIVE_CPU_MINING
+#include <walletgui.h>
+#endif
 #include <qt/forms/ui_optionsdialog.h>
 
 #include <qt/bitcoinunits.h>
@@ -91,6 +94,9 @@ OptionsDialog::OptionsDialog(QWidget* parent, bool enableWallet)
       ui(new Ui::OptionsDialog)
 {
     ui->setupUi(this);
+#ifdef XNUVA_NATIVE_CPU_MINING
+    if (enableWallet) ui->tabWidget->addTab(xnuva::gui::participationOptions(ui->tabWidget,m_mining_opt,m_staking_opt),tr("Mining & Staking"));
+#endif
 
     ui->verticalLayout->setStretchFactor(ui->tabWidget, 1);
 
@@ -381,6 +387,9 @@ void OptionsDialog::on_okButton_clicked()
     model->setData(model->index(OptionsModel::FontForMoney, 0), ui->moneyFont->itemData(ui->moneyFont->currentIndex()));
 
     mapper->submit();
+#ifdef XNUVA_NATIVE_CPU_MINING
+    xnuva::gui::saveParticipation(m_mining_opt,m_staking_opt);
+#endif
     accept();
     updateDefaultProxyNets();
 }

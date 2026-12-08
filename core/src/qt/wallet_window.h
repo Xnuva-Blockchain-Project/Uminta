@@ -40,6 +40,7 @@ class WalletModel;
 #ifdef XNUVA_NATIVE_CPU_MINING
 class CpuMiningPage;
 class StakingPage;
+namespace xnuva::gui { class ShieldPage; }
 #endif
 class HelpMessageDialog;
 class ModalOverlay;
@@ -132,6 +133,11 @@ private:
     void gotoMiningPage();
     QAction* m_staking_action{nullptr};
     void gotoStakingPage();
+    std::unique_ptr<xnuva::gui::ShieldPage> m_shield;
+    QAction* m_shield_action{nullptr};
+    void gotoShieldPage();
+    void applyParticipation();
+    void refreshParticipationActions();
 #endif
 
     UnitDisplayStatusBarControl* unitDisplayControl = nullptr;

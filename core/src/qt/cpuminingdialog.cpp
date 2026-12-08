@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <qt/cpuminingdialog.h>
+#include <walletgui.h>
 #include <qt/mininghashrateformat.h>
 #include <qt/walletmodel.h>
 #include <qt/bitcoinunits.h>
@@ -192,7 +193,7 @@ CpuMiningPage::~CpuMiningPage()=default;
 
 void CpuMiningPage::startMining()
 {
-    if(m_session) return;
+    if(m_session || !xnuva::gui::miningEnabled()) return;
     try {
         auto* model=m_wallet();
         if(!model || !m_node.context() || m_node.shutdownRequested() ||
@@ -294,7 +295,7 @@ void CpuMiningPage::refresh()
     m_reward_wallet->setText(active?m_reward_wallet_name:(wallet?wallet->getDisplayName():tr("No wallet loaded")));
     const bool ready=!active && wallet && !wallet->wallet().privateKeysDisabled() &&
         !wallet->wallet().hasExternalSigner() && node::CpuMiningReady(*m_node.context());
-    m_start->setEnabled(ready);
+    m_start->setEnabled(ready && xnuva::gui::miningEnabled());
     m_threads->setEnabled(!active);
     m_stop->setEnabled(active && !stopping);
     Q_EMIT activityChanged(active,active && stopping);

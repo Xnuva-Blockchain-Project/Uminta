@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <qt/stakingpage.h>
+#include <walletgui.h>
 #include <qt/bitcoinunits.h>
 #include <QPainter>
 #include <QPainterPath>
@@ -39,7 +40,7 @@ public:
     }
     void clear() { m_samples.clear(); update(); }
     void append(qint64 elapsed,uint64_t accepted) {
-        if (!m_samples.empty() && m_samples.back().first==elapsed) m_samples.back().second=accepted;
+        if (!m_samples.empty() && m_samples.back().first==elapsed && !(elapsed==0 && m_samples.back().second==0 && accepted>0)) m_samples.back().second=accepted;
         else m_samples.emplace_back(elapsed,accepted);
         while(m_samples.size()>1 && (m_samples.size()>1801 || elapsed-m_samples.front().first>1800)) m_samples.pop_front();
         update();
@@ -100,7 +101,7 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     form->addRow(tr("Accepted stake blocks:"),m_blocks);
     m_rewards=new QLabel(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,0),this);
     m_rewards->setToolTip(tr("Gross public reward output of locally accepted stakes, including fees; excludes returned principal and development output. Not a spendable balance or reorg-adjusted total."));
-    m_duration=new QLabel(QStringLiteral("0 s"),this);
+    m_duration=new QLabel(QStringLiteral("00:00:00"),this);
     m_last_accepted=new QLabel(tr("None"),this);
     m_eligible=new QLabel(tr("Not measured"),this);
     form->addRow(tr("Session rewards:"),m_rewards);
@@ -112,6 +113,8 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     m_protected_mode=new QCheckBox(tr("Use protected staking"),this);
     m_protected_mode->setObjectName("protectedStakingMode");
     layout->addWidget(m_protected_mode);
+    auto* maturity=new QLabel(tr("Eligible stake is not your spendable balance. Returned stake principal may need to mature again. See Quantum Shield Help for protected holdings."),this);
+    maturity->setWordWrap(true); layout->addWidget(maturity);
     auto* history=new QGroupBox(tr("Accepted stake history"),this);
     auto* history_layout=new QVBoxLayout(history);
     m_chart=new StakeHistoryChart(history);
@@ -150,7 +153,7 @@ bool StakingPage::ready() const
 
 void StakingPage::start()
 {
-    if (m_enabled || m_pending.valid() || !ready()) return;
+    if (m_enabled || m_pending.valid() || !xnuva::gui::stakingEnabled() || !ready()) return;
     m_session_wallet=m_wallet()->wallet().getWalletName();
     m_protected_session=m_protected_mode->isChecked();
     m_cancel=std::stop_source{};
@@ -162,7 +165,7 @@ void StakingPage::start()
     m_rewards->setText(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,0));
     m_last_accepted->setText(tr("None"));
     m_eligible->setText(tr("Not measured"));
-    m_duration->setText(QStringLiteral("0 s"));
+    m_duration->setText(QStringLiteral("00:00:00"));
     m_elapsed.start();
     m_sample_second=0;
     m_chart->clear();
@@ -179,7 +182,7 @@ void StakingPage::requestStop()
     m_cancel.request_stop();
     if (m_enabled && m_elapsed.isValid()) {
         const qint64 elapsed=m_elapsed.elapsed()/1000;
-        m_duration->setText(tr("%1 s").arg(elapsed));
+        m_duration->setText(xnuva::gui::sessionDuration(elapsed));
         m_sample_second=elapsed;
         m_chart->append(elapsed,m_accepted);
     }
@@ -206,7 +209,7 @@ void StakingPage::refresh() try
                 *result.reward>std::numeric_limits<CAmount>::max()-m_session_rewards) m_rewards_known=false;
             else m_session_rewards+=*result.reward;
             m_rewards->setText(m_rewards_known?BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,m_session_rewards):tr("Incomplete — reward lookup unavailable"));
-            m_last_accepted->setText(QDateTime::currentDateTime().toString(Qt::ISODate));
+            m_last_accepted->setText(QDateTime::currentDateTime().toString(QStringLiteral("dd/MM/yyyy HH:mm:ss")));
             m_chart->append(std::max<qint64>(0,m_elapsed.elapsed()/1000),m_accepted);
             qInfo("Uminta staking qualification: stake accepted");
             if (!m_enabled) qInfo("Uminta staking qualification: previously admitted stake settled during stopping");
@@ -304,12 +307,12 @@ void StakingPage::refresh() try
         const qint64 elapsed=m_elapsed.elapsed()/1000;
         if (elapsed!=m_sample_second) {
             m_sample_second=elapsed;
-            m_duration->setText(tr("%1 s").arg(elapsed));
+            m_duration->setText(xnuva::gui::sessionDuration(elapsed));
             m_chart->append(elapsed,m_accepted);
         }
     }
     m_protected_mode->setEnabled(!m_enabled && !m_pending.valid());
-    m_start->setEnabled(!m_enabled && !m_pending.valid() && available);
+    m_start->setEnabled(!m_enabled && !m_pending.valid() && available && xnuva::gui::stakingEnabled());
     m_stop->setEnabled(m_enabled);
 }
 catch (...) {

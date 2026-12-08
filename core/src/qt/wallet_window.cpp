@@ -8,6 +8,10 @@
 #ifdef XNUVA_NATIVE_CPU_MINING
 #include <qt/cpuminingdialog.h>
 #include <qt/stakingpage.h>
+#include <qt/overviewpage.h>
+#include <walletgui.h>
+#include <QUrl>
+#include <univalue.h>
 #endif
 
 #include <qt/currency_units.h>
@@ -248,6 +252,7 @@ BitcoinGUI::BitcoinGUI(interfaces::Node& node, const PlatformStyle *_platformSty
 BitcoinGUI::~BitcoinGUI()
 {
 #ifdef XNUVA_NATIVE_CPU_MINING
+    m_shield.reset();
     m_staking.reset();
     m_cpu_mining.reset();
 #endif
@@ -310,6 +315,14 @@ void BitcoinGUI::createActions()
     m_staking_action->setShortcut(QKeySequence(QStringLiteral("Alt+6")));
     tabGroup->addAction(m_staking_action);
     connect(m_staking_action, &QAction::triggered, this, &BitcoinGUI::gotoStakingPage);
+    m_shield_action=new QAction(platformStyle->SingleColorIcon(":/icons/tx_protected_stake"),tr("Quantum Shield"),this);
+    m_shield_action->setCheckable(true);
+    m_shield_action->setShortcut(QKeySequence(QStringLiteral("Alt+7")));
+    tabGroup->addAction(m_shield_action);
+    connect(m_shield_action,&QAction::triggered,this,&BitcoinGUI::gotoShieldPage);
+    auto* participation_timer=new QTimer(this);
+    connect(participation_timer,&QTimer::timeout,this,&BitcoinGUI::refreshParticipationActions);
+    participation_timer->start(500);
 #endif
 
 #ifdef ENABLE_WALLET
@@ -650,6 +663,9 @@ void BitcoinGUI::createMenuBar()
 
     QMenu *help = appMenuBar->addMenu(tr("&Help"));
     help->addAction(showHelpMessageAction);
+#ifdef XNUVA_NATIVE_CPU_MINING
+    help->addAction(tr("Quantum Shield Guide"),this,[this]{xnuva::gui::showShieldGuide(this);});
+#endif
     help->addSeparator();
     help->addAction(aboutAction);
     help->addAction(aboutQtAction);
@@ -670,6 +686,7 @@ void BitcoinGUI::createToolBars()
 #ifdef XNUVA_NATIVE_CPU_MINING
         toolbar->addAction(m_mining_action);
         toolbar->addAction(m_staking_action);
+        toolbar->addAction(m_shield_action);
 #endif
         overviewAction->setChecked(true);
 
@@ -700,8 +717,10 @@ void BitcoinGUI::setClientModel(ClientModel *_clientModel, interfaces::BlockAndH
 #ifdef XNUVA_NATIVE_CPU_MINING
     if (!_clientModel) {
         if (m_wallet_pages) m_wallet_pages->setCurrentWidget(walletFrame);
+        m_shield.reset();
         m_staking.reset();
         m_cpu_mining.reset();
+        if (m_shield_action) m_shield_action->setEnabled(false);
         if (m_staking_action) m_staking_action->setEnabled(false);
         if (m_mining_action) m_mining_action->setEnabled(false);
     }
@@ -866,6 +885,9 @@ void BitcoinGUI::removeWallet(WalletModel* walletModel)
     }
     rpcConsole->removeWallet(walletModel);
     walletFrame->removeWallet(walletModel);
+#ifdef XNUVA_NATIVE_CPU_MINING
+    if (m_shield) m_shield->invalidate();
+#endif
     updateWindowTitle();
 }
 
@@ -877,6 +899,9 @@ void BitcoinGUI::setCurrentWallet(WalletModel* wallet_model)
     if (m_cpu_mining && walletFrame->currentWalletModel() != wallet_model) m_cpu_mining->requestStop();
 #endif
     walletFrame->setCurrentWallet(wallet_model);
+#ifdef XNUVA_NATIVE_CPU_MINING
+    if (m_shield) m_shield->invalidate();
+#endif
     for (int index = 0; index < m_wallet_selector->count(); ++index) {
         if (m_wallet_selector->itemData(index).value<WalletModel*>() == wallet_model) {
             m_wallet_selector->setCurrentIndex(index);
@@ -912,8 +937,8 @@ void BitcoinGUI::setWalletActionsEnabled(bool enabled)
     receiveCoinsAction->setEnabled(enabled);
     historyAction->setEnabled(enabled && !isPrivacyModeActivated());
 #ifdef XNUVA_NATIVE_CPU_MINING
-    m_mining_action->setEnabled(enabled);
-    m_staking_action->setEnabled(enabled);
+    m_shield_action->setEnabled(enabled);
+    refreshParticipationActions();
     if (!enabled && m_staking) m_staking->requestStop();
     if (!enabled && m_wallet_pages) {
         m_wallet_pages->setCurrentWidget(walletFrame);
@@ -1072,6 +1097,7 @@ void BitcoinGUI::openClicked()
 #ifdef XNUVA_NATIVE_CPU_MINING
 void BitcoinGUI::gotoMiningPage()
 {
+    if (!xnuva::gui::miningEnabled()) { gotoOverviewPage(); return; }
     if (!clientModel || !m_wallet_pages || !walletFrame->currentWalletModel()) {
         gotoOverviewPage();
         return;
@@ -1092,6 +1118,7 @@ void BitcoinGUI::gotoMiningPage()
 
 void BitcoinGUI::gotoStakingPage()
 {
+    if (!xnuva::gui::stakingEnabled()) { gotoOverviewPage(); return; }
     if (!clientModel || !m_wallet_pages || !walletFrame->currentWalletModel()) {
         gotoOverviewPage();
         return;
@@ -1103,6 +1130,74 @@ void BitcoinGUI::gotoStakingPage()
     }
     m_staking_action->setChecked(true);
     m_wallet_pages->setCurrentWidget(m_staking.get());
+}
+void BitcoinGUI::refreshParticipationActions()
+{
+    if (!m_mining_action || !m_staking_action) return;
+    const bool mining=xnuva::gui::miningEnabled(), staking=xnuva::gui::stakingEnabled();
+    const bool usable=overviewAction && overviewAction->isEnabled() && clientModel;
+    m_mining_action->setEnabled(usable && mining);
+    m_staking_action->setEnabled(usable && staking);
+    m_mining_action->setVisible(mining || (m_cpu_mining && m_cpu_mining->busy()));
+    m_staking_action->setVisible(staking || (m_staking && m_staking->busy()));
+}
+void BitcoinGUI::applyParticipation()
+{
+    if (!xnuva::gui::miningEnabled() && m_cpu_mining) {
+        if (m_cpu_mining->busy()) m_cpu_mining->requestStop();
+        if (m_wallet_pages->currentWidget()==m_cpu_mining.get()) gotoOverviewPage();
+    }
+    if (!xnuva::gui::stakingEnabled() && m_staking) {
+        if (m_staking->busy()) m_staking->requestStop();
+        if (m_wallet_pages->currentWidget()==m_staking.get()) gotoOverviewPage();
+    }
+    refreshParticipationActions();
+}
+void BitcoinGUI::gotoShieldPage()
+{
+    if (!clientModel || !m_wallet_pages || !walletFrame || !walletFrame->currentWalletModel()) { gotoOverviewPage(); return; }
+    if (!m_shield) {
+        auto* node=&m_node;
+        m_shield=std::make_unique<xnuva::gui::ShieldPage>(
+            [this] {
+                auto* model=walletFrame?walletFrame->currentWalletModel():nullptr;
+                return xnuva::gui::ShieldScope{model?model->getWalletName():QString{},bool(model),isPrivacyModeActivated()};
+            },
+            [node](xnuva::gui::ShieldScope scope) {
+                xnuva::gui::ShieldSnapshot snapshot;
+                try {
+                    if (node->shutdownRequested()) return snapshot;
+                    const auto status=node->executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"");
+                    snapshot.status=ShieldStatusText(status);
+                    if (!scope.loaded || scope.masked) return snapshot;
+                    if (!status["operational_regtest_enforcement"].isTrue() || !status["provider_available"].isTrue()) {
+                        snapshot.detail=tr("Protected inventory is not available on this network."); return snapshot;
+                    }
+                    const std::string uri="/wallet/"+QUrl::toPercentEncoding(scope.wallet).toStdString();
+                    const auto inventory=node->executeRpc("getqualificationprotectedwallet",UniValue(UniValue::VARR),uri);
+                    if (inventory["coverage"].get_str()!="full-rescan" || inventory["tip"].get_str()!=status["bestblockhash"].get_str()) {
+                        snapshot.detail=tr("Protected inventory is not reconciled to the observed chain tip. Refresh to retry."); return snapshot;
+                    }
+                    const std::array<const char*,5> fields={"available_verified","confirmed_reserved","confirmed_immature","pending_incoming","eligible_amount"};
+                    std::array<CAmount,5> values{};
+                    CAmount total{0};
+                    for(size_t i=0;i<fields.size();++i) {
+                        const auto& value=inventory[fields[i]];
+                        if (!value.isNum() || !BitcoinUnits::parse(BitcoinUnit::BTC,QString::fromStdString(value.getValStr()),&values[i]) || !MoneyRange(values[i])) return snapshot;
+                        if(i<4) { if(values[i]>MAX_MONEY-total) return snapshot; total+=values[i]; }
+                    }
+                    for(size_t i=0;i<4;++i) snapshot.amounts[i]=BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,values[i]);
+                    snapshot.amounts[4]=BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,total);
+                    snapshot.amounts[5]=BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,values[4]);
+                    snapshot.detail=tr("Verified qualification inventory, separate from ordinary balances. Stake eligibility is not added to total.");
+                } catch (...) { snapshot.detail=tr("Inventory unavailable. The wallet may be locked, busy, or lack a protected record."); }
+                return snapshot;
+            },m_wallet_pages);
+        m_wallet_pages->addWidget(m_shield.get());
+        connect(this,&BitcoinGUI::setPrivacy,m_shield.get(),[this](bool){ if(m_shield) m_shield->invalidate(); });
+    }
+    m_shield_action->setChecked(true);
+    m_wallet_pages->setCurrentWidget(m_shield.get());
 }
 #endif
 
@@ -1239,6 +1334,9 @@ void BitcoinGUI::openOptionsDialogWithTab(OptionsDialog::Tab tab)
 
     auto dlg = new OptionsDialog(this, enableWallet);
     connect(dlg, &OptionsDialog::quitOnReset, this, &BitcoinGUI::quitRequested);
+#ifdef XNUVA_NATIVE_CPU_MINING
+    connect(dlg,&QDialog::accepted,this,&BitcoinGUI::applyParticipation);
+#endif
     dlg->setCurrentTab(tab);
     dlg->setClientModel(clientModel);
     dlg->setModel(clientModel->getOptionsModel());
@@ -1473,6 +1571,7 @@ void BitcoinGUI::changeEvent(QEvent *e)
 #ifdef XNUVA_NATIVE_CPU_MINING
         if (m_mining_action) m_mining_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_mined")));
         if (m_staking_action) m_staking_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_staked")));
+        if (m_shield_action) m_shield_action->setIcon(platformStyle->SingleColorIcon(QStringLiteral(":/icons/tx_protected_stake")));
 #endif
     }
 

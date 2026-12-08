@@ -5,3 +5,6 @@
 	path = modules/localisation
 	url = https://github.com/Xnuva-Blockchain-Project/Localisation.git
 	branch = development/modular-localisation-v1
+[submodule "modules/wallet-gui"]
+	path = modules/wallet-gui
+	url = https://github.com/Xnuva-Blockchain-Project/Wallet-GUI.git

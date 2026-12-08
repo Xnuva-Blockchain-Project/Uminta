@@ -24,6 +24,8 @@
 #include <QDateTime>
 #include <QPainter>
 #include <QStatusTipEvent>
+#include <QTimer>
+#include <chrono>
 
 #include <algorithm>
 #include <map>
@@ -134,7 +136,7 @@ private:
 
 // Read-only status for the currently selected local node. No production-active
 // interpretation is supported by schema v1, even if a provider is present.
-static QString ShieldStatusText(const UniValue& status)
+QString ShieldStatusText(const UniValue& status)
 {
     const auto unknown = OverviewPage::tr("Quantum Shield: status unavailable. Protection is not verified.");
     try {
@@ -188,22 +190,15 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     ui->setupUi(this);
     ui->labelQuantumShieldStatus->setTextFormat(Qt::PlainText);
     ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
-    // An explicit user-requested query avoids blocking the GUI on periodic
-    // RPC polling or competing with initial block download.
     auto* shield_refresh = new QPushButton(tr("Refresh Quantum Shield status"), this);
     shield_refresh->setObjectName("refreshQuantumShieldStatus");
     ui->topLayout->insertWidget(2, shield_refresh);
     connect(shield_refresh, &QPushButton::clicked, this, [this] {
-        ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
-        if (!clientModel) return;
-        try {
-            const auto status = clientModel->node().executeRpc("getquantumshieldinfo", UniValue(UniValue::VARR), "");
-            ui->labelQuantumShieldStatus->setText(ShieldStatusText(status));
-        } catch (...) {
-            // Missing RPC, warmup or transport error must never preserve a
-            // previously displayed status or imply that funds are protected.
-        }
+        m_shield_age.invalidate(); refreshShieldStatus();
     });
+    auto* shield_timer=new QTimer(this);
+    connect(shield_timer,&QTimer::timeout,this,&OverviewPage::refreshShieldStatus);
+    shield_timer->start(250);
 
     // use a SingleColorIcon for the "out of sync warning" icon
     QIcon icon = m_platform_style->SingleColorIcon(QStringLiteral(":/icons/warning"));
@@ -249,6 +244,7 @@ void OverviewPage::setPrivacy(bool privacy)
 
 OverviewPage::~OverviewPage()
 {
+    if (m_shield_status.valid()) m_shield_status.wait();
     delete ui;
 }
 
@@ -267,8 +263,30 @@ void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
     ui->labelImmatureText->setVisible(showImmature);
 }
 
+void OverviewPage::refreshShieldStatus()
+{
+    using namespace std::chrono_literals;
+    if (m_shield_status.valid() && m_shield_status.wait_for(0s)==std::future_status::ready) {
+        try { ui->labelQuantumShieldStatus->setText(m_shield_status.get()); }
+        catch (...) { ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{})); }
+    }
+    if (!clientModel || !isVisible() || m_shield_status.valid() ||
+        (m_shield_age.isValid() && m_shield_age.elapsed()<10000)) return;
+    auto* node=&clientModel->node();
+    if (node->shutdownRequested()) return;
+    m_shield_age.start();
+    try {
+        m_shield_status=std::async(std::launch::async,[node] {
+            try { return ShieldStatusText(node->executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"")); }
+            catch (...) { return ShieldStatusText(UniValue{}); }
+        });
+    } catch (...) { ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{})); }
+}
+
 void OverviewPage::setClientModel(ClientModel *model)
 {
+    if (m_shield_status.valid()) { m_shield_status.wait(); m_shield_status=std::future<QString>{}; }
+    m_shield_age.invalidate();
     this->clientModel = model;
     ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
     if (model) {

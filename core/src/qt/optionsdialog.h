@@ -14,6 +14,7 @@ class QValidatedLineEdit;
 
 QT_BEGIN_NAMESPACE
 class QDataWidgetMapper;
+class QCheckBox;
 QT_END_NAMESPACE
 
 namespace Ui {
@@ -77,6 +78,10 @@ private:
     ClientModel* m_client_model{nullptr};
     OptionsModel* model{nullptr};
     QDataWidgetMapper* mapper{nullptr};
+#ifdef XNUVA_NATIVE_CPU_MINING
+    QCheckBox* m_mining_opt{nullptr};
+    QCheckBox* m_staking_opt{nullptr};
+#endif
 };
 
 #endif // BITCOIN_QT_OPTIONSDIALOG_H

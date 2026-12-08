@@ -9,6 +9,10 @@
 
 #include <QWidget>
 #include <memory>
+#include <future>
+#include <QElapsedTimer>
+class UniValue;
+QString ShieldStatusText(const UniValue& status);
 
 class ClientModel;
 class TransactionFilterProxy;
@@ -53,6 +57,9 @@ private:
     ClientModel* clientModel{nullptr};
     WalletModel* walletModel{nullptr};
     bool m_privacy{false};
+    std::future<QString> m_shield_status;
+    QElapsedTimer m_shield_age;
+    void refreshShieldStatus();
 
     const PlatformStyle* m_platform_style;
 
