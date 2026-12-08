@@ -43,7 +43,9 @@ inline constexpr int BRANCH_STEPS=8;
 inline constexpr uint64_t BRANCH_CACHE_BYTES=32ULL*1024*1024;
 inline constexpr uint64_t BRANCH_SCRATCH_BYTES=1024ULL*1024*1024;
 // Immutable public destination is populated only from owner-verified custody.
-// Empty is deliberately unlaunchable, never a fixture or burn address.
-inline constexpr std::array<unsigned char,0> DEVELOPMENT_SCRIPT{};
+// Owner-verified native witness-v0 development funding script; private custody remains offline on the workstation.
+inline constexpr std::array<unsigned char,22> DEVELOPMENT_SCRIPT{
+    0x00,0x14,0x64,0xb5,0x04,0x42,0x81,0xc9,0xd8,0x60,0x54,
+    0xcb,0x75,0x36,0x71,0x9a,0xfd,0x13,0x8a,0x11,0x21,0xce};
 inline constexpr bool RELEASE_ENABLED=false;
 } // namespace xnuva::founding::mainnet_candidate
