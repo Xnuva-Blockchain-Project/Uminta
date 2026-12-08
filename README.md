@@ -5,7 +5,7 @@
 An independent cryptocurrency under development by the XNUVA Blockchain Project. Uminta consolidates the engineering foundations of Aurzola, Denzuve, Duprezo, Asveru, Sestovi and Numoneta into one new blockchain and native client.
 
 > [!WARNING]
-> Development source only. No production-ready node, live Uminta network, public swap facility or release has been established. Inherited network startup is deliberately blocked until independent genesis and consensus integration are qualified. Do not deploy this source, send assets or share private keys in anticipation of migration.
+> Development source only. As of 8 December 2026, a separately qualified deployment candidate has established a mainnet checkpoint with three synchronised permanent nodes and an accepted first block. This default branch is not the deployed executable checkpoint (`9c3da3b`); see the [engineering register](https://github.com/Xnuva-Blockchain-Project/Uminta/blob/bef34bc032167a86f89c4701e1ee43361f58d303/UMINTA-ENGINEERING-REGISTER.md). Official production release and public swaps remain unapproved. Do not deploy this branch as a release, send assets or share private keys in anticipation of migration.
 
 ## Founding specification
 
@@ -24,9 +24,11 @@ An independent cryptocurrency under development by the XNUVA Blockchain Project.
 
 The design is not a statement of implemented or independently audited consensus. The full native client has not yet been qualified. Ticker clearance, final migration budgets, claim verification and security remain outstanding.
 
-## Consolidation and legacy holders
+## Seven-currency development strategy — 8 December 2026
 
-Independent feature development of the six legacy currency clients has been frozen under the project policy announced on 6 December 2026. Their histories and existing assets are not altered by this repository policy. No network shutdown, forced conversion or guaranteed redemption is announced. Voluntary migration is intended subject to audited liabilities and qualified procedures, including recognised Numoneta historical restitution obligations. No conversion ratios or launch date have been approved for publication. No action is required from holders.
+Following the establishment of the Uminta mainnet, the project has approved resumption of the independent modernisation programmes of Aurzola, Denzuve, Duprezo, Asveru, Sestovi and Numoneta. This supersedes the development freeze announced on 6 December 2026. Uminta is an independent currency and the reference technological foundation for future modernisation, not a replacement for the six existing chains. Preserve their separate genesis, histories, ownership, monetary policies and previously qualified work. Complete Uminta first, then modernise the other currencies methodically, one at a time, with independent engineering review and applicable Golden Standard qualification. No live network or consensus changes are authorised by this decision.
+
+Uminta remains the planned permanent voluntary inbound swap option for holders of all six currencies, subject to qualified procedures, verified deposits and entitlements, reserve availability, reconciliation and applicable requirements. Preserve recognised Numoneta historical restitution commitments and prevent duplicate claims. No compulsory conversion, guaranteed redemption, published conversion ratio or live swap activation is announced. Do not send assets or disclose private keys in anticipation of a swap. No action is required from holders.
 
 ## Native source
 
