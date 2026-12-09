@@ -303,7 +303,14 @@ public:
 };
 }
 
-bool CpuMiningReady(NodeContext& node) { return MiningReady(node); }
+bool CpuMiningReady(NodeContext& node)
+{
+    // A readiness display must not throw across the UI/IPC boundary.
+    // The actual session/adapter calls MiningReady directly and faults on
+    // an invariant failure instead of classifying it as retryable no-work.
+    try { return MiningReady(node); }
+    catch (const MiningInvariantFailure&) { return false; }
+}
 
 std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& node)
 {

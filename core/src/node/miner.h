@@ -45,6 +45,10 @@ class MiningReadinessUnavailable : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
+class MiningInvariantFailure : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 // Caller holds cs_main; peer and observation snapshots are collected beforehand.
 bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_founding,

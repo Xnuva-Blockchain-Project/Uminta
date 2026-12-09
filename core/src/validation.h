@@ -1091,6 +1091,13 @@ public:
         because CBlockIndexWorkComparator tiebreaker rules are not applied. */
     CBlockIndex* m_best_header GUARDED_BY(::cs_main){nullptr};
 
+    // Local mining recovery interlock only. A requested candidate is not
+    // indexed or credited with work by these observations.
+    uint256 m_founding_recovery_probe_tip GUARDED_BY(::cs_main){};
+    SteadyClock::time_point m_founding_recovery_probe_until GUARDED_BY(::cs_main){};
+    SteadyClock::time_point m_founding_recovery_probe_next GUARDED_BY(::cs_main){};
+    std::atomic_bool m_founding_recovery_validating{false};
+
     //! The total number of bytes available for us to use across all in-memory
     //! coins caches. This will be split somehow across chainstates.
     size_t m_total_coinstip_cache{0};

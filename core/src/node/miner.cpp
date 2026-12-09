@@ -141,11 +141,24 @@ bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_foundi
     const auto& identity = xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY;
     const bool ibd = chainman.IsInitialBlockDownload();
     if (identity.buried_anchor_height == 0) {
+        if (!allow_founding || !identity.production_block_creation_enabled) return false;
         const auto record = chainstate.CoinsTip().GetIssuanceAt(tip->GetBlockHash());
+        if (tip->IsValid(BLOCK_VALID_SCRIPTS) ||
+            (tip->nHeight==0 && tip->IsValid(BLOCK_VALID_TRANSACTIONS))) {
+            if (!record || !record->WellFormed() || !record->hybrid.Tracked() ||
+                record->height!=tip->nHeight || record->block!=tip->GetBlockHash() ||
+                (tip->nHeight>0 && (!tip->pprev || !tip->pprev->phashBlock ||
+                    record->parent!=tip->pprev->GetBlockHash())) ||
+                (tip->nHeight==0 && !record->hybrid.Is(xnuva::founding::HybridProof::Genesis)))
+                throw MiningInvariantFailure("Uminta active mining parent issuance invariant failed");
+        }
         const bool age_only = ibd && xnuva::security::AgeOnlyInitialDownload(
             tip, chainman.MinimumChainWork(), now, chainman.m_options.max_tip_age.count());
         // No recovery if minimum chainwork or the active/best-header checks fail.
-        const bool recovery_allowed = allow_recovery &&
+        const bool pending=chainman.m_founding_recovery_validating.load() ||
+            (chainman.m_founding_recovery_probe_tip==tip->GetBlockHash() &&
+             SteadyClock::now()<chainman.m_founding_recovery_probe_until);
+        const bool recovery_allowed = allow_recovery && !pending &&
             tip->nChainWork >= chainman.MinimumChainWork();
         return xnuva::security::CanCreateFoundingBlock(
             identity, chainman.GetConsensus().hashGenesisBlock, tip,

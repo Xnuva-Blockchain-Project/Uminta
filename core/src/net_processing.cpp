@@ -72,6 +72,7 @@
 #include <pow.h>
 #include <consensus/pow/pow_hash_dispatch.h>
 #include <consensus/founding_proof_type.h>
+#include <consensus/founding_hybrid.h>
 #include <optional>
 
 #include <algorithm>
@@ -1187,6 +1188,37 @@ static void AddKnownTx(Peer& peer, const uint256& hash)
 
     LOCK(tx_relay->m_tx_inventory_mutex);
     tx_relay->m_tx_inventory_known_filter.insert(hash);
+}
+
+// A locally authenticated parent plus the expected target can make a
+// candidate plausible, but does not authenticate its proof. This is only
+// a bounded recovery grace period, never chain selection or work credit.
+static bool PlausibleFoundingRecoveryCandidate(ChainstateManager& chainman,
+    const CBlockIndex& parent,const CBlockHeader& header,
+    const xnuva::founding::IssuanceRecord& record)
+{
+    AssertLockHeld(cs_main);
+    const auto* active=chainman.ActiveChain().Tip();
+    if (!active || !active->phashBlock || !parent.phashBlock ||
+        parent.nHeight==std::numeric_limits<int>::max() ||
+        header.GetBlockTime()<=parent.GetMedianTimePast()) return false;
+    const auto policy=xnuva::founding::FoundingHybridPolicy(chainman.GetConsensus());
+    const bool stake=xnuva::founding::DeclaresStake(header.nVersion);
+    if (!policy) return false;
+    const auto expected=xnuva::founding::NextHybridBits(*policy,record,
+        stake?xnuva::founding::HybridProof::Stake:xnuva::founding::HybridProof::Work);
+    if (!expected || header.nBits!=*expected) return false;
+    const auto* active_anchor=active;
+    while (active_anchor->pprev && xnuva::founding::DeclaresStake(active_anchor->nVersion))
+        active_anchor=active_anchor->pprev;
+    const auto* parent_anchor=&parent;
+    while (parent_anchor->pprev && xnuva::founding::DeclaresStake(parent_anchor->nVersion))
+        parent_anchor=parent_anchor->pprev;
+    const auto hash=header.GetHash();
+    const auto anchor=stake?parent_anchor->GetBlockHash():hash;
+    const auto work=parent.nChainWork+GetBlockProof(header);
+    return xnuva::founding::CompareFoundingOrder(work,anchor,parent.nHeight+1,hash,
+        active->nChainWork,active_anchor->GetBlockHash(),active->nHeight,active->GetBlockHash())>0;
 }
 
 /** Whether this peer can serve us blocks. */
@@ -3338,6 +3370,19 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
                     return;
                 }
                 m_founding_inflight.emplace(header.GetHash(),std::make_pair(pfrom.GetId(),deadline));
+                const auto* active=m_chainman.ActiveChain().Tip();
+                if (active && PlausibleFoundingRecoveryCandidate(m_chainman,*parent,header,*record)) {
+                    // At most one existing 30-second request grace per active
+                    // tip per 120 seconds. Arbitrary repeat announcements
+                    // cannot indefinitely renew a recovery-only veto.
+                    const auto active_hash=active->GetBlockHash();
+                    if (m_chainman.m_founding_recovery_probe_tip!=active_hash ||
+                        now>=m_chainman.m_founding_recovery_probe_next) {
+                        m_chainman.m_founding_recovery_probe_tip=active_hash;
+                        m_chainman.m_founding_recovery_probe_until=deadline;
+                        m_chainman.m_founding_recovery_probe_next=now+std::chrono::seconds{120};
+                    }
+                }
             }
             peer.m_founding_requested_hash=header.GetHash();
             peer.m_founding_requested_parent=header.hashPrevBlock;
@@ -3824,6 +3869,28 @@ void PeerManagerImpl::ProcessGetCFCheckPt(CNode& node, Peer& peer, DataStream& v
 
 void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked)
 {
+    // A received full candidate is distinct from an announcement. While a
+    // plausibly superior authenticated-parent candidate is actually being
+    // validated, defer stale recovery even if its request grace expired.
+    bool recovery_validation=false;
+    if (m_chainparams.GetConsensus().founding_adaptive) {
+        LOCK(cs_main);
+        const auto* parent=m_chainman.m_blockman.LookupBlockIndex(block->hashPrevBlock);
+        if (parent && parent->phashBlock && (parent->nStatus & BLOCK_HAVE_DATA) &&
+            (parent->IsValid(BLOCK_VALID_SCRIPTS) ||
+             (parent->nHeight==0 && parent->IsValid(BLOCK_VALID_TRANSACTIONS)))) {
+            const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(parent->GetBlockHash());
+            recovery_validation=record && record->WellFormed() && record->hybrid.Tracked() &&
+                record->height==parent->nHeight && record->block==parent->GetBlockHash() &&
+                PlausibleFoundingRecoveryCandidate(m_chainman,*parent,*block,*record);
+            if (recovery_validation) m_chainman.m_founding_recovery_validating.store(true);
+        }
+    }
+    struct RecoveryValidationReset {
+        std::atomic_bool& flag;
+        bool active;
+        ~RecoveryValidationReset() { if (active) flag.store(false); }
+    } recovery_reset{m_chainman.m_founding_recovery_validating,recovery_validation};
     bool new_block{false};
     const bool accepted=m_chainman.ProcessNewBlock(block, force_processing, min_pow_checked, &new_block);
     if (!accepted && m_chainparams.GetConsensus().founding_adaptive) {
