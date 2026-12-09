@@ -243,6 +243,12 @@ bool CpuMiningReady(NodeContext& node)
     // an invariant failure instead of classifying it as retryable no-work.
     try { return MiningReady(node); }
     catch (const MiningInvariantFailure&) { return false; }
+    catch (const std::runtime_error& e) {
+        // Readiness is informational; a metadata read failure must not escape
+        // the idle GUI timer. Actual producers still call MiningReady directly.
+        LogError("Uminta mining readiness unavailable: %s", e.what());
+        return false;
+    }
 }
 
 std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& node)
