@@ -814,3 +814,13 @@ Both review reports reconciled; original defects closed at source-review level, 
 ## 9 December 2026 — Consolidated build: protected wallet static-link dependency
 
 Operator build of 831630ddbdff23cc8d1ef42fa8094bb90ccba811 reached the uminta-wallet link and failed with undefined references from profundus_records.cpp and wallet.cpp to cs_main, ChainstateManager, CTxMemPool, BlockManager, TestBlockValidity and founding hybrid/stake functions. This is a different dependency from the previously corrected RandomX adapter link and mixed CMake signature. The protected wallet archive directly consumes node implementations, but its declared link dependencies omitted core_node; core_node includes wallet/init.cpp in wallet-enabled builds. Model both static archive dependencies in profundus.cmake so CMake repeats the cyclic static component when linking executables, including the offline wallet tool. No change to the offline entry point, wallet operations, consensus, recovery, monetary rules, Quantum Shield or pins. This is a build-only correction, not a demonstrated link pass. Reconfigure the existing build and incrementally link affected targets; preserve completed object compilation and last deployed binaries. Confirm all four executables from the corrected SHA before installation or acceptance. Deployment and release remain NO-GO.
+
+## 9 December 2026 — Consolidated Linux build/link PASS (operator evidence)
+
+T620 operator output from the incremental reconfigure/build at executable source c4cefa9e9143ea8471092b7f29b801ff6bed6d82 reports BUILD COMPLETE and SHA-256 for all four targets:
+- umintad: 637fb46b34914fd2b362a793f431721f5e5e48e6f369a8235d8f126ac862f156
+- uminta-cli: 834b5a1bc9294cbf2c10f37b8594dee4954ae328b561702ffa12583bfd80a9f6
+- uminta-qt: 958f1d0714070b0105324b8c6a4d5a0b66054c76252501cdf88884532fb32bea
+- uminta-wallet: acd3d85ee1b8c5d5ed59ed1d7942855f13e56af7a555e908feb788cc985d8232
+
+The prior offline wallet link failure is closed for this Linux configuration. This entry changes documentation only, not the executable source identity. No Windows build, executable installation, recovery acceptance, or independent next-block acceptance is established by these hashes. Retain all four candidate artifacts and the build log; no repeat full build. Current deployed source remains last evidenced 9c3da3b. Controlled deployment/public release remain NO-GO pending focused acceptance, topology and owner approval.
