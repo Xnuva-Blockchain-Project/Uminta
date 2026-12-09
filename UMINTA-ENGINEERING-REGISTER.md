@@ -753,3 +753,22 @@ Imported source retains other legacy consensus consumers, tests and packaging. N
 - MR01 pending-history follow-up: recovery-only deferral now observes existing bounded authenticated-parent full-block requests with expected target and plausible hybrid priority; one 30-second request grace per active tip per 120 seconds, plus a flag during actual plausible full-block validation. No proof credit, consensus, or normal fresh-tip mining veto. An invalid authenticated active issuance invariant faults the native mining path, while the read-only readiness display fails closed. Build, concurrency behaviour and focused live acceptance not yet demonstrated. Ordinary public-client stale recovery remains a release design requirement independent of the optional founding infrastructure feed.
 
 - Bound successful operational recovery refresh to 40 seconds with a 30-second non-overlapping idle gap (110 seconds worst-case successful renewal against 120-second expiry). Allow both private loopback listeners only when they belong to the same verified node process. Failed publication/revocation is reported; if a native admission is holding the shared lease, the original fixed expiry still applies. Actual scheduler cadence and endpoint suitability require deployment evidence.
+
+## 9 December 2026 — Dot independent pre-release QA disposition
+
+Reviewed executable source: `845958c06f890389bfa96ad4ed07e197a6fd15cf`. Previous deployed executable source remains `9c3da3b6baa237ca2cce4eabbfe9f4bcd5dce95a`. No exact-revision build, deployment or new operational qualification established.
+
+**Compilation: GO for evidence only after the agreed secondary review. Controlled deployment: NO-GO. Official public release: NO-GO.**
+
+| Reference | Severity / disposition | Required closure |
+|---|---|---|
+| MR01-RV01 | High / DEFECT | Failed revocation must exclude all later and not-yet-admitted recovery submissions. Do not hold the observation lease across full validation/activation or require it for fresh-tip work. Serialize only the final recovery decision, with file and network locking outside cs_main; already admitted blocks are not undone. |
+| MR01-RV02 | Medium / DEFECT | Use boot-scoped monotonic observation expiry; wall-clock UTC is audit metadata only. Retain 120-second validity and establish actual renewal margin without extending the permit. |
+| MR01-RV03 | High / PARTIAL | Pending better history: existing plausible hybrid ordering and bounded request grace retained. Cover the registration/admission boundary and clear resolved requests without resetting the cooldown. Do not grant arbitrary announcements proof credit or a persistent mining veto. Fresh-tip mining remains unaffected. |
+| MR01-PUBLIC | High / RELEASE BLOCKER | Portable native stale-tip and cold-start recovery using bounded normal synchronization, independently selected ordinary outbound peers, positive exact-parent observations and local full validation. Peer reports are observations, not attestation. Defer on unresolved better history or absent corroboration. No mandatory SSH, project-controlled endpoints or Linux-only recovery files. Optional founding SSH tooling may remain. Preserve global IBD, consensus, issuance, fork choice and Shield. |
+
+Closed in source: mixed CMake signatures; exact-match preference and fee-bearing dust refusal. Trusted Linux endpoint authentication and private observation-file checks accepted within their scope, with node configuration still operationally unverified. Block-serving peer sampling and fatal issuance handling implemented but not runtime-qualified. Shared module pins unchanged. No previous qualification invalidated.
+
+Reconcile Gemini's independent review of the same executable checkpoint before coordinating remaining source corrections in main. This entry records Dot's disposition only; it does not modify executable source or authorize installation.
+
+Focused acceptance remains: stale and cold-start recovery, revocation excluding later admissions, pending superior history, session wait/resume versus fatal/Stop, bounded protected payment, independent acceptance of the next mainnet block, and portable public recovery on Linux and Windows without SSH. Existing release gates remain: stable discovery and Contabo inbound, packaging, sustained advancement, mature PoS, protected mainnet payment and fee accounting, public catch-up/resource safeguards, EZHScan and owner approval. No repeated historical qualification, chain reset, reindex, legacy, gaming or treasury changes.
