@@ -4807,7 +4807,9 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
                 .memory_only=false,.wipe_data=false,.obfuscate=true},
             CoinsViewOptions{.batch_write_bytes=std::numeric_limits<size_t>::max(),
                 .simulate_crash_ratio=0});
-        if (db->NeedsUpgrade() || !db->GetHeadBlocks().empty()) return {};
+        // Opening/recovering LevelDB can itself consume storage. Recheck
+        // before any new scratch checkpoint, including initial genesis.
+        if (!space_available() || db->NeedsUpgrade() || !db->GetHeadBlocks().empty()) return {};
         auto& native=manager.ActiveChainstate().CoinsTip();
         const auto matches=[&](const CBlockIndex& index) {
             const auto saved=db->GetIssuanceAt(index.GetBlockHash());
@@ -4830,7 +4832,9 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
             CCoinsViewCache first(db.get());
             if (!first.StageIssuance(*record)) return {};
             first.SetBestBlock(params.hashGenesisBlock);
+            if (!space_available()) return {};
             first.Flush();
+            if (!space_available()) return {};
             tip=db->GetBestBlock();
         }
         auto* cursor=manager.m_blockman.LookupBlockIndex(tip);
@@ -4875,7 +4879,7 @@ static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
             if (view.GetBestBlock()!=cursor->GetBlockHash() ||
                 view.DynamicMemoryUsage()>cache_limit || !space_available()) return {};
             view.Flush();
-            if (db->GetBestBlock()!=cursor->GetBlockHash() ||
+            if (!space_available() || db->GetBestBlock()!=cursor->GetBlockHash() ||
                 !db->GetHeadBlocks().empty() || !matches(*cursor)) return {};
             // Only durable progress renews an existing lease.
             if (manager.m_founding_scratch_waiting_target.IsNull())
@@ -4949,8 +4953,16 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
             return state.Error("founding-parent-record-unavailable");
         // Explicit adaptive operational bounds; do not silently reuse the
         // isolated fixture limits. Exceeding them defers, never invalidates.
-        // A deeper-branch synchronization strategy is still a release blocker.
         const auto& adaptive=GetConsensus().founding_adaptive;
+        if (adaptive && stake) {
+            // The same authenticated-parent target is checked again by the
+            // full hybrid validator. Reject a mismatch before reconstructing
+            // UTXOs; preserve the existing non-caching failure disposition.
+            const auto expected=xnuva::founding::NextHybridBits(*policy,*parent_record,
+                xnuva::founding::HybridProof::Stake);
+            if (!expected || block.nBits!=*expected)
+                return state.Error("founding-stake-target-unavailable-or-mismatch");
+        }
         const int MAX_BRANCH_STEPS=adaptive?adaptive->max_branch_steps:8;
         const uint64_t MAX_BRANCH_CACHE=adaptive?adaptive->max_branch_cache_bytes:32*1024*1024;
         const auto* fork=LastCommonAncestor(active,parent);
