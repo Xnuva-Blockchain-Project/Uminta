@@ -1,5 +1,7 @@
 # UMT-MR01 — authenticated recovery observation
 
+> Historical tooling: superseded for native mining admission by the portable P2P recovery implementation deployed at c4cefa9e9143. This file-based feed does not grant native recovery permission and is not required for public operation. See [current mainnet networking configuration](MAINNET-NETWORK.md).
+
 The native miner accepts a temporary, local observation only when explicitly enabled with `-enablemainnetmining=1` and `-recoverstalemainnettip=1`. This does not start a mining session, change consensus or alter global initial synchronisation.
 
 Use an existing independent, separately validating Uminta node over an already authorised private SSH path. Run the writer as the local Uminta node account. Both ends use direct IPv4 loopback cookie-authenticated RPC; CLI configuration is not read. The SSH alias must already have a verified host key in that account's known_hosts and noninteractive authentication. No new network ports, public RPC, shared key material, or wallet access are needed.

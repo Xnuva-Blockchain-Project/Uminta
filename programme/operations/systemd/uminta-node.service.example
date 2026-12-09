@@ -1,0 +1,20 @@
+# Example: adapt account, paths and runtime libraries to the host.
+# Wallet-disabled relay only; do not replace a mining wallet service.
+[Unit]
+Description=Uminta Mainnet Network Node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=uminta-node
+Group=uminta-node
+ExecStart=/opt/uminta/bin/umintad -datadir=/var/lib/uminta -daemon=0 -server=1 -disablewallet=1 -listen=1 -port=28342 -rpcport=28341 -rpcbind=127.0.0.1 -rpcallowip=127.0.0.1 -dns=1 -discover=1 -dnsseed=1 -fixedseeds=1 -listenonion=0 -natpmp=0
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=300
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
