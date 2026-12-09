@@ -138,6 +138,10 @@ std::unique_ptr<const CChainParams> CChainParams::Main()
     if (!mainnet_candidate::RELEASE_ENABLED) FoundingHold();
     auto p=MainnetIdentityCandidate();
     p->consensus=*c;
+    // BIP155 CService: IPv4 network ID, address length, address, big-endian port.
+    // Existing public Uminta relay (84.247.164.62:28342). A discovery hint only;
+    // no special peer trust, forced connection, or recovery quorum exemption.
+    p->vFixedSeeds={0x01,0x04,0x54,0xf7,0xa4,0x3e,0x6e,0xb6};
     return p;
 }
 std::unique_ptr<const CChainParams> CChainParams::TestNet() { FoundingHold(); }

@@ -40,10 +40,10 @@ using util::ToString;
 
 BOOST_FIXTURE_TEST_SUITE(net_tests, RegTestingSetup)
 
-BOOST_AUTO_TEST_CASE(aurzola_fixed_seed_identity)
+BOOST_AUTO_TEST_CASE(uminta_fixed_seed_identity)
 {
     const auto main = CreateChainParams(*m_node.args, ChainType::MAIN);
-    BOOST_CHECK_EQUAL(main->GetDefaultPort(), 11342);
+    BOOST_CHECK_EQUAL(main->GetDefaultPort(), 28342);
     const auto& seeds = main->FixedSeeds();
     BOOST_REQUIRE(!seeds.empty());
     ParamsStream stream{SpanReader{seeds}, CAddress::V2_NETWORK};
@@ -51,15 +51,10 @@ BOOST_AUTO_TEST_CASE(aurzola_fixed_seed_identity)
     stream >> seed;
     BOOST_CHECK(seed.IsValid());
     BOOST_CHECK(seed.IsRoutable());
-    BOOST_CHECK_EQUAL(seed.ToStringAddrPort(), "81.130.208.151:11342");
-    BOOST_REQUIRE(!stream.empty());
-    CService second;
-    stream >> second;
-    BOOST_CHECK(second.IsValid());
-    BOOST_CHECK(second.IsRoutable());
-    BOOST_CHECK_EQUAL(second.ToStringAddrPort(), "84.247.164.62:11342");
-    BOOST_CHECK(seed != second);
+    BOOST_CHECK_EQUAL(seed.ToStringAddrPort(), "84.247.164.62:28342");
     BOOST_CHECK(stream.empty());
+    BOOST_CHECK(main->DNSSeeds().empty());
+    BOOST_CHECK(CChainParams::MainnetCustodySetup()->FixedSeeds().empty());
     BOOST_CHECK(Params().FixedSeeds().empty());
     BOOST_CHECK(Params().DNSSeeds().empty());
 }
