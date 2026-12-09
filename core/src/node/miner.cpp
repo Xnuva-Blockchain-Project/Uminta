@@ -125,9 +125,28 @@ void BlockAssembler::resetBlock()
     nFees = 0;
 }
 
+// Two independently selected outbound network groups must positively report
+// the same locally authenticated parent. A group is a diversity heuristic,
+// not proof of peer ownership or remote validation.
+static bool NativeRecoveryCorroborated(const ChainstateManager& chainman,
+                                      const CBlockIndex& tip)
+{
+    AssertLockHeld(cs_main);
+    const auto now=SteadyClock::now();
+    std::optional<uint64_t> first_group;
+    for (const auto& [id,obs]:chainman.m_founding_recovery_observations) {
+        if (obs.epoch!=chainman.m_founding_recovery_epoch || now>=obs.expires ||
+            obs.genesis!=chainman.GetConsensus().hashGenesisBlock ||
+            obs.height!=tip.nHeight || obs.parent!=tip.GetBlockHash()) continue;
+        if (!first_group) first_group=obs.group;
+        else if (*first_group!=obs.group) return true;
+    }
+    return false;
+}
+
 bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_founding,
                         bool allow_recovery,
-                        const std::optional<xnuva::security::RecoveryObservation>& observation)
+                        const std::optional<xnuva::security::RecoveryObservation>& /*legacy_observation*/)
 {
     AssertLockHeld(cs_main);
     auto& chainman = chainstate.m_chainman;
@@ -155,16 +174,20 @@ bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_foundi
         const bool age_only = ibd && xnuva::security::AgeOnlyInitialDownload(
             tip, chainman.MinimumChainWork(), now, chainman.m_options.max_tip_age.count());
         // No recovery if minimum chainwork or the active/best-header checks fail.
-        const bool pending=chainman.m_founding_recovery_validating.load() ||
+        const bool pending=chainman.m_founding_recovery_updates.load()!=0 ||
+            chainman.m_founding_recovery_validating.load() ||
             (chainman.m_founding_recovery_probe_tip==tip->GetBlockHash() &&
+             !chainman.m_founding_recovery_pending.empty() &&
              SteadyClock::now()<chainman.m_founding_recovery_probe_until);
         const bool recovery_allowed = allow_recovery && !pending &&
-            tip->nChainWork >= chainman.MinimumChainWork();
+            tip->nChainWork >= chainman.MinimumChainWork() &&
+            xnuva::security::FoundingPublicPeersEnabled(chainman.GetParams()) &&
+            NativeRecoveryCorroborated(chainman,*tip);
         return xnuva::security::CanCreateFoundingBlock(
             identity, chainman.GetConsensus().hashGenesisBlock, tip,
             chainman.m_best_header, record, false, tip->nHeight != 0 && ibd,
             has_peer, allow_founding, now,
-            recovery_allowed ? observation : std::nullopt, age_only);
+            std::nullopt, age_only, recovery_allowed);
     }
     // Preserve the separate anchored-chain policy; no new exception for it.
     return (tip->GetBlockTime() >= now - 2 * 60 * 60 &&
@@ -196,7 +219,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     // Regtest is deliberately isolated; unresolved networks remain fail-closed.
     if (chainparams.GetChainType() != ChainType::REGTEST) {
         if (!MainnetMiningReady(m_chainstate, has_peer, m_options.allow_founding_bootstrap,
-                                m_options.allow_stale_tip_recovery, m_options.recovery_observation)) {
+                                m_options.allow_stale_tip_recovery)) {
             throw MiningReadinessUnavailable("Uminta: block production requires independent chain verification");
         }
     }

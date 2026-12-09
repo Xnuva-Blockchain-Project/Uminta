@@ -118,7 +118,8 @@ inline bool CanCreateFoundingBlock(const ChainIdentityPolicy& policy,
                                    bool loading, bool initial_download, bool has_peer,
                                    bool opted_in, int64_t now,
                                    const std::optional<RecoveryObservation>& observation = std::nullopt,
-                                   bool age_only_ibd = false)
+                                   bool age_only_ibd = false,
+                                   bool native_corroborated = false)
 {
     if (!opted_in || !policy.production_block_creation_enabled ||
         policy.buried_anchor_height != 0 || !policy.block1_hash.empty() ||
@@ -141,7 +142,7 @@ inline bool CanCreateFoundingBlock(const ChainIdentityPolicy& policy,
     if (fresh && !initial_download) return true;
     // The exception applies only to an expired parent or age-only IBD.
     return (!initial_download || age_only_ibd) && (!fresh || age_only_ibd) &&
-        observation && observation->Matches(tip, now);
+        (native_corroborated || (observation && observation->Matches(tip, now)));
 }
 
 // Local, explicitly opted-in recovery for one independently corroborated parent.

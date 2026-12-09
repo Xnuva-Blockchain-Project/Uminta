@@ -3158,6 +3158,15 @@ void Chainstate::UpdateTip(const CBlockIndex* pindexNew)
         return;
     }
 
+    // Never reuse observations after an active-tip transition, including
+    // a reorg back to a previously observed hash. Cooldown belongs to this tip.
+    ++m_chainman.m_founding_recovery_epoch;
+    m_chainman.m_founding_recovery_observations.clear();
+    m_chainman.m_founding_recovery_pending.clear();
+    m_chainman.m_founding_recovery_probe_tip.SetNull();
+    m_chainman.m_founding_recovery_probe_until={};
+    m_chainman.m_founding_recovery_probe_next={};
+
     // New best block
     if (m_mempool) {
         m_mempool->AddTransactionsUpdated(1);

@@ -423,6 +423,9 @@ struct Peer {
     SteadyClock::time_point m_founding_next_probe GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     SteadyClock::time_point m_founding_headers_deadline GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     SteadyClock::time_point m_founding_retry_after GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    // Explicit parent-bound getheaders probe, separate from ordinary discovery.
+    uint256 m_founding_recovery_target GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    uint64_t m_founding_recovery_epoch GUARDED_BY(NetEventsInterface::g_msgproc_mutex){0};
 
 
     /** Protects m_headers_sync **/
@@ -1227,6 +1230,20 @@ static bool CanServeBlocks(const Peer& peer)
     return peer.m_their_services & (NODE_NETWORK|NODE_NETWORK_LIMITED);
 }
 
+// Announce a bounded network-side update before waiting for cs_main. A local
+// recovery admission cannot race past classification or revocation. No
+// connection/network locks are taken by the mining admission guard.
+struct FoundingRecoveryUpdate {
+    std::atomic_uint& count;
+    const bool active;
+    FoundingRecoveryUpdate(std::atomic_uint& value,bool enabled):count(value),active(enabled) {
+        if (active) count.fetch_add(1);
+    }
+    ~FoundingRecoveryUpdate() { if (active) count.fetch_sub(1); }
+    FoundingRecoveryUpdate(const FoundingRecoveryUpdate&)=delete;
+    FoundingRecoveryUpdate& operator=(const FoundingRecoveryUpdate&)=delete;
+};
+
 /** Whether this peer can only serve limited recent blocks (e.g. because
  *  it prunes old blocks) */
 static bool IsLimitedPeer(const Peer& peer)
@@ -1754,8 +1771,16 @@ void PeerManagerImpl::ReattemptPrivateBroadcast(CScheduler& scheduler)
 void PeerManagerImpl::FinalizeNode(const CNode& node)
 {
     NodeId nodeid = node.GetId();
+    FoundingRecoveryUpdate recovery_update{m_chainman.m_founding_recovery_updates,
+        m_chainparams.GetConsensus().founding_adaptive.has_value()};
     {
     LOCK(cs_main);
+    m_chainman.m_founding_recovery_observations.erase(nodeid);
+    for (auto it=m_chainman.m_founding_recovery_pending.begin();
+         it!=m_chainman.m_founding_recovery_pending.end();) {
+        if (it->second==nodeid) it=m_chainman.m_founding_recovery_pending.erase(it);
+        else ++it;
+    }
     {
         // We remove the PeerRef from g_peer_map here, but we don't always
         // destruct the Peer. Sometimes another thread is still holding a
@@ -3179,7 +3204,10 @@ bool PeerManagerImpl::MaybeSendGetHeaders(CNode& pfrom, const CBlockLocator& loc
     if (current_time - peer.m_last_getheaders_timestamp > HEADERS_RESPONSE_TIME) {
         MakeAndPushMessage(pfrom, NetMsgType::GETHEADERS, locator, uint256());
         peer.m_last_getheaders_timestamp = current_time;
-        if (adaptive) peer.m_founding_headers_deadline=steady_now+HEADERS_RESPONSE_TIME;
+        if (adaptive) {
+            peer.m_founding_recovery_target.SetNull();
+            peer.m_founding_headers_deadline=steady_now+HEADERS_RESPONSE_TIME;
+        }
         return true;
     }
     return false;
@@ -3329,12 +3357,49 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
             peer.m_founding_headers_deadline={};
         }
         peer.m_last_getheaders_timestamp={};
-        if (!nCount) return;
+        const auto recovery_target=peer.m_founding_recovery_target;
+        const auto recovery_epoch=peer.m_founding_recovery_epoch;
+        peer.m_founding_recovery_target.SetNull();
         if (!peer.m_founding_requested_hash.IsNull() &&
             SteadyClock::now()<peer.m_founding_request_deadline) return;
         peer.m_founding_requested_hash.SetNull();
         peer.m_founding_requested_parent.SetNull();
         LOCK(cs_main);
+        const auto* recovery_tip=m_chainman.ActiveChain().Tip();
+        if (adaptive && !recovery_target.IsNull()) {
+            // A reply to the predecessor locator must positively contain
+            // exactly the requested active header, with no superior suffix.
+            // Empty replies, a different parent or a stale request epoch
+            // cannot renew an observation.
+            m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
+            if (nCount==1 && recovery_tip && recovery_tip->nHeight>0 &&
+                recovery_tip->phashBlock && recovery_tip->pprev &&
+                recovery_tip->IsValid(BLOCK_VALID_SCRIPTS) &&
+                (recovery_tip->nStatus & BLOCK_HAVE_DATA) &&
+                recovery_tip==m_chainman.m_best_header &&
+                recovery_tip->GetBlockHash()==recovery_target &&
+                headers.front().GetHash()==recovery_target &&
+                recovery_epoch==m_chainman.m_founding_recovery_epoch &&
+                pfrom.IsOutboundOrBlockRelayConn() && pfrom.fSuccessfullyConnected &&
+                !pfrom.fDisconnect && CanServeBlocks(peer) &&
+                xnuva::security::FoundingPublicPeersEnabled(m_chainparams)) {
+                const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(recovery_target);
+                if (record && record->WellFormed() && record->hybrid.Tracked() &&
+                    record->height==recovery_tip->nHeight && record->block==recovery_target &&
+                    record->parent==recovery_tip->pprev->GetBlockHash()) {
+                    m_chainman.m_founding_recovery_observations.insert_or_assign(pfrom.GetId(),
+                        ChainstateManager::FoundingRecoveryObservation{
+                            m_chainparams.GetConsensus().hashGenesisBlock,recovery_target,
+                            recovery_tip->nHeight,pfrom.nKeyedNetGroup,recovery_epoch,
+                            SteadyClock::now()+std::chrono::seconds{120}});
+                }
+            }
+        } else if (adaptive && nCount && recovery_tip &&
+                   headers.back().GetHash()!=recovery_tip->GetBlockHash()) {
+            // A conflicting discovery reply invalidates this peer's old vote.
+            m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
+        }
+        if (!nCount) return;
         const CBlockIndex* last_authenticated=nullptr;
         for (const auto& header:headers) {
             const auto* known=m_chainman.m_blockman.LookupBlockIndex(header.GetHash());
@@ -3381,6 +3446,11 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
                         m_chainman.m_founding_recovery_probe_tip=active_hash;
                         m_chainman.m_founding_recovery_probe_until=deadline;
                         m_chainman.m_founding_recovery_probe_next=now+std::chrono::seconds{120};
+                        m_chainman.m_founding_recovery_pending.clear();
+                    }
+                    if (m_chainman.m_founding_recovery_probe_tip==active_hash &&
+                        now<m_chainman.m_founding_recovery_probe_until) {
+                        m_chainman.m_founding_recovery_pending.insert_or_assign(header.GetHash(),pfrom.GetId());
                     }
                 }
             }
@@ -3893,6 +3963,11 @@ void PeerManagerImpl::ProcessBlock(CNode& node, const std::shared_ptr<const CBlo
     } recovery_reset{m_chainman.m_founding_recovery_validating,recovery_validation};
     bool new_block{false};
     const bool accepted=m_chainman.ProcessNewBlock(block, force_processing, min_pow_checked, &new_block);
+    if (accepted && m_chainparams.GetConsensus().founding_adaptive) {
+        LOCK(cs_main);
+        // Keep the original cooldown; only resolve this request.
+        m_chainman.m_founding_recovery_pending.erase(block->GetHash());
+    }
     if (!accepted && m_chainparams.GetConsensus().founding_adaptive) {
         if (auto peer=GetPeerRef(node.GetId())) {
             // A local deferral is not misbehaviour. Back off this connection
@@ -5332,6 +5407,13 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         const bool founding_adaptive=m_chainparams.GetConsensus().founding_adaptive.has_value();
         if (founding_adaptive && (SteadyClock::now()>=peer.m_founding_headers_deadline ||
             SteadyClock::now()<peer.m_founding_retry_after)) return;
+        FoundingRecoveryUpdate recovery_update{m_chainman.m_founding_recovery_updates,founding_adaptive};
+        if (founding_adaptive && !peer.m_founding_recovery_target.IsNull()) {
+            // Even malformed or interrupted replies must not leave an old
+            // observation valid. A well-formed reply can republish it below.
+            LOCK(cs_main);
+            m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
+        }
         std::vector<CBlockHeader> headers;
 
         // Bypass the normal CBlock deserialization, as we don't want to risk deserializing 2000 full blocks.
@@ -5396,6 +5478,7 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
                 header.hashPrevBlock!=peer.m_founding_requested_parent ||
                 !vRecv.Rewind(size_before-vRecv.size())) return;
         }
+        FoundingRecoveryUpdate recovery_update{m_chainman.m_founding_recovery_updates,adaptive};
         std::shared_ptr<CBlock> pblock = std::make_shared<CBlock>();
         vRecv >> TX_WITH_WITNESS(*pblock);
         if (m_chainparams.GetConsensus().founding_issuance_limits) {
@@ -5424,7 +5507,10 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
                            /*check_witness_root=*/DeploymentActiveAfter(prev_block, m_chainman, Consensus::DEPLOYMENT_SEGWIT))) {
             LogDebug(BCLog::NET, "Received mutated block from peer=%d\n", peer.m_id);
             Misbehaving(peer, "mutated block");
-            WITH_LOCK(cs_main, RemoveBlockRequest(pblock->GetHash(), peer.m_id));
+            WITH_LOCK(cs_main, {
+                RemoveBlockRequest(pblock->GetHash(), peer.m_id);
+                m_chainman.m_founding_recovery_pending.erase(pblock->GetHash());
+            });
             return;
         }
 
@@ -6361,6 +6447,33 @@ bool PeerManagerImpl::SendMessages(CNode& node)
             // outbound peer to have it).
             if (m_num_preferred_download_peers == 0 || mapBlocksInFlight.empty()) {
                 sync_blocks_and_headers_from_peer = true;
+            }
+        }
+
+        // Native recovery probes use the ordinary bounded headers channel.
+        // Start at the active predecessor so a caught-up peer must respond
+        // positively with the exact parent, not merely an empty page.
+        // Probe every eligible automatic outbound independently, including
+        // cold starts when the inherited single-peer IBD sync is not started.
+        if (consensusParams.founding_adaptive &&
+            xnuva::security::FoundingPublicPeersEnabled(m_chainparams) &&
+            node.IsOutboundOrBlockRelayConn() && CanServeBlocks(peer) &&
+            !m_chainman.m_blockman.LoadingBlocks()) {
+            const auto* tip=m_chainman.ActiveChain().Tip();
+            const auto now=SteadyClock::now();
+            if (tip && tip->nHeight>0 && tip->pprev && tip==m_chainman.m_best_header &&
+                tip->IsValid(BLOCK_VALID_SCRIPTS) &&
+                (tip->GetBlockTime()<GetTime()-2*60*60 || m_chainman.IsInitialBlockDownload()) &&
+                peer.m_founding_requested_hash.IsNull() &&
+                now>=peer.m_founding_next_probe && now>=peer.m_founding_headers_deadline &&
+                now>=peer.m_founding_retry_after) {
+                peer.m_founding_recovery_target=tip->GetBlockHash();
+                peer.m_founding_recovery_epoch=m_chainman.m_founding_recovery_epoch;
+                peer.m_founding_headers_deadline=now+HEADERS_RESPONSE_TIME;
+                peer.m_last_getheaders_timestamp=NodeClock::now();
+                peer.m_founding_next_probe=now+std::chrono::seconds{30};
+                peer.m_founding_page_cursor=tip->pprev->GetBlockHash();
+                MakeAndPushMessage(node,NetMsgType::GETHEADERS,GetLocator(tip->pprev),uint256{});
             }
         }
 

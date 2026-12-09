@@ -25,15 +25,6 @@
 #include <xnuva/resilience/controller.h>
 #include <atomic>
 #include <chrono>
-#include <cerrno>
-#include <fstream>
-#ifndef WIN32
-#include <fcntl.h>
-#include <sys/file.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-#include <sstream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -47,95 +38,14 @@ using Clock = std::chrono::steady_clock;
 const uint256 REGTEST_GENESIS{xnuva::founding::regtest::BLOCK_ID};
 
 
-// The Linux operational feed and native admission use a stable flock file.
- // Lock/file operations occur before cs_main. A revocation or publication is
- // serialized with admission, rather than racing a previously sampled permit.
-class RecoveryReadLease {
-#ifndef WIN32
-    int m_fd{-1};
-#endif
-public:
-    RecoveryReadLease() = default;
-    RecoveryReadLease(const RecoveryReadLease&) = delete;
-    RecoveryReadLease& operator=(const RecoveryReadLease&) = delete;
-    ~RecoveryReadLease() {
-#ifndef WIN32
-        if (m_fd>=0) close(m_fd);
-#endif
-    }
-    static bool PrivateFile(int fd) {
-#ifndef WIN32
-        struct stat st{};
-        return fd>=0 && fstat(fd,&st)==0 && S_ISREG(st.st_mode) &&
-            st.st_uid==geteuid() && (st.st_mode & 077)==0 && st.st_nlink==1;
-#else
-        return false;
-#endif
-    }
-    bool Lock(const fs::path& path) {
-#ifndef WIN32
-        m_fd=open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
-        return PrivateFile(m_fd) && flock(m_fd,LOCK_SH|LOCK_NB)==0;
-#else
-        return false;
-#endif
-    }
-};
-
-std::optional<xnuva::security::RecoveryObservation> ReadRecoveryObservation(
-    NodeContext& node, RecoveryReadLease* admission_lease=nullptr)
-{
-#ifndef WIN32
-    if (!node.args || !node.args->GetBoolArg("-recoverstalemainnettip",false)) return std::nullopt;
-    const auto dir=node.args->GetDataDirNet();
-    if (dir.empty()) return std::nullopt;
-    RecoveryReadLease local_lease;
-    auto& lease=admission_lease ? *admission_lease : local_lease;
-    if (!lease.Lock(dir / "uminta-recovery.lock")) return std::nullopt;
-    const int fd=open((dir / "uminta-recovery-parent").c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
-    if (fd<0) return std::nullopt;
-    // O_NONBLOCK avoids blocking on a substituted FIFO before fstat.
-    // The verified private regular file is bounded to 255 bytes plus an
-    // overflow sentinel. Handle short reads and interrupted syscalls;
-    // fail closed on I/O errors, oversized or incomplete observations.
-    char line[256]{};
-    size_t used{0};
-    unsigned interrupted{0};
-    bool complete=false;
-    if (RecoveryReadLease::PrivateFile(fd)) {
-        while (used<sizeof(line)) {
-            const auto count=read(fd,line+used,sizeof(line)-used);
-            if (count==0) { complete=true; break; }
-            if (count<0) {
-                if (errno==EINTR && ++interrupted<=16) continue;
-                break;
-            }
-            used+=static_cast<size_t>(count);
-        }
-    }
-    close(fd);
-    if (!complete || used==0 || line[used-1]!='\n') return std::nullopt;
-    std::istringstream fields(std::string(line,used));
-    int64_t observed_at;
-    int height;
-    std::string hash,extra;
-    if (!(fields>>observed_at>>height>>hash) || (fields>>extra) || hash.size()!=64) return std::nullopt;
-    const auto parent=uint256::FromHex(hash);
-    if (!parent || parent->IsNull()) return std::nullopt;
-    return xnuva::security::RecoveryObservation{observed_at,height,*parent};
-#else
-    // External POSIX observation tooling is not a portable recovery mechanism.
-    return std::nullopt;
-#endif
-}
-
 bool HasMiningPeer(NodeContext& node)
 {
     if (!node.connman || !node.peerman || !node.connman->GetNetworkActive()) return false;
     std::vector<NodeId> ids;
     node.connman->ForEachNode([&](CNode* peer) {
-        if (peer->IsInboundConn() || peer->IsManualConn() ||
-            peer->IsFullOutboundConn() || peer->IsBlockOnlyConn()) ids.push_back(peer->GetId());
+        if (!peer->fDisconnect && peer->fSuccessfullyConnected &&
+            (peer->IsInboundConn() || peer->IsManualConn() ||
+             peer->IsFullOutboundConn() || peer->IsBlockOnlyConn())) ids.push_back(peer->GetId());
     });
     // Never take peer-manager/chain locks inside the connman iterator.
     for (const auto id:ids) {
@@ -163,12 +73,11 @@ bool MiningReady(NodeContext& node, const std::optional<uint256>& expected_paren
     if (type!=ChainType::MAIN || !node.args->GetBoolArg("-enablemainnetmining",false))
         return false;
     const bool has_peer=HasMiningPeer(node);
-    const auto observation=ReadRecoveryObservation(node);
-    const bool recover=node.args->GetBoolArg("-recoverstalemainnettip",false);
+    const bool recover=node.args->GetBoolArg("-recoverstalemainnettip",true);
     LOCK(cs_main);
     const auto* tip=chain.ActiveChain().Tip();
     return (!expected_parent || (tip && tip->GetBlockHash()==*expected_parent)) &&
-        MainnetMiningReady(chain.ActiveChainstate(),has_peer,true,recover,observation);
+        MainnetMiningReady(chain.ActiveChainstate(),has_peer,true,recover);
 }
 
 struct Candidate final : Work {
@@ -208,8 +117,7 @@ public:
         options.has_mining_peer=[node=&context] {
             return HasMiningPeer(*node);
         };
-        options.allow_stale_tip_recovery=context.args->GetBoolArg("-recoverstalemainnettip",false);
-        options.recovery_observation=ReadRecoveryObservation(context);
+        options.allow_stale_tip_recovery=context.args->GetBoolArg("-recoverstalemainnettip",true);
         options.allow_founding_bootstrap=context.args->GetBoolArg("-enablemainnetmining",false);
         ApplyArgsManOptions(*context.args,options);
         std::unique_ptr<CBlockTemplate> t;
@@ -294,22 +202,26 @@ public:
         const CAmount coinbase_value=block.vtx.at(0)->vout.at(0).nValue;
         const bool mainnet=chain.GetParams().GetChainType()==ChainType::MAIN;
         const bool has_peer=mainnet && HasMiningPeer(context);
-        RecoveryReadLease admission_lease;
-        const auto observation=mainnet ? ReadRecoveryObservation(context,&admission_lease) : std::nullopt;
-        const bool recover=mainnet && context.args->GetBoolArg("-recoverstalemainnettip",false);
+        const bool recover=mainnet && context.args->GetBoolArg("-recoverstalemainnettip",true);
         const bool enabled=mainnet && context.args->GetBoolArg("-enablemainnetmining",false);
         const auto parent=block.hashPrevBlock;
-        // ProcessNewBlock invokes this guard under cs_main before header admission.
-        const auto admission_guard=[this,stop,mainnet,has_peer,observation,recover,enabled,parent] {
-            if (stop.stop_requested() || chain.m_interrupt || context.exit_status.load()!=EXIT_SUCCESS ||
-                (context.shutdown_signal && *context.shutdown_signal)) return false;
+        // The guard runs under cs_main at the final prepublication decision.
+        // No file lease, captured recovery permission or network operation is
+        // held across validation. Every invocation reads current native evidence.
+        bool revoked=false;
+        const auto admission_guard=[this,stop,mainnet,has_peer,recover,enabled,parent,&revoked] {
             const auto* tip=chain.ActiveChain().Tip();
-            if (!tip || tip->GetBlockHash()!=parent) return false;
-            return !mainnet || (enabled && MainnetMiningReady(chain.ActiveChainstate(),
-                has_peer,true,recover,observation));
+            const bool allowed=!stop.stop_requested() && !chain.m_interrupt &&
+                context.exit_status.load()==EXIT_SUCCESS &&
+                !(context.shutdown_signal && *context.shutdown_signal) &&
+                tip && tip->GetBlockHash()==parent &&
+                (!mainnet || (enabled && context.connman && context.connman->GetNetworkActive() &&
+                 MainnetMiningReady(chain.ActiveChainstate(),has_peer,true,recover)));
+            if (!allowed) revoked=true;
+            return allowed;
         };
         if (!chain.ProcessNewBlock(std::make_shared<const CBlock>(std::move(block)),true,true,nullptr,{},admission_guard))
-            return Submission::rejected;
+            return revoked ? Submission::stale : Submission::rejected;
         LOCK(cs_main);
         auto* tip=chain.ActiveChain().Tip();
         if (!tip || tip->GetBlockHash()!=id) return Submission::stale;

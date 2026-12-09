@@ -1097,6 +1097,22 @@ public:
     SteadyClock::time_point m_founding_recovery_probe_until GUARDED_BY(::cs_main){};
     SteadyClock::time_point m_founding_recovery_probe_next GUARDED_BY(::cs_main){};
     std::atomic_bool m_founding_recovery_validating{false};
+    // Bounded request grace belongs to the active tip, not to any peer.
+    std::map<uint256,int64_t> m_founding_recovery_pending GUARDED_BY(::cs_main);
+    // Set before network-side classification/revocation waits for cs_main.
+    // Only recovery checks this interlock; ordinary fresh mining is unaffected.
+    std::atomic_uint m_founding_recovery_updates{0};
+    struct FoundingRecoveryObservation {
+        uint256 genesis;
+        uint256 parent;
+        int height;
+        uint64_t group;
+        uint64_t epoch;
+        SteadyClock::time_point expires;
+    };
+    // Process-local only. No disk representation or wall-clock expiry.
+    uint64_t m_founding_recovery_epoch GUARDED_BY(::cs_main){0};
+    std::map<int64_t,FoundingRecoveryObservation> m_founding_recovery_observations GUARDED_BY(::cs_main);
 
     //! The total number of bytes available for us to use across all in-memory
     //! coins caches. This will be split somehow across chainstates.
