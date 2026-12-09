@@ -25,6 +25,7 @@
 #include <xnuva/resilience/controller.h>
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -250,17 +251,27 @@ std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& nod
     if (!lock) return std::nullopt;
     const auto* tip=node.chainman->ActiveChain().Tip();
     if (!tip) return std::nullopt;
-    const auto policy=xnuva::founding::OperationalRegtestPolicy(node.chainman->GetConsensus());
-    const auto record=node.chainman->ActiveChainstate().CoinsTip().GetIssuanceAt(tip->GetBlockHash());
-    if (!policy || !record) return std::nullopt;
-    const auto plan=xnuva::founding::PlanReward(policy->reward.limits,record->issued,tip->nHeight+1,xnuva::founding::ProofKind::Work,0);
-    if (!plan) return std::nullopt;
-    auto* work_tip=tip;
-    while (work_tip->pprev && xnuva::founding::DeclaresStake(work_tip->nVersion)) work_tip=work_tip->pprev;
-    const auto algorithm=xnuva::consensus_pow::SelectPoWAlgorithm(tip->nHeight+1,node.chainman->GetConsensus());
-    if (!algorithm) return std::nullopt;
-    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(*work_tip),plan->public_amount,
-        *algorithm==PoWAlgorithm::RandomX?"RandomX V2":"Scrypt"};
+    // Statistics use the same immutable hybrid policy as native block assembly,
+    // not the producer readiness gate or a regtest-only policy.
+    using namespace xnuva::founding;
+    const auto& params=node.chainman->GetConsensus();
+    const auto policy=FoundingHybridPolicy(params);
+    auto& coins=node.chainman->ActiveChainstate().CoinsTip();
+    const auto record=coins.GetIssuanceAt(tip->GetBlockHash());
+    if (!policy || !record || !record->WellFormed() || !record->hybrid.Tracked() ||
+        coins.GetBestBlock()!=tip->GetBlockHash() || record->block!=tip->GetBlockHash() ||
+        record->height!=tip->nHeight || tip->nHeight==std::numeric_limits<int>::max()) return std::nullopt;
+    const int next_height=tip->nHeight+1;
+    const auto plan=PlanReward(policy->reward.limits,record->issued,next_height,ProofKind::Work,0);
+    const auto work_bits=NextHybridBits(*policy,*record,HybridProof::Work);
+    const auto algorithm=xnuva::consensus_pow::SelectPoWAlgorithm(next_height,params);
+    if (!plan || !work_bits || !algorithm) return std::nullopt;
+    CBlockIndex next_work;
+    next_work.nBits=*work_bits;
+    const auto stake=PlanReward(policy->reward.limits,record->issued,next_height,ProofKind::Stake,0);
+    return CpuMiningNetworkStatus{tip->nHeight, GetDifficulty(next_work),plan->public_amount,
+        *algorithm==PoWAlgorithm::RandomX?"RandomX V2":"Scrypt",
+        stake ? std::optional<CAmount>{stake->public_amount} : std::nullopt};
 }
 
 struct CpuMiningSession::Impl {

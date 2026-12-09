@@ -12,6 +12,7 @@
 #include <qt/walletmodel.h>
 #include <chainparams.h>
 #include <interfaces/node.h>
+#include <node/cpu_mining.h>
 #include <interfaces/wallet.h>
 #include <rpc/protocol.h>
 #include <univalue.h>
@@ -86,7 +87,9 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     auto* title=new QLabel(tr("Staking"),this);
     auto font=title->font(); font.setBold(true); font.setPointSize(font.pointSize()+3); title->setFont(font);
     layout->addWidget(title);
-    auto* notice=new QLabel(tr("Isolated regtest qualification only. Select protected staking to use your encrypted protected record. Production staking is not authorised."),this);
+    auto* notice=new QLabel(Params().GetChainType()==ChainType::MAIN
+        ?tr("Mainnet staking requires a ready node and an eligible unlocked local wallet. Start staking explicitly. Rewards are not guaranteed.")
+        :tr("Isolated regtest qualification only. Test rewards have no monetary value."),this);
     notice->setWordWrap(true);
     layout->addWidget(notice);
     auto* form=new QFormLayout;
@@ -98,6 +101,11 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     m_blocks=new QLabel(QStringLiteral("0"),this); m_blocks->setObjectName("stakingAccepted");
     form->addRow(tr("Wallet:"),m_selected);
     form->addRow(tr("Status:"),m_status);
+    m_network_height=new QLabel(tr("Unavailable"),this);
+    m_next_subsidy=new QLabel(tr("Unavailable"),this);
+    m_next_subsidy->setToolTip(tr("Public staking subsidy if the next block is proof of stake, excluding fees and returned principal. Not a prediction of wallet eligibility or successful staking."));
+    form->addRow(tr("Block height:"),m_network_height);
+    form->addRow(tr("Next staking subsidy:"),m_next_subsidy);
     form->addRow(tr("Accepted stake blocks:"),m_blocks);
     m_rewards=new QLabel(BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,0),this);
     m_rewards->setToolTip(tr("Gross public reward output of locally accepted stakes, including fees; excludes returned principal and development output. Not a spendable balance or reorg-adjusted total."));
@@ -129,6 +137,7 @@ StakingPage::StakingPage(interfaces::Node& node,std::function<WalletModel*()> wa
     connect(m_stop,&QPushButton::clicked,this,&StakingPage::requestStop);
     auto* timer=new QTimer(this);
     connect(timer,&QTimer::timeout,this,&StakingPage::refresh);
+    m_network_sample.start();
     timer->start(250);
     refresh();
 }
@@ -195,7 +204,15 @@ void StakingPage::requestStop()
 void StakingPage::refresh() try
 {
     using namespace std::chrono_literals;
-    auto* model=m_node.context() && !m_node.shutdownRequested()?m_wallet():nullptr;
+    const bool node_ready=m_node.context() && !m_node.shutdownRequested();
+    if (!node_ready || m_network_sample.elapsed()>=1000) {
+        m_network_sample.restart();
+        const auto network=node_ready?node::GetCpuMiningNetworkStatus(*m_node.context()):std::nullopt;
+        m_network_height->setText(network?QString::number(network->height):tr("Unavailable"));
+        m_next_subsidy->setText(network && network->next_stake_subsidy
+            ?BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,*network->next_stake_subsidy):tr("Unavailable"));
+    }
+    auto* model=node_ready?m_wallet():nullptr;
     m_selected->setText(model?(m_display_name?m_display_name(model):model->getDisplayName()):tr("No wallet loaded"));
     const bool available=ready();
     if (m_enabled && (!available || !model || !m_wallet_guard || !m_wallet_guard() || model->wallet().getWalletName()!=m_session_wallet)) requestStop();

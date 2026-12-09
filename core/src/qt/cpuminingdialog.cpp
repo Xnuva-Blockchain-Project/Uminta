@@ -145,13 +145,14 @@ CpuMiningPage::CpuMiningPage(interfaces::Node& node,std::function<WalletModel*()
     m_hashrate->setToolTip(tr("Approximate rolling five-second hash rate. Zero when stopped or waiting."));
     m_average=value(form,tr("Average hash rate:"),tr("0.0 H/s"));
     m_height=value(network,tr("Block height:"),tr("Unavailable"));
-    m_difficulty=value(network,tr("Tip difficulty:"),tr("Unavailable"));
-    m_subsidy=value(network,tr("Next subsidy:"),tr("Unavailable"));
+    m_difficulty=value(network,tr("Next work difficulty:"),tr("Unavailable"));
+    m_subsidy=value(network,tr("Next miner subsidy:"),tr("Unavailable"));
+    m_subsidy->setToolTip(tr("Public miner subsidy if the next block is proof of work, excluding transaction fees and development allocation. Based on the current local tip."));
     m_blocks=value(network,tr("Accepted blocks:"),QStringLiteral("0"));
     m_blocks->setObjectName("cpuMiningAccepted");
     m_rejected=value(network,tr("Rejected blocks:"),QStringLiteral("0"));
     m_rewards=value(network,tr("Session rewards:"),BitcoinUnits::formatWithUnit(BitcoinUnit::BTC,0));
-    m_rewards->setToolTip(tr("Gross coinbase value at local acceptance, including fees. Historical session total; not adjusted for reorganisations or a spendable balance."));
+    m_rewards->setToolTip(tr("Public miner reward at local acceptance, including the miner's share of fees and excluding the development output. Historical session total; not adjusted for reorganisations or a spendable balance."));
     auto* chart_box=new QGroupBox(tr("Hash rate history"),this);
     chart_box->setToolTip(tr("Rolling hash rates sampled during the mining session."));
     auto* chart_layout=new QVBoxLayout(chart_box);
@@ -278,8 +279,8 @@ void CpuMiningPage::refresh()
     }
     const bool active=bool(m_session);
     const bool node_ready=m_node.context() && !m_node.shutdownRequested();
-    if (sample && node_ready) {
-        const auto network=node::GetCpuMiningNetworkStatus(*m_node.context());
+    if (sample || !node_ready) {
+        const auto network=node_ready?node::GetCpuMiningNetworkStatus(*m_node.context()):std::nullopt;
         if (network) {
             if (!active) m_algorithm->setText(QString::fromStdString(network->algorithm));
             m_height->setText(QString::number(network->height));

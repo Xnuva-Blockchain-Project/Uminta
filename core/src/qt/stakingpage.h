@@ -18,7 +18,7 @@ class WalletModel;
 class StakeHistoryChart;
 namespace interfaces { class Node; }
 
-// Explicit isolated-regtest session. A pending candidate is discarded on
+// Explicit local mainnet or isolated-regtest session. A pending candidate is discarded on
 // stop, wallet change, locking or shutdown. No automatic startup.
 class StakingPage final : public QWidget {
     Q_OBJECT
@@ -54,12 +54,15 @@ private:
     CAmount m_session_rewards{0};
     bool m_rewards_known{true};
     QElapsedTimer m_elapsed;
+    QElapsedTimer m_network_sample;
     qint64 m_sample_second{-1};
     bool m_enabled{false};
     bool m_protected_session{false};
     QCheckBox* m_protected_mode;
     QLabel* m_status;
     QLabel* m_selected;
+    QLabel* m_network_height;
+    QLabel* m_next_subsidy;
     QLabel* m_blocks;
     QLabel* m_rewards;
     QLabel* m_duration;
