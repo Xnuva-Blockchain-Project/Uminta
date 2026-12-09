@@ -5017,22 +5017,24 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         peer.m_founding_recovery_target.SetNull();
         peer.m_founding_recovery_deadline={};
         LOCK(cs_main);
+        // An expired refresh cannot revoke or extend an earlier live vote.
+        // A matching, timely challenge remains single-use and fail-closed.
+        if (SteadyClock::now()>=deadline || epoch!=m_chainman.m_founding_recovery_epoch) return;
         m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
-        if (SteadyClock::now()>=deadline || epoch!=m_chainman.m_founding_recovery_epoch ||
-            (vRecv.size()!=69 && vRecv.size()!=149)) return;
+        if (vRecv.size()!=69 && vRecv.size()!=149) return;
         uint256 genesis,parent;
         int32_t height{-1};
         uint8_t positive{0};
         vRecv >> genesis >> parent >> height >> positive;
         if (genesis!=m_chainparams.GetConsensus().hashGenesisBlock ||
             parent!=target || height!=height_expected) return;
-        if (positive!=1) {
-            // A negative response revokes this connection's prior vote.
+        if (positive==0 && vRecv.empty()) {
+            // An exact negative response revokes this connection's prior vote.
             // Allow ordinary bounded discovery to seek the peer's history.
             peer.m_founding_next_probe=SteadyClock::now();
             return;
         }
-        if (vRecv.size()!=80) return;
+        if (positive!=1 || vRecv.size()!=80) return;
         CBlockHeader header;
         vRecv >> header;
         if (!vRecv.empty() || header.GetHash()!=parent || pfrom.fDisconnect ||
