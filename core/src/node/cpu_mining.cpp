@@ -25,6 +25,7 @@
 #include <xnuva/resilience/controller.h>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <fstream>
 #ifndef WIN32
 #include <fcntl.h>
@@ -93,13 +94,28 @@ std::optional<xnuva::security::RecoveryObservation> ReadRecoveryObservation(
     if (!lease.Lock(dir / "uminta-recovery.lock")) return std::nullopt;
     const int fd=open((dir / "uminta-recovery-parent").c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
     if (fd<0) return std::nullopt;
+    // O_NONBLOCK avoids blocking on a substituted FIFO before fstat.
+    // The verified private regular file is bounded to 255 bytes plus an
+    // overflow sentinel. Handle short reads and interrupted syscalls;
+    // fail closed on I/O errors, oversized or incomplete observations.
     char line[256]{};
-    const auto n=RecoveryReadLease::PrivateFile(fd) ? read(fd,line,sizeof(line)-1) : -1;
-    char extra_byte{};
-    const auto eof=n>0 ? read(fd,&extra_byte,1) : -1;
+    size_t used{0};
+    unsigned interrupted{0};
+    bool complete=false;
+    if (RecoveryReadLease::PrivateFile(fd)) {
+        while (used<sizeof(line)) {
+            const auto count=read(fd,line+used,sizeof(line)-used);
+            if (count==0) { complete=true; break; }
+            if (count<0) {
+                if (errno==EINTR && ++interrupted<=16) continue;
+                break;
+            }
+            used+=static_cast<size_t>(count);
+        }
+    }
     close(fd);
-    if (n<=0 || eof!=0 || line[n-1]!='\n') return std::nullopt;
-    std::istringstream fields(std::string(line,static_cast<size_t>(n)));
+    if (!complete || used==0 || line[used-1]!='\n') return std::nullopt;
+    std::istringstream fields(std::string(line,used));
     int64_t observed_at;
     int height;
     std::string hash,extra;
