@@ -8,6 +8,7 @@
 
 #include <arith_uint256.h>
 #include <consensus/params.h>
+#include <consensus/founding_proof_type.h>
 #include <flatfile.h>
 #include <kernel/cs_main.h>
 #include <primitives/block.h>
@@ -116,6 +117,22 @@ public:
 
     //! (memory only) Total amount of work (expected number of hashes) in the chain up to and including this block
     arith_uint256 nChainWork{};
+
+    // Derived, memory-only header projection for work difficulty. Not a
+    // proof-validity flag and never a substitute for authenticated issuance.
+    // The last work pointer includes this block if it is positive-height work.
+    const CBlockIndex* m_founding_last_work{nullptr};
+    bool m_founding_seen_stake{false};
+
+    void BuildFoundingHeaderHistory()
+    {
+        m_founding_last_work = pprev ? pprev->m_founding_last_work : nullptr;
+        m_founding_seen_stake = pprev && pprev->m_founding_seen_stake;
+        if (nHeight > 0) {
+            if (xnuva::founding::DeclaresStake(nVersion)) m_founding_seen_stake = true;
+            else m_founding_last_work = this;
+        }
+    }
 
     //! Number of transactions in this block. This will be nonzero if the block
     //! reached the VALID_TRANSACTIONS level, and zero otherwise.
@@ -306,6 +323,15 @@ inline arith_uint256 GetBlockProof(const CBlockIndex& block) { return xnuva::fou
 
 /** Compute how much work a block header corresponds to. */
 inline arith_uint256 GetBlockProof(const CBlockHeader& header) { return xnuva::founding::DeclaresStake(header.nVersion) ? arith_uint256{} : GetBitsProof(header.nBits); }
+
+/** Invalid-chain warning uses the most recent actual work proof, never zero-work stake. */
+inline bool HasExcessInvalidWork(const CBlockIndex* tip,const CBlockIndex* invalid)
+{
+    if (!tip || !invalid) return false;
+    const CBlockIndex* work=tip;
+    while (work && xnuva::founding::DeclaresStake(work->nVersion)) work=work->pprev;
+    return work && invalid->nChainWork>tip->nChainWork+(GetBlockProof(*work)*6);
+}
 
 /** Return the time it would take to redo the work difference between from and to, assuming the current hashrate corresponds to the difficulty at tip, in seconds. */
 int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& from, const CBlockIndex& tip, const Consensus::Params&);

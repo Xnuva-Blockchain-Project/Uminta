@@ -82,6 +82,12 @@ public:
 
     //! Return whether wallet is locked.
     virtual bool isLocked() = 0;
+    //! Revocable local-only admission capability; remote implementations fail closed.
+    virtual std::function<bool()> localStakingGuard() { return {}; }
+
+    //! Native immutable protected-record marker; not proof of funds or activation.
+    virtual bool hasProtectedRecord() { return false; }
+    virtual std::optional<CScript> prepareFoundingDevelopmentRecord(bool create) { return {}; }
 
     //! Change wallet passphrase.
     virtual bool changeWalletPassphrase(const SecureString& old_wallet_passphrase,

@@ -6,6 +6,10 @@
 #include <key.h>
 
 #include <common/args.h>
+#include <chainparams.h>
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+#include <wallet/profundus_records.h>
+#endif
 #include <consensus/amount.h>
 #include <consensus/founding_proof_type.h>
 #include <primitives/block.h>
@@ -92,6 +96,7 @@ WalletTx MakeWalletTx(CWallet& wallet, const CWalletTx& wtx)
     // Transient interface metadata, never trusted from stored wallet mapValue.
     // Preserve the existing IPC value-map representation.
     result.value_map.erase("uminta_verified_coinstake");
+    result.value_map.erase("uminta_verified_protected_coinstake");
     if (const auto* confirmed = wtx.state<TxStateConfirmed>();
         confirmed && confirmed->position_in_block == 1 &&
         wtx.tx->vin.size() == 1 && wtx.tx->vout.size() >= 3 &&
@@ -104,6 +109,12 @@ WalletTx MakeWalletTx(CWallet& wallet, const CWalletTx& wtx)
             block.vtx.size() >= 2 && block.vtx[1] &&
             block.vtx[1]->GetHash() == wtx.GetHash()) {
             result.value_map.emplace("uminta_verified_coinstake", "1");
+            // The authenticated coinstake's returned principal uses the reserved
+            // protected witness encoding. Never infer from a stored wallet label.
+            const auto& script=wtx.tx->vout[1].scriptPubKey;
+            if (script.size()==34 && script[0]==OP_2 && script[1]==32) {
+                result.value_map.emplace("uminta_verified_protected_coinstake","1");
+            }
         }
     }
     result.is_coinbase = wtx.IsCoinBase();
@@ -170,6 +181,26 @@ public:
     bool lock() override { return m_wallet->Lock(); }
     bool unlock(const SecureString& wallet_passphrase) override { return m_wallet->Unlock(wallet_passphrase); }
     bool isLocked() override { return m_wallet->IsLocked(); }
+    std::function<bool()> localStakingGuard() override { return m_wallet->LocalStakingGuard(); }
+    bool hasProtectedRecord() override { return m_wallet->IsWalletFlagSet(WALLET_FLAG_UMINTA_PROTECTED_RECORD); }
+    std::optional<CScript> prepareFoundingDevelopmentRecord(bool create) override
+    {
+#ifdef XNUVA_NATIVE_PROTECTED_CUSTODY
+        const auto& params=Params().GetConsensus();
+        if (!params.founding_custody_only || !m_wallet->HaveChain() ||
+            m_wallet->GetName()!="uminta-development") return {};
+        LOCK(m_wallet->cs_wallet);
+        if (m_wallet->IsLocked() || !m_wallet->HasEncryptionKeys() ||
+            m_wallet->GetLastBlockHeight()!=0 || m_wallet->GetLastBlockHash()!=params.hashGenesisBlock ||
+            !m_wallet->mapWallet.empty()) return {};
+        const auto pair=create?profundus::wallet_native::CreateRecord(*m_wallet,params.hashGenesisBlock):
+            profundus::wallet_native::RecoverRecord(*m_wallet,params.hashGenesisBlock);
+        if (!pair) return {};
+        return CScript()<<OP_2<<std::vector<unsigned char>(pair->commitment.begin(),pair->commitment.end());
+#else
+        return {};
+#endif
+    }
     bool changeWalletPassphrase(const SecureString& old_wallet_passphrase,
         const SecureString& new_wallet_passphrase) override
     {

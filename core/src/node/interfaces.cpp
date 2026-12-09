@@ -9,6 +9,8 @@
 #include <chainparams.h>
 #include <common/args.h>
 #include <consensus/merkle.h>
+#include <consensus/founding_hybrid.h>
+#include <core_io.h>
 #include <consensus/validation.h>
 #include <deploymentstatus.h>
 #include <external_signer.h>
@@ -32,6 +34,7 @@
 #include <node/blockstorage.h>
 #include <node/coin.h>
 #include <node/context.h>
+#include <node/founding_staking.h>
 #include <node/interface_ui.h>
 #include <node/mini_miner.h>
 #include <node/miner.h>
@@ -351,6 +354,25 @@ public:
         req.strMethod = command;
         req.URI = uri;
         return ::tableRPC.execute(req);
+    }
+    uint32_t localStakingSlotSeconds() override
+    {
+        if (!m_context || !m_context->chainman || shutdownRequested() ||
+            m_context->exit_status.load()!=EXIT_SUCCESS ||
+            m_context->headless_staking_running.load() ||
+            m_context->chainman->m_interrupt) return 0;
+        if (m_context->chainman->GetParams().GetChainType()==ChainType::MAIN) {
+            const auto policy=node::ProductionStakingPolicy(*m_context);
+            return policy ? policy->stake_timestamp_mask+1 : 0;
+        }
+        if (m_context->connman && m_context->connman->GetNetworkActive()) return 0;
+        const auto policy=xnuva::founding::OperationalRegtestPolicy(m_context->chainman->GetConsensus());
+        return policy ? policy->stake_timestamp_mask+1 : 0;
+    }
+    bool submitLocalQualificationStake(const std::string& hex, std::stop_token stop, const std::function<bool()>& wallet_guard) override
+    {
+        if (!stop.stop_possible() || stop.stop_requested() || !localStakingSlotSeconds()) return false;
+        return node::SubmitFoundingStake(*m_context,hex,stop,wallet_guard);
     }
     std::vector<std::string> listRpcCommands() override { return ::tableRPC.listCommands(); }
     std::optional<Coin> getUnspentOutput(const COutPoint& output) override

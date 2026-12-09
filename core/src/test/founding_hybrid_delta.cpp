@@ -3,6 +3,7 @@
 // RandomX work through native UTXO caches; synthetic historical prefix.
 // Not network admission, daemon startup, or validation of the prefix.
 #include <consensus/founding_hybrid.h>
+#include <kernel/founding_genesis_proof.h>
 #include <consensus/founding_hybrid_coins.h>
 #include <consensus/founding_producer.h>
 #include <kernel/coinstats.h>
@@ -23,6 +24,7 @@
 #include <util/translation.h>
 #include <array>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -47,8 +49,83 @@ static CTransactionRef Coinbase(int height, CAmount pub, const CScript& script,
     if (dev) tx.vout.emplace_back(dev, developer);
     return MakeTransactionRef(std::move(tx));
 }
+// Focused arithmetic/history regression only. No mining, database or key work.
+static void CheckIssuanceBoundedStake()
+{
+    // Exercise the changed comparator without repeating the chain campaign.
+    const arith_uint256 score{1};
+    const uint256 low{1},high{2};
+    Require(CompareFoundingOrder(score,low,1000,high,score,high,1,low)==-1 &&
+        CompareFoundingOrder(score,high,1,low,score,low,1000,high)==1,
+        "symmetric native anchor ordering before suffix length");
+    Require(CompareFoundingOrder(score,low,1000,high,score,low,999,low)==1 &&
+        CompareFoundingOrder(score,low,1000,high,score,low,1000,low)==1 &&
+        CompareFoundingOrder(score,low,1000,low,score,low,1000,high)==-1 &&
+        CompareFoundingOrder(score,low,1000,low,score,low,1000,low)==0,
+        "native same-anchor height and tip ordering");
+    Require(CompareFoundingOrder(score+arith_uint256{1},low,1,low,score,high,1000,high)==1,
+        "work preference unchanged");
+    arith_uint256 work,stake;
+    work.SetCompact(0x1e7f328b);
+    stake.SetCompact(0x1d00ffff);
+    HybridPolicy policy{{PRODUCTION_ISSUANCE_LIMITS,CScript()<<OP_TRUE},
+        ArithToUint256(work),ArithToUint256(stake),15,16,false,true,0x1e7f328b,0x1d00ffff};
+    IssuanceRecord genesis{uint256{1},uint256{},0,{}};
+    genesis.hybrid=GenesisProofHistory(genesis.block);
+    Require(NextHybridBits(policy,genesis,HybridProof::Stake)==0x1d00ffff,
+        "zero issuance uses minimum weight guard");
+    IssuanceRecord parent{uint256{2},uint256{1},512,{500*COIN,0,0,0,0}};
+    parent.hybrid.proof=static_cast<uint8_t>(HybridProof::Work);
+    parent.hybrid.work={512,parent.block,100000,99820,0x1e7f328b};
+    parent.hybrid.proven_work=uint256{3};
+    Require(parent.WellFormed() && ValidIssued(parent.issued,policy.reward.limits,parent.height),
+        "bounded target fixture parent");
+    const auto bounded=NextHybridBits(policy,parent,HybridProof::Stake);
+    Require(bounded && *bounded!=0x1d00ffff,"first stake is supply bounded");
+    arith_uint256 decoded;
+    decoded.SetCompact(*bounded);
+    Require(decoded<=~arith_uint256{0}/arith_uint256{500*COIN},
+        "no eligible principal can overflow at bounded target");
+    const auto work_before=NextHybridBits(policy,parent,HybridProof::Work);
+    policy.issuance_bounded_stake=false;
+    Require(NextHybridBits(policy,parent,HybridProof::Stake)==0x1d00ffff &&
+        NextHybridBits(policy,parent,HybridProof::Work)==work_before,
+        "fixture stake and work lane unchanged");
+    policy.issuance_bounded_stake=true;
+    parent.hybrid.work.count=511;
+    parent.hybrid.stake={1,uint256{4},99000,0,0x1d00ffff};
+    Require(NextHybridBits(policy,parent,HybridProof::Stake)==bounded,
+        "one-sample historical target also clamped");
+    parent.issued.mining=MAX_LIFETIME_ATOMS;
+    Require(!NextHybridBits(policy,parent,HybridProof::Stake),
+        "reject issuance beyond branch allowance");
+    arith_uint256 easier;
+    easier.SetCompact(0x1f03a411);
+    policy.work_limit=ArithToUint256(easier);
+    Require(NextHybridBits(policy,genesis,HybridProof::Work)==0x1e7f328b,
+        "first work target independent of easiest limit");
+    CBlockIndex genesis_index;
+    genesis_index.nHeight=0;
+    Require(NextHeaderWorkBits(policy,genesis_index)==0x1e7f328b,
+        "header and issuance first work target agree");
+    policy.initial_work_bits=0x207fffff;
+    Require(!policy.Valid(),"reject initial work target above limit");
+    policy.initial_work_bits=0;
+    Require(!policy.Valid(),"reject missing adaptive initial target");
+    std::cout<<"PASS: production issuance-bounded stake target arithmetic and history\n";
+}
+
 int main(int argc, char** argv) {
     try {
+        if (argc==2 && std::string_view{argv[1]}=="--pinned-mainnet-genesis-only") {
+            Require(VerifiedMainnetGenesisCandidate().has_value(),"pinned mainnet candidate verification");
+            std::cout<<"PASS: exact held mainnet genesis candidate\n";
+            return 0;
+        }
+        if (argc==2 && std::string_view{argv[1]}=="--issuance-bounded-stake-only") {
+            CheckIssuanceBoundedStake();
+            return 0;
+        }
         Require(argc==2 || (argc==3 && std::string_view{argv[2]}=="--protected-stake-only"),
             "supply a fresh isolated database path [--protected-stake-only]");
         const bool protected_only=argc==3;
@@ -147,7 +224,8 @@ int main(int argc, char** argv) {
                 // RandomX bootstrap or repetition of the earlier full delta.
                 namespace ptx=profundus::tx;
                 CCoinsViewCache protected_view(&view);
-                Coin protected_coin{CTxOut{coin.out.nValue,fee_script},coin.nHeight,false};
+                Require(coin.nHeight<=static_cast<unsigned int>(std::numeric_limits<int>::max()),"fixture coin height range");
+                Coin protected_coin{CTxOut{coin.out.nValue,fee_script},static_cast<int>(coin.nHeight),false};
                 protected_coin.stake_eligible=coin.stake_eligible;
                 Require(protected_view.SpendCoin(kernel_out),"replace fixture principal in disposable view");
                 protected_view.AddCoin(kernel_out,Coin{protected_coin},false);
@@ -294,6 +372,18 @@ int main(int argc, char** argv) {
             Require(!AccountWorkBlock(policy.reward,parent_record,stake,HEIGHT,undo),"no stake as work reward");
             stake_record=accepted->record;
             Require(CompareHybridCandidates(stake_record,parent_record)==1,"stake extension of same work anchor");
+            // Ordering-only synthetic scores: no proof/branch admission claim.
+            const arith_uint256 score=UintToArith256(stake_record.hybrid.proven_work);
+            const uint256 low{1},high{2};
+            Require(CompareFoundingOrder(score,low,1000,high,score,high,1,low)==-1,
+                "longer stake suffix cannot override distinct equal-work anchor");
+            Require(CompareFoundingOrder(score,low,1000,high,score,low,999,low)==1,
+                "longer stake suffix within common anchor");
+            Require(CompareFoundingOrder(score,low,1000,high,score,low,1000,low)==1 &&
+                CompareFoundingOrder(score,low,1000,low,score,low,1000,high)==-1,
+                "stable symmetric equal-height tie");
+            Require(CompareFoundingOrder(score+arith_uint256{1},low,1,low,score,high,1000,high)==1,
+                "greater work overrides anchor and height");
             auto fraudulent=stake_record;
             fraudulent.hybrid.proven_work=uint256{1};
             Require(!fraudulent.StorageFollows(parent_record),"reject fabricated stake work");

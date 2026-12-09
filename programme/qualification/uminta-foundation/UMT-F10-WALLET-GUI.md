@@ -1,0 +1,5 @@
+# F10 — Modular wallet GUI source candidate
+
+Pinned Wallet-GUI d6b521761082c392ab12c0a3b40fbf80d7d4cffb. Native consensus and producer implementations unchanged. GUI participation defaults off; Options changes take effect on OK, stop is requested before the opted-out tab disappears, and Start remains explicit. Quantum Shield page is read-only, with verified isolated-regtest inventory, unavailable distinct from zero, privacy masking, offline help, and periodic asynchronous refresh. Overview refresh is also asynchronous.
+
+Native build and runtime qualification pending. Test default hidden tabs, Cancel, independent opt-ins, restart persistence, active opt-out and no subsequent blocks after settled stop, protected wallet switching and mask values, locked/ordinary wallet unavailable, status errors, offline help, graph and duration. Existing F09 evidence at height 1214 preserved. Ordinary staking exact eligibility and per-output maturity countdown remain open. No production activation, treasury, swap, legacy or explorer changes.

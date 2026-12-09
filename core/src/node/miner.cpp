@@ -125,6 +125,42 @@ void BlockAssembler::resetBlock()
     nFees = 0;
 }
 
+bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_founding,
+                        bool allow_recovery,
+                        const std::optional<xnuva::security::RecoveryObservation>& observation)
+{
+    AssertLockHeld(cs_main);
+    auto& chainman = chainstate.m_chainman;
+    if (chainman.GetParams().GetChainType() != ChainType::MAIN ||
+        !has_peer || chainman.m_blockman.LoadingBlocks() ||
+        &chainstate != &chainman.CurrentChainstate() ||
+        chainman.HistoricalChainstate() != nullptr) return false;
+    const auto* tip = chainstate.m_chain.Tip();
+    if (!tip || tip != chainman.m_best_header || !tip->phashBlock) return false;
+    const auto now = GetTime();
+    const auto& identity = xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY;
+    const bool ibd = chainman.IsInitialBlockDownload();
+    if (identity.buried_anchor_height == 0) {
+        const auto record = chainstate.CoinsTip().GetIssuanceAt(tip->GetBlockHash());
+        const bool age_only = ibd && xnuva::security::AgeOnlyInitialDownload(
+            tip, chainman.MinimumChainWork(), now, chainman.m_options.max_tip_age.count());
+        // No recovery if minimum chainwork or the active/best-header checks fail.
+        const bool recovery_allowed = allow_recovery &&
+            tip->nChainWork >= chainman.MinimumChainWork();
+        return xnuva::security::CanCreateFoundingBlock(
+            identity, chainman.GetConsensus().hashGenesisBlock, tip,
+            chainman.m_best_header, record, false, tip->nHeight != 0 && ibd,
+            has_peer, allow_founding, now,
+            recovery_allowed ? observation : std::nullopt, age_only);
+    }
+    // Preserve the separate anchored-chain policy; no new exception for it.
+    return (tip->GetBlockTime() >= now - 2 * 60 * 60 &&
+        xnuva::security::CanCreateProductionBlock(identity, tip, ibd, has_peer)) ||
+        xnuva::security::CanRecoverStaleTip(identity,
+            xnuva::security::MAINNET_STALE_TIP_RECOVERY, tip, chainman.m_best_header,
+            false, has_peer, allow_recovery, now);
+}
+
 std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
 {
     const auto time_start{SteadyClock::now()};
@@ -138,27 +174,17 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     // getblocktemplate RPC and mining interface consumers must not use it.
     pblock->vtx.emplace_back();
 
+    // Sample the connection manager before taking cs_main (native peer callback).
+    const bool has_peer = chainparams.GetChainType() != ChainType::REGTEST &&
+        m_options.has_mining_peer && m_options.has_mining_peer();
     LOCK(::cs_main);
     CBlockIndex* pindexPrev = m_chainstate.m_chain.Tip();
     // Mainnet templates require the independently qualified canonical history.
     // Regtest is deliberately isolated; unresolved networks remain fail-closed.
     if (chainparams.GetChainType() != ChainType::REGTEST) {
-        auto& chainman = m_chainstate.m_chainman;
-        const bool has_peer = m_options.has_mining_peer && m_options.has_mining_peer();
-        const bool loading = chainman.m_blockman.LoadingBlocks();
-        const bool normal_ready = !loading && pindexPrev &&
-            pindexPrev == chainman.m_best_header &&
-            xnuva::security::CanCreateProductionBlock(
-                xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY, pindexPrev,
-                chainman.IsInitialBlockDownload(), has_peer);
-        const bool recovery_ready = xnuva::security::CanRecoverStaleTip(
-            xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY,
-            xnuva::security::MAINNET_STALE_TIP_RECOVERY, pindexPrev,
-            chainman.m_best_header, loading, has_peer,
-            m_options.allow_stale_tip_recovery, GetTime());
-        if (chainparams.GetChainType() != ChainType::MAIN ||
-            (!normal_ready && !recovery_ready)) {
-            throw std::runtime_error("Uminta: block production requires independent chain verification");
+        if (!MainnetMiningReady(m_chainstate, has_peer, m_options.allow_founding_bootstrap,
+                                m_options.allow_stale_tip_recovery, m_options.recovery_observation)) {
+            throw MiningReadinessUnavailable("Uminta: block production requires independent chain verification");
         }
     }
     assert(pindexPrev != nullptr);
@@ -198,7 +224,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     coinbaseTx.vin[0].nSequence = CTxIn::MAX_SEQUENCE_NONFINAL; // Make sure timelock is enforced.
     coinbase_tx.sequence = coinbaseTx.vin[0].nSequence;
 
-    const auto policy=xnuva::founding::OperationalRegtestPolicy(chainparams.GetConsensus());
+    const auto policy=xnuva::founding::FoundingHybridPolicy(chainparams.GetConsensus());
     if (!policy) throw std::runtime_error("Uminta founding mining policy unavailable");
     const auto issuance=m_chainstate.CoinsTip().GetIssuanceAt(pindexPrev->GetBlockHash());
     if (!issuance) throw std::runtime_error("Uminta missing mining parent issuance");
@@ -246,7 +272,11 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     // Fill in header
     pblock->hashPrevBlock  = pindexPrev->GetBlockHash();
     UpdateTime(pblock, chainparams.GetConsensus(), pindexPrev);
-    pblock->nBits          = GetNextWorkRequired(pindexPrev, pblock, chainparams.GetConsensus());
+    const auto work_bits = xnuva::founding::NextHybridBits(*policy, *issuance, xnuva::founding::HybridProof::Work);
+    const auto header_bits = xnuva::founding::NextHeaderWorkBits(*policy, *pindexPrev);
+    if (!work_bits || !header_bits || *work_bits != *header_bits)
+        throw std::runtime_error("Uminta authenticated work target disagrees with header history");
+    pblock->nBits = *work_bits;
     pblock->nNonce         = 0;
     pblock->hashMerkleRoot = BlockMerkleRoot(*pblock);
 
@@ -340,8 +370,12 @@ void BlockAssembler::addChunks()
         // work here; completed templates still undergo full validation.
         std::optional<std::uint64_t> candidate_work{m_profundus_fixture_work};
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-        if (xnuva::founding::OperationalRegtestPolicy(m_chainstate.m_chainman.GetConsensus()) ||
+        const auto& shield_params=m_chainstate.m_chainman.GetConsensus();
+        if (xnuva::founding::FoundingHybridPolicy(shield_params) ||
             m_chainstate.m_chainman.m_options.profundus_regtest_enforcement) {
+            const auto rules=profundus::core_adapter::NativeShieldBudget(shield_params.founding_shield);
+            if (!rules || (shield_params.founding_adaptive && !shield_params.founding_shield))
+                throw std::runtime_error("Uminta founding Shield budget unavailable");
             CCoinsViewMemPool view(&m_chainstate.CoinsTip(),*m_mempool);
             std::uint64_t count=0;
             bool missing=false;
@@ -357,8 +391,7 @@ void BlockAssembler::addChunks()
             }
             if (missing) candidate_work.reset();
             else candidate_work=profundus::tx::charge(m_profundus_fixture_work,count,
-                profundus::core_adapter::REGTEST_PROTECTED_COST,
-                profundus::core_adapter::REGTEST_PROTECTED_LIMIT);
+                rules->cost_per_protected_input,rules->limit);
         }
 #endif
         // Check to see if this chunk will fit.

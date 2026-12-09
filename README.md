@@ -5,7 +5,7 @@
 An independent cryptocurrency under development by the XNUVA Blockchain Project. Uminta consolidates the engineering foundations of Aurzola, Denzuve, Duprezo, Asveru, Sestovi and Numoneta into one new blockchain and native client.
 
 > [!WARNING]
-> Development source only. As of 8 December 2026, a separately qualified deployment candidate has established a mainnet checkpoint with three synchronised permanent nodes and an accepted first block. This default branch is not the deployed executable checkpoint (`9c3da3b`); see the [engineering register](https://github.com/Xnuva-Blockchain-Project/Uminta/blob/bef34bc032167a86f89c4701e1ee43361f58d303/UMINTA-ENGINEERING-REGISTER.md). Official production release and public swaps remain unapproved. Do not deploy this branch as a release, send assets or share private keys in anticipation of migration.
+> Development source only. As of 8 December 2026, a separately qualified deployment candidate has established a mainnet checkpoint with three synchronised permanent nodes and an accepted first block. The default branch contains the preserved deployment source and subsequent MR01 corrective development; the running executable checkpoint remains `9c3da3b` until a new deployment is verified; see the [engineering register](UMINTA-ENGINEERING-REGISTER.md). Official production release and public swaps remain unapproved. Do not deploy this branch as a release, send assets or share private keys in anticipation of migration.
 
 ## Founding specification
 

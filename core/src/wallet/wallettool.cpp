@@ -5,6 +5,10 @@
 #include <wallet/wallettool.h>
 
 #include <common/args.h>
+#include <chainparams.h>
+#include <key_io.h>
+#include <script/solver.h>
+#include <util/strencodings.h>
 #include <util/check.h>
 #include <util/fs.h>
 #include <util/translation.h>
@@ -104,7 +108,58 @@ bool ExecuteWalletToolFunc(const ArgsManager& args, const std::string& command)
     const std::string name = args.GetArg("-wallet", "");
     const fs::path path = fsbridge::AbsPathJoin(GetWalletDir(), fs::PathFromString(name));
 
-    if (command == "create") {
+    if (command == "developmentaddress") {
+        if (!Params().GetConsensus().founding_custody_only || !args.IsArgSet("-datadir") ||
+            name!="uminta-development") {
+            tfm::format(std::cerr, "Use an explicit offline Uminta custody datadir and wallet name uminta-development.\n");
+            return false;
+        }
+        DatabaseOptions options;
+        ReadDatabaseArgs(args, options);
+        options.require_format=DatabaseFormat::SQLITE;
+        options.require_create=!fs::exists(path);
+        options.require_existing=!options.require_create;
+        if (options.require_create) options.create_flags|=WALLET_FLAG_DESCRIPTORS;
+        constexpr const char* label="Uminta development funding";
+        std::optional<CTxDestination> destination;
+        {
+            const auto owner=MakeWallet(name,path,options);
+            if (!owner) return false;
+            LOCK(owner->cs_wallet);
+            if (!owner->IsWalletFlagSet(WALLET_FLAG_DESCRIPTORS) ||
+                owner->IsWalletFlagSet(WALLET_FLAG_DISABLE_PRIVATE_KEYS) ||
+                owner->IsWalletFlagSet(WALLET_FLAG_EXTERNAL_SIGNER) ||
+                !owner->mapWallet.empty()) return false;
+            for (const auto& [dest,entry]:owner->m_address_book) {
+                if (entry.GetLabel()!=label || entry.IsChange()) continue;
+                if (destination || !owner->IsMine(dest) ||
+                    !std::holds_alternative<WitnessV0KeyHash>(dest)) return false;
+                destination=dest;
+            }
+            if (!destination) {
+                const auto created=owner->GetNewDestination(OutputType::BECH32,label);
+                if (!created || !owner->IsMine(*created) ||
+                    !std::holds_alternative<WitnessV0KeyHash>(*created) ||
+                    !owner->SetAddressBook(*created,label,AddressPurpose::RECEIVE)) return false;
+                destination=*created;
+            }
+        }
+        // Reload the persisted wallet before displaying an immutable payout
+        // destination. No key export, daemon, network or test chain.
+        options.require_create=false;
+        options.require_existing=true;
+        const auto reopened=MakeWallet(name,path,options);
+        if (!reopened) return false;
+        LOCK(reopened->cs_wallet);
+        const auto* entry=reopened->FindAddressBookEntry(*destination);
+        if (!entry || entry->GetLabel()!=label || !reopened->IsMine(*destination)) return false;
+        const auto address=EncodeDestination(*destination);
+        const auto script=GetScriptForDestination(*destination);
+        if (address.empty() || GetScriptForDestination(DecodeDestination(address))!=script) return false;
+        tfm::format(std::cout,"PUBLIC_ADDRESS=%s\nPUBLIC_SCRIPT=%s\n",address,HexStr(script));
+        tfm::format(std::cout,"Back up the dedicated wallet on your development workstation. Never share its private keys.\n");
+        return true;
+    } else if (command == "create") {
         if (name.empty()) {
             tfm::format(std::cerr, "Wallet name cannot be empty\n");
             return false;
@@ -116,10 +171,9 @@ bool ExecuteWalletToolFunc(const ArgsManager& args, const std::string& command)
         options.require_format = DatabaseFormat::SQLITE;
 
         const std::shared_ptr<CWallet> wallet_instance = MakeWallet(name, path, options);
-        if (wallet_instance) {
-            WalletShowInfo(wallet_instance.get());
-            wallet_instance->Close();
-        }
+        if (!wallet_instance) return false;
+        WalletShowInfo(wallet_instance.get());
+        wallet_instance->Close();
     } else if (command == "info") {
         DatabaseOptions options;
         ReadDatabaseArgs(args, options);

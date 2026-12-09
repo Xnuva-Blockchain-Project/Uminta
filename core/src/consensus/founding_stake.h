@@ -6,14 +6,18 @@
 #include <chain.h>
 #include <coins.h>
 #include <consensus/founding_reward.h>
+#include <consensus/params.h>
 #include <pubkey.h>
 #include <xnuva/pos.hpp>
 
 namespace xnuva::founding {
+// Unknown failures remain local; never assume a provider failure is a bad proof.
+enum class HybridProofFailure { Unclassified, LocalProvider, InvalidAuthorization, InvalidWork };
 struct StakePolicy {
     WorkRewardPolicy reward;
     uint256 target_limit;
     uint32_t timestamp_mask;
+    std::optional<Consensus::Params::FoundingShieldParams> shield{};
 };
 struct StakeCandidate {
     IssuanceRecord record;
@@ -30,7 +34,8 @@ std::optional<StakeCandidate> CheckStakeCandidate(
     const CCoinsViewCache& parent_view, const IssuanceRecord& issuance,
     const CBlock& block, const CBlockUndo& undo,
     const uint256& authenticated_modifier, uint32_t expected_bits,
-    std::span<const unsigned char> block_signature, const uint256& genesis=uint256{});
+    std::span<const unsigned char> block_signature, const uint256& genesis=uint256{},
+    HybridProofFailure* failure=nullptr);
 bool StakeKernelMeetsTarget(const xnuva::pos::Kernel& kernel,
     uint32_t bits, const uint256& target_limit, CAmount eligible);
 // Disk/framing check only: authenticates the header against its declared

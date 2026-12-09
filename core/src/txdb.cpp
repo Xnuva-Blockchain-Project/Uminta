@@ -181,9 +181,13 @@ void CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashB
             batch.Write(std::make_pair(DB_ISSUANCE, id), record);
         }
     }
+    // Tracked issuance checkpoints must sync every batch, including the
+    // interrupted-transition marker and final best-block record. Preserve
+    // the existing behavior for databases without founding issuance.
+    const bool sync_issuance = lookup(hashBlock).has_value();
     if ((!old_tip.IsNull() && GetIssuanceAt(old_tip)) ||
         (cursor.issuance_records && !cursor.issuance_records->empty())) {
-        if (!lookup(hashBlock)) throw std::runtime_error("Missing issuance record for new chainstate tip");
+        if (!sync_issuance) throw std::runtime_error("Missing issuance record for new chainstate tip");
     }
 
     for (auto it{cursor.Begin()}; it != cursor.End();) {
@@ -200,7 +204,7 @@ void CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashB
         if (batch.ApproximateSize() > m_options.batch_write_bytes) {
             LogDebug(BCLog::COINDB, "Writing partial batch of %.2f MiB\n", batch.ApproximateSize() * (1.0 / 1048576.0));
 
-            m_db->WriteBatch(batch);
+            m_db->WriteBatch(batch, /*fSync=*/sync_issuance);
             batch.Clear();
             if (m_options.simulate_crash_ratio) {
                 static FastRandomContext rng;
@@ -217,7 +221,7 @@ void CCoinsViewDB::BatchWrite(CoinsViewCacheCursor& cursor, const uint256& hashB
     batch.Write(DB_BEST_BLOCK, hashBlock);
 
     LogDebug(BCLog::COINDB, "Writing final batch of %.2f MiB\n", batch.ApproximateSize() * (1.0 / 1048576.0));
-    m_db->WriteBatch(batch);
+    m_db->WriteBatch(batch, /*fSync=*/sync_issuance);
     LogDebug(BCLog::COINDB, "Committed %u changed transaction outputs (out of %u) to coin database...", (unsigned int)dirty_count, (unsigned int)count);
 }
 

@@ -42,6 +42,7 @@ static void SetupWalletToolArgs(ArgsManager& argsman)
 
     argsman.AddCommand("info", "Get wallet info");
     argsman.AddCommand("create", "Create a new descriptor wallet file");
+    argsman.AddCommand("developmentaddress", "Create or recover the dedicated offline Uminta development wallet public receiving script (never exports private keys)");
     argsman.AddCommand("dump", "Print out all of the wallet key-value records");
     argsman.AddCommand("createfromdump", "Create new wallet file from dumped records");
 }

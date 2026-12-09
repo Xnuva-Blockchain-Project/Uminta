@@ -95,9 +95,15 @@ std::optional<Provenance> RecoverProvenance(const HybridPolicy& policy,
 
 std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     const Consensus::Params& params,CBlockIndex& parent,CCoinsViewCache& view,
-    const CBlock& block,std::span<const unsigned char> signature,script_verify_flags flags,bool template_only)
+    const CBlock& block,std::span<const unsigned char> signature,script_verify_flags flags,bool template_only,HybridProofFailure* failure)
 {
     AssertLockHeld(cs_main);
+    if (failure) *failure=HybridProofFailure::Unclassified;
+    // Adaptive production cannot silently inherit the laboratory policy.
+    if (params.founding_adaptive && !xnuva::founding::FoundingHybridPolicy(params)) return {};
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
+    if (params.founding_adaptive || params.founding_shield) return {};
+#endif
     if (parent.nHeight<0 || parent.nHeight==std::numeric_limits<int>::max() ||
         !parent.phashBlock || view.GetBestBlock()!=parent.GetBlockHash()) return {};
     const int height=parent.nHeight+1;
@@ -124,14 +130,17 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
     CCoinsViewCache staged(&view);
     CBlockUndo undo;
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-    // Reuse the qualified candidate session on the actual staging view.
-    // These are existing lab cost/encoding constants, not mainnet rules.
+    // Preserve the qualified verifier and its existing wire/domain bytes.
+    const auto rules=profundus::core_adapter::NativeShieldBudget(params.founding_shield);
+    if (!rules) {
+        if (failure) *failure=HybridProofFailure::LocalProvider;
+        return {};
+    }
     profundus::core_adapter::CandidateBlockSession shield(
-        profundus::core_adapter::REGTEST_PROTECTED_COST,
+        rules->cost_per_protected_input,
         // Reserve one logical protected authorization for the separately
         // verified header; the coinstake consumes another input charge.
-        profundus::core_adapter::REGTEST_PROTECTED_LIMIT-
-            (protected_stake?profundus::core_adapter::REGTEST_PROTECTED_COST:0),
+        rules->limit-(protected_stake?rules->cost_per_protected_input:0),
         profundus::validation::LabEncoding::regtest_v2);
     profundus::core_adapter::CandidateQueue shield_queue(2,0);
 #endif
@@ -176,8 +185,12 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
         const auto protected_result=shield.CheckNext(tx,staged,params.hashGenesisBlock,
             true,nullptr,nullptr,&shield_queue);
-        if (profundus::core_adapter::ClassifyCandidate(protected_result.result)!=
-            profundus::core_adapter::CandidateDisposition::continue_legacy) return {};
+        const auto disposition=profundus::core_adapter::ClassifyCandidate(protected_result.result);
+        if (disposition!=profundus::core_adapter::CandidateDisposition::continue_legacy) {
+            if (failure) *failure=disposition==profundus::core_adapter::CandidateDisposition::reject_candidate?
+                HybridProofFailure::InvalidAuthorization:HybridProofFailure::LocalProvider;
+            return {};
+        }
 #else
         for (const auto& previous:outputs) {
             const auto& script=previous.scriptPubKey;
@@ -209,7 +222,7 @@ std::optional<CBlockUndo> ConnectHybridCoins(const HybridPolicy& policy,
         if (!bits || block.nBits!=*bits || !AccountWorkBlock(policy.reward,*issuance,block,height,undo)) return {};
         return undo;
     }
-    const auto verified=CheckHybridCandidate(policy,params,parent,view,block,undo,signature);
+    const auto verified=CheckHybridCandidate(policy,params,parent,view,block,undo,signature,failure);
     if (!verified || !staged.StageIssuance(verified->record)) return {};
     // Only the authenticated reward can originate new eligible value.
     AddCoins(staged,*block.vtx[verified->reward_tx_index],height,false,verified->eligibility);

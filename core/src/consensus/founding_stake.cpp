@@ -158,8 +158,9 @@ std::optional<StakeCandidate> CheckStakeCandidate(
     const CCoinsViewCache& parent_view, const IssuanceRecord& issuance,
     const CBlock& block, const CBlockUndo& undo,
     const uint256& authenticated_modifier, uint32_t expected_bits,
-    std::span<const unsigned char> block_signature, const uint256& genesis)
+    std::span<const unsigned char> block_signature, const uint256& genesis, HybridProofFailure* failure)
 {
+    if (failure) *failure=HybridProofFailure::Unclassified;
     using namespace xnuva::amount;
     if (!policy.reward.Valid() || !parent.phashBlock || parent.nHeight < 0 ||
         parent.nHeight == std::numeric_limits<int>::max() ||
@@ -200,15 +201,29 @@ std::optional<StakeCandidate> CheckStakeCandidate(
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
         // Authenticate the actual parent UTXO, entire coinstake and the
         // witness-committed header with both keys. No classical fallback.
-        if (tx.vout[2].scriptPubKey!=coin->out.scriptPubKey ||
-            CheckProtectedHeader(block,coin->out.scriptPubKey,genesis,block_signature)!=StakeSignatureStatus::Valid) return {};
+        if (tx.vout[2].scriptPubKey!=coin->out.scriptPubKey) return {};
+        const auto header_status=CheckProtectedHeader(block,coin->out.scriptPubKey,genesis,block_signature);
+        if (header_status!=StakeSignatureStatus::Valid) {
+            if (failure) *failure=header_status==StakeSignatureStatus::LocalError?
+                HybridProofFailure::LocalProvider:HybridProofFailure::InvalidAuthorization;
+            return {};
+        }
+        const auto rules=profundus::core_adapter::NativeShieldBudget(policy.shield);
+        if (!rules) {
+            if (failure) *failure=HybridProofFailure::LocalProvider;
+            return {};
+        }
         profundus::core_adapter::CandidateQueue queue(2,0);
         const auto authorization=profundus::core_adapter::CheckCandidate(tx,parent_view,genesis,true,
-            {0,profundus::core_adapter::REGTEST_PROTECTED_COST,
-             profundus::core_adapter::REGTEST_PROTECTED_LIMIT},
-            nullptr,nullptr,&queue,profundus::validation::LabEncoding::regtest_v2);
-        if (authorization.result!=profundus::validation::Result::protected_inputs_valid) return {};
+            *rules,nullptr,nullptr,&queue,profundus::validation::LabEncoding::regtest_v2);
+        if (authorization.result!=profundus::validation::Result::protected_inputs_valid) {
+            if (failure) *failure=profundus::core_adapter::ClassifyCandidate(authorization.result)==
+                profundus::core_adapter::CandidateDisposition::reject_candidate?
+                HybridProofFailure::InvalidAuthorization:HybridProofFailure::LocalProvider;
+            return {};
+        }
 #else
+        if (failure) *failure=HybridProofFailure::LocalProvider;
         return {};
 #endif
     } else {

@@ -11,6 +11,7 @@
 
 #include <blockfilter.h>
 #include <chain.h>
+#include <chain_identity_security.h>
 #include <chainparams.h>
 #include <chainparamsbase.h>
 #include <clientversion.h>
@@ -18,6 +19,7 @@
 #include <common/args.h>
 #include <consensus/amount.h>
 #include <consensus/founding_proof_type.h>
+#include <consensus/founding_hybrid.h>
 #include <consensus/params.h>
 #include <consensus/validation.h>
 #include <core_io.h>
@@ -3537,6 +3539,7 @@ static RPCHelpMan getquantumshieldinfo()
             {RPCResult::Type::BOOL, "candidate_native_paths_built", "Whether the candidate native validation and mining paths are compiled"},
             {RPCResult::Type::BOOL, "candidate_wallet_built", "Whether the candidate wallet bridge is compiled"},
             {RPCResult::Type::BOOL, "fixture_enforcement_enabled", "Disposable internal regtest fixture enforcement only"},
+            {RPCResult::Type::BOOL, "operational_regtest_enforcement", "Native operational regtest protected consensus path configured (not production activation)"},
             {RPCResult::Type::STR, "activation_status", "Production activation status"},
             {RPCResult::Type::BOOL, "legacy_outputs_protected", "Whether existing ordinary wallet outputs acquire hybrid protection automatically"},
             {RPCResult::Type::BOOL, "candidate_modules_built", "Whether the candidate modules are included in this build"},
@@ -3550,7 +3553,9 @@ static RPCHelpMan getquantumshieldinfo()
         [](const RPCHelpMan&, const JSONRPCRequest& request) -> UniValue {
             auto& chainman=EnsureAnyChainman(request.context);
             UniValue result{UniValue::VOBJ};
-            result.pushKV("status", "not_integrated");
+            bool production_active=false;
+            bool provider_available=false;
+            bool wallet_bridge=false;
             result.pushKV("schema_version", 1);
             {
                 LOCK(cs_main);
@@ -3561,8 +3566,29 @@ static RPCHelpMan getquantumshieldinfo()
                 result.pushKV("fixture_enforcement_enabled",
                     chainman.GetParams().GetChainType()==ChainType::REGTEST &&
                     chainman.m_options.profundus_regtest_enforcement);
+#ifdef XNUVA_ENABLE_QUANTUMSHIELD
+                result.pushKV("operational_regtest_enforcement",chainman.GetParams().GetChainType()==ChainType::REGTEST &&
+                    xnuva::founding::OperationalRegtestPolicy(chainman.GetConsensus()).has_value());
+                const auto& consensus=chainman.GetConsensus();
+                const auto& identity=xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY;
+                const auto expected=uint256::FromHex(identity.genesis_hash);
+                if (chainman.GetParams().GetChainType()==ChainType::MAIN &&
+                    identity.production_block_creation_enabled && expected && !expected->IsNull() &&
+                    consensus.hashGenesisBlock==*expected && consensus.founding_adaptive &&
+                    consensus.founding_shield && consensus.founding_shield->Valid() &&
+                    xnuva::founding::FoundingHybridPolicy(consensus) &&
+                    tip && tip->nHeight>0 && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
+                    (GetBlockScriptFlags(*tip,chainman)&SCRIPT_VERIFY_WITNESS)) {
+                    const auto record=chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(tip->GetBlockHash());
+                    production_active=record && record->WellFormed() && record->hybrid.Tracked() &&
+                        record->height==tip->nHeight && record->block==tip->GetBlockHash();
+                }
+#else
+                result.pushKV("operational_regtest_enforcement",false);
+#endif
             }
-            result.pushKV("activation_status","not_configured");
+            result.pushKV("status",production_active?"integrated":"not_integrated");
+            result.pushKV("activation_status",production_active?"active":"not_configured");
             result.pushKV("legacy_outputs_protected",false);
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
             result.pushKV("candidate_native_paths_built",true);
@@ -3571,12 +3597,12 @@ static RPCHelpMan getquantumshieldinfo()
 #endif
 #ifdef XNUVA_QUANTUMSHIELD_WALLET_CANDIDATE
             result.pushKV("candidate_wallet_built",true);
+            wallet_bridge=true;
 #else
             result.pushKV("candidate_wallet_built",false);
 #endif
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
             result.pushKV("candidate_modules_built", true);
-            bool provider_available{false};
             try {
                 const profundus::pq::Provider provider;
                 provider_available = provider.ready();
@@ -3588,10 +3614,12 @@ static RPCHelpMan getquantumshieldinfo()
             result.pushKV("candidate_modules_built", false);
             result.pushKV("provider_available", false);
 #endif
-            result.pushKV("consensus_integrated", false);
-            result.pushKV("protected_receiving_enabled", false);
-            result.pushKV("protected_spending_enabled", false);
-            result.pushKV("notice", "Production Quantum Shield activation is not configured. Candidate fixture support does not protect existing wallet outputs or enable protected receiving or spending.");
+            result.pushKV("consensus_integrated",production_active);
+            result.pushKV("protected_receiving_enabled",production_active && provider_available && wallet_bridge);
+            result.pushKV("protected_spending_enabled",production_active && provider_available && wallet_bridge);
+            result.pushKV("notice",production_active?
+                "Protected outputs use the native founding Shield policy. Ordinary existing outputs are not automatically protected; local custody and provider availability must be checked.":
+                "Production Quantum Shield activation is not configured. Candidate fixture support does not protect existing wallet outputs or enable protected receiving or spending.");
             return result;
         }
     };

@@ -313,6 +313,10 @@ class CWallet final : public WalletStorage, public interfaces::Chain::Notificati
 {
 private:
     CKeyingMaterial vMasterKey GUARDED_BY(cs_wallet);
+    // A local producer holds only this revocable capability, never a wallet
+    // reference or wallet mutex while admitting a block under cs_main.
+    std::shared_ptr<std::atomic_bool> m_local_staking_epoch GUARDED_BY(cs_wallet){std::make_shared<std::atomic_bool>(true)};
+    bool m_local_staking_unloaded GUARDED_BY(cs_wallet){false};
 
     bool Unlock(const CKeyingMaterial& vMasterKeyIn);
 
@@ -492,6 +496,8 @@ public:
 
     bool IsLocked() const override;
     bool Lock();
+    std::function<bool()> LocalStakingGuard();
+    void RevokeLocalStakingForUnload();
 
     /** Interface to assert chain access */
     bool HaveChain() const { return m_chain ? true : false; }

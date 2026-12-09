@@ -17,11 +17,13 @@ namespace node {
 
 void AbortNode(const std::function<bool()>& shutdown_request, std::atomic<int>& exit_status, const bilingual_str& message, node::Warnings* warnings)
 {
-    if (warnings) warnings->Set(Warning::FATAL_INTERNAL_ERROR, message);
-    InitError(_("A fatal internal error occurred, see debug.log for details: ") + message);
+    // Publish failure and request shutdown before any potentially blocking
+    // GUI notification. A modal error must not leave producers running.
     exit_status.store(EXIT_FAILURE);
     if (shutdown_request && !shutdown_request()) {
         LogError("Failed to send shutdown signal\n");
-    };
+    }
+    if (warnings) warnings->Set(Warning::FATAL_INTERNAL_ERROR, message);
+    InitError(_("A fatal internal error occurred, see debug.log for details: ") + message);
 }
 } // namespace node

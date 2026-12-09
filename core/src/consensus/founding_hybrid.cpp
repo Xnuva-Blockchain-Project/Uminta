@@ -45,9 +45,9 @@ bool ParentMatches(const IssuanceRecord& record, const CBlockIndex& parent)
     return lane.last_block == record.block && lane.last_time == parent.nTime &&
         lane.last_bits == parent.nBits;
 }
-int64_t Spacing(const HybridHistory& prev, HybridProof kind)
+int64_t Spacing(bool seen_stake, HybridProof kind)
 {
-    if (kind == HybridProof::Work && prev.stake.count == 0)
+    if (kind == HybridProof::Work && !seen_stake)
         return TARGET_BLOCK_SECONDS; // bootstrap without mandatory PoS slots
     const auto share = kind == HybridProof::Work ? POW_TARGET_NUMERATOR : POS_TARGET_NUMERATOR;
     // Integer ceiling of the inter-arrival target of each proof type.
@@ -57,6 +57,14 @@ int64_t Spacing(const HybridHistory& prev, HybridProof kind)
 
 bool HybridPolicy::Valid() const
 {
+    const auto valid_initial=[](uint32_t bits,const uint256& limit) {
+        const auto target=DeriveTarget(bits,limit);
+        return target && target->GetCompact()==bits;
+    };
+    if (issuance_bounded_stake &&
+        (!initial_work_bits || !initial_stake_bits || fixed_work_target)) return false;
+    if ((initial_work_bits && !valid_initial(initial_work_bits,work_limit)) ||
+        (initial_stake_bits && !valid_initial(initial_stake_bits,stake_limit))) return false;
     return reward.Valid() && !work_limit.IsNull() && !stake_limit.IsNull() &&
         retarget_intervals >= 2 && retarget_intervals <= 1024 &&
         stake_timestamp_mask <= 255 &&
@@ -65,7 +73,8 @@ bool HybridPolicy::Valid() const
 
 std::optional<HybridPolicy> OperationalRegtestPolicy(const Consensus::Params& params)
 {
-    if (!params.founding_issuance_limits || !params.fPowNoRetargeting ||
+    if (params.founding_adaptive || params.founding_shield || params.founding_genesis ||
+        !params.founding_issuance_limits || !params.fPowNoRetargeting ||
         params.hashGenesisBlock!=uint256{regtest::BLOCK_ID}) return {};
     arith_uint256 stake;
     stake.SetCompact(0x1d00ffff);
@@ -84,20 +93,19 @@ HybridHistory GenesisProofHistory(const uint256& genesis)
     return result;
 }
 
-std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,
-    const IssuanceRecord& parent, HybridProof proof)
+namespace {
+std::optional<uint32_t> NextLaneBits(const HybridPolicy& policy,
+    const ProofLane& lane, const uint256& limit, HybridProof proof, bool seen_stake)
 {
-    if (!policy.Valid() || !parent.WellFormed() || !parent.hybrid.Tracked() ||
-        (proof != HybridProof::Work && proof != HybridProof::Stake)) return {};
-    const auto& lane = proof == HybridProof::Work ? parent.hybrid.work : parent.hybrid.stake;
-    const auto& limit = proof == HybridProof::Work ? policy.work_limit : policy.stake_limit;
-    const uint32_t initial = UintToArith256(limit).GetCompact();
-    if (!DeriveTarget(initial, limit)) return {};
+    const auto configured=proof==HybridProof::Work?policy.initial_work_bits:policy.initial_stake_bits;
+    const uint32_t initial=configured?configured:UintToArith256(limit).GetCompact();
+    const auto initial_target=DeriveTarget(initial,limit);
+    if (!initial_target || initial_target->GetCompact()!=initial) return {};
     if (lane.count == 0 || (proof==HybridProof::Work && policy.fixed_work_target)) return initial;
     const auto prior = DeriveTarget(lane.last_bits, limit);
     if (!prior || prior->GetCompact() != lane.last_bits) return {};
     if (lane.count == 1) return lane.last_bits;
-    const int64_t spacing = Spacing(parent.hybrid, proof);
+    const int64_t spacing = Spacing(seen_stake, proof);
     const int64_t elapsed = std::clamp(int64_t{lane.last_time} - lane.prior_time,
         std::max<int64_t>(1, spacing / 4), spacing * 4);
     // Donor's damped same-proof retarget formula in an unbounded domain.
@@ -110,6 +118,92 @@ std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,
     const auto result = Compact(target);
     if (!DeriveTarget(result, limit)) return {};
     return result;
+}
+} // namespace
+
+std::optional<HybridPolicy> FoundingHybridPolicy(const Consensus::Params& params)
+{
+    if (!params.founding_adaptive) return OperationalRegtestPolicy(params);
+    // Never turn an isolated fixture into an adaptive production profile.
+    if (!params.founding_issuance_limits ||
+        !MatchesProductionLimits(*params.founding_issuance_limits) ||
+        !params.founding_genesis || !params.founding_shield ||
+        !params.founding_shield->Valid() || params.fPowNoRetargeting ||
+        params.fPowAllowMinDifficultyBlocks || params.hashGenesisBlock.IsNull() ||
+        params.hashGenesisBlock == uint256{regtest::BLOCK_ID} ||
+        params.randomx_activation_height != 1 ||
+        params.randomx_seed_epoch_length != RANDOMX_SEED_EPOCH_BLOCKS ||
+        params.nPowTargetSpacing != TARGET_BLOCK_SECONDS ||
+        params.founding_development_script == std::vector<unsigned char>{OP_2}) return {};
+    const auto& adaptive = *params.founding_adaptive;
+    const auto& genesis=*params.founding_genesis;
+    if (genesis.seed.IsNull() || genesis.seed==uint256{regtest::SEED} ||
+        genesis.merkle.IsNull() || genesis.proof.IsNull() ||
+        adaptive.max_branch_steps<=0 || adaptive.max_branch_cache_bytes==0 ||
+        adaptive.max_branch_cache_bytes>std::numeric_limits<size_t>::max() ||
+        adaptive.max_branch_scratch_bytes/4<adaptive.max_branch_cache_bytes) return {};
+    HybridPolicy policy{{*params.founding_issuance_limits,
+        CScript(params.founding_development_script.begin(),params.founding_development_script.end())},
+        params.powLimit, adaptive.stake_limit, adaptive.stake_timestamp_mask,
+        adaptive.retarget_intervals, false, true, adaptive.initial_work_bits, adaptive.initial_stake_bits};
+    return policy.Valid() ? std::optional<HybridPolicy>{policy} : std::nullopt;
+}
+
+std::optional<uint32_t> NextHybridBits(const HybridPolicy& policy,
+    const IssuanceRecord& parent, HybridProof proof)
+{
+    if (!policy.Valid() || !parent.WellFormed() || !parent.hybrid.Tracked() ||
+        (proof != HybridProof::Work && proof != HybridProof::Stake)) return {};
+    const auto& lane = proof == HybridProof::Work ? parent.hybrid.work : parent.hybrid.stake;
+    const auto& limit = proof == HybridProof::Work ? policy.work_limit : policy.stake_limit;
+    const auto bits=NextLaneBits(policy, lane, limit, proof, parent.hybrid.stake.count != 0);
+    if (!bits || proof!=HybridProof::Stake || !policy.issuance_bounded_stake) return bits;
+    // Authenticated branch issuance is a conservative upper bound on every
+    // eligible principal. It includes non-stakable issuance too; neither fees
+    // nor transfers create new coins. Never use local wallet balances or a
+    // current UTXO scan to determine a consensus target.
+    if (!ValidIssued(parent.issued,policy.reward.limits,parent.height)) return {};
+    Atoms issued=0;
+    for (const auto value:{parent.issued.mining,parent.issued.staking,
+            parent.issued.development,parent.issued.migration,parent.issued.restitution}) {
+        const auto sum=xnuva::amount::CheckedAdd(issued,value,MAX_LIFETIME_ATOMS);
+        if (!sum) return {};
+        issued=*sum;
+    }
+    const Wide max=(Wide{1}<<256)-1;
+    const Wide safe=max/std::max(issued,MINIMUM_STAKE_ATOMS);
+    const auto candidate=DeriveTarget(*bits,limit);
+    if (!candidate) return {};
+    // Clamp every path including zero/one prior stake samples. Historical
+    // targets are decoded against the immutable limit, not today's cap.
+    const Wide nominal=WideTarget(ArithToUint256(*candidate));
+    const auto bounded=Compact(std::min(nominal,safe));
+    if (!DeriveTarget(bounded,limit)) return {};
+    return bounded;
+}
+
+std::optional<uint32_t> NextHeaderWorkBits(const HybridPolicy& policy, const CBlockIndex& parent)
+{
+    if (!policy.Valid() || parent.nHeight < 0) return {};
+    // Fixed isolated work target is independent of header history.
+    if (policy.fixed_work_target)
+        return NextLaneBits(policy, ProofLane{}, policy.work_limit, HybridProof::Work, false);
+    ProofLane lane;
+    const auto* last = parent.m_founding_last_work;
+    if (parent.nHeight > 0 && !last) return {};
+    if (last) {
+        if (last->nHeight <= 0 || !last->pprev || DeclaresStake(last->nVersion)) return {};
+        lane.count = 1;
+        lane.last_bits = last->nBits;
+        lane.last_time = last->nTime;
+        if (const auto* prior = last->pprev->m_founding_last_work) {
+            if (prior->nHeight <= 0 || prior->nHeight >= last->nHeight ||
+                DeclaresStake(prior->nVersion)) return {};
+            lane.count = 2; // only zero, one, or at least two samples matter
+            lane.prior_time = prior->nTime;
+        }
+    }
+    return NextLaneBits(policy, lane, policy.work_limit, HybridProof::Work, parent.m_founding_seen_stake);
 }
 
 std::optional<HybridHistory> DeriveVerifiedHistory(const HybridPolicy& policy,
@@ -153,24 +247,21 @@ std::optional<int> CompareHybridCandidates(const IssuanceRecord& a,
 {
     if (!a.WellFormed() || !b.WellFormed() ||
         !a.hybrid.Tracked() || !b.hybrid.Tracked()) return {};
-    const auto aw = UintToArith256(a.hybrid.proven_work);
-    const auto bw = UintToArith256(b.hybrid.proven_work);
-    if (aw != bw) return aw > bw ? 1 : -1;
-    // Candidate policy only: no stake-only preference across competing
-    // work anchors. Finality and long-range defence remain unapproved.
-    if (a.hybrid.work.last_block != b.hybrid.work.last_block) return {};
-    if (a.hybrid.stake.count != b.hybrid.stake.count)
-        return a.hybrid.stake.count > b.hybrid.stake.count ? 1 : -1;
-    return 0;
+    const auto& aa=a.height==0?a.block:a.hybrid.work.last_block;
+    const auto& ba=b.height==0?b.block:b.hybrid.work.last_block;
+    return CompareFoundingOrder(UintToArith256(a.hybrid.proven_work),aa,a.height,a.block,
+        UintToArith256(b.hybrid.proven_work),ba,b.height,b.block);
 }
 
 std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
     const Consensus::Params& params, const CBlockIndex& parent,
     const CCoinsViewCache& parent_view, const CBlock& block,
-    const CBlockUndo& undo, std::span<const unsigned char> stake_signature)
+    const CBlockUndo& undo, std::span<const unsigned char> stake_signature, HybridProofFailure* failure)
 {
     AssertLockHeld(cs_main);
-    if (!policy.Valid() || !parent.phashBlock ||
+    if (failure) *failure=HybridProofFailure::Unclassified;
+    if ((params.founding_adaptive && !FoundingHybridPolicy(params)) ||
+        !policy.Valid() || !parent.phashBlock ||
         parent.nHeight == std::numeric_limits<int>::max() ||
         (!parent.IsValid(BLOCK_VALID_SCRIPTS) &&
          !(parent.nHeight==0 && parent.GetBlockHash()==params.hashGenesisBlock &&
@@ -198,7 +289,14 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
         // Always calculate the actual contextual RandomX proof. No synthetic
         // digest injection or Scrypt fallback in this admission adapter.
         const auto digest = xnuva::consensus_pow::CalculateContextualPoWHash(block, &parent, params);
-        if (!digest || !CheckProofOfWorkImpl(*digest, block.nBits, params)) return {};
+        if (!digest) {
+            if (failure) *failure=HybridProofFailure::LocalProvider;
+            return {};
+        }
+        if (!CheckProofOfWorkImpl(*digest, block.nBits, params)) {
+            if (failure) *failure=HybridProofFailure::InvalidWork;
+            return {};
+        }
         const auto reward = AccountWorkBlock(policy.reward, *issuance, block, parent.nHeight+1, undo);
         if (!reward) return {};
         record = reward->record;
@@ -206,9 +304,9 @@ std::optional<HybridCandidate> CheckHybridCandidate(const HybridPolicy& policy,
     } else {
         if (stake_signature.empty()) return {};
         const auto reward = CheckStakeCandidate(
-            StakePolicy{policy.reward, policy.stake_limit, policy.stake_timestamp_mask},
+            StakePolicy{policy.reward, policy.stake_limit, policy.stake_timestamp_mask, params.founding_shield},
             parent, parent_view, *issuance, block, undo, issuance->hybrid.modifier,
-            *expected, stake_signature, params.hashGenesisBlock);
+            *expected, stake_signature, params.hashGenesisBlock,failure);
         if (!reward) return {};
         record = reward->record;
         eligibility = reward->eligible;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include <qt/cpuminingdialog.h>
+#include <walletgui.h>
 #include <qt/mininghashrateformat.h>
 #include <qt/walletmodel.h>
 #include <qt/bitcoinunits.h>
@@ -95,8 +96,8 @@ protected:
     }
 };
 
-CpuMiningPage::CpuMiningPage(interfaces::Node& node,std::function<WalletModel*()> wallet,QWidget* parent)
-    : QWidget(parent),m_node(node),m_wallet(std::move(wallet))
+CpuMiningPage::CpuMiningPage(interfaces::Node& node,std::function<WalletModel*()> wallet,QWidget* parent,std::function<QString(WalletModel*)> display_name)
+    : QWidget(parent),m_node(node),m_wallet(std::move(wallet)),m_display_name(std::move(display_name))
 {
     auto* layout=new QVBoxLayout(this);
     auto* title=new QLabel(tr("CPU Mining"),this);
@@ -192,7 +193,7 @@ CpuMiningPage::~CpuMiningPage()=default;
 
 void CpuMiningPage::startMining()
 {
-    if(m_session) return;
+    if(m_session || !xnuva::gui::miningEnabled()) return;
     try {
         auto* model=m_wallet();
         if(!model || !m_node.context() || m_node.shutdownRequested() ||
@@ -206,7 +207,7 @@ void CpuMiningPage::startMining()
             m_status->setText(tr("Cannot create a reward address. Check your wallet."));
             return;
         }
-        m_reward_wallet_name=model->getDisplayName();
+        m_reward_wallet_name=m_display_name?m_display_name(model):model->getDisplayName();
         m_session=std::make_unique<node::CpuMiningSession>(*m_node.context(),
             GetScriptForDestination(*destination),static_cast<unsigned>(m_threads->value()));
         m_elapsed.start();
@@ -291,10 +292,10 @@ void CpuMiningPage::refresh()
         }
     }
     auto* wallet=node_ready?m_wallet():nullptr;
-    m_reward_wallet->setText(active?m_reward_wallet_name:(wallet?wallet->getDisplayName():tr("No wallet loaded")));
+    m_reward_wallet->setText(active?m_reward_wallet_name:(wallet?(m_display_name?m_display_name(wallet):wallet->getDisplayName()):tr("No wallet loaded")));
     const bool ready=!active && wallet && !wallet->wallet().privateKeysDisabled() &&
         !wallet->wallet().hasExternalSigner() && node::CpuMiningReady(*m_node.context());
-    m_start->setEnabled(ready);
+    m_start->setEnabled(ready && xnuva::gui::miningEnabled());
     m_threads->setEnabled(!active);
     m_stop->setEnabled(active && !stopping);
     Q_EMIT activityChanged(active,active && stopping);

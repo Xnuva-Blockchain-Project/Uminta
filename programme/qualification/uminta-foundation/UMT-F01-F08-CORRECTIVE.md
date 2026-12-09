@@ -1,0 +1,15 @@
+# UMT-F01–F08 corrective candidate — 7 December 2026
+
+Base: d37a311e427f5f285dbfd2f30aa088535b55ceb5. This is a development candidate, not a passed qualification or mainnet release.
+
+F01: Exact indexed, previously connected disk reads may reconstruct PoW from previously tree-validated ancestry even if the branch was later invalidated. Live admission remains strict. Header identity, seed, digest and target are still verified. F02: No change to MuHash or statistics accounting; first demonstrate original rewind/recovery with direct vs indexed results and a restart.
+
+F03: Publish failure and signal shutdown before the UI error; block processing and chain activation observe the interrupt. Test an injected fatal error during production with an independent observed tip. F04: Local native submission carries the session stop token through full stake proof precheck to the final pre-index-admission boundary. An already admitted block completes atomically; the GUI acknowledges Stopped only once the outstanding operation settles. Test cancellation before admission and separately during already-admitted completion; do not invalidate a valid committed block.
+
+F05: Stage structural ancestry and seed identities; verify every work proof in bounded parallel workers before calculating chainwork. Compare cold startup with 379 seconds. Verify rejection of altered header/seed/target and invalid ancestry. F06: Bounded in-memory digest memoization keyed by exact 80-byte header and full seed, not a validation decision; compare full protected rescan with 370.848 seconds and reconcile every balance/eligible outpoint with independent UTXO scan. Do not skip protected outputs or enable the ordinary wallet filter shortcut.
+
+F07: Use last work proof rather than zero-work stake tip for invalid-chain warning threshold. Verify a genuinely excessive invalid-work chain still warns; no invalidity flags cleared. F08: GUI distinguishes provider unavailable, regtest fixture configured and production inactive. Verify getquantumshieldinfo and actual enforcement, including invalid protected proof rejection, on an isolated clone. Production enforcement is NOT established by this change.
+
+Preserve $HOME/uminta-wallet-network-delta.mLEPde in full. Do not run against the original. Copy to a new disposable directory. Retain existing wallet and chain artifacts and the original failed logs. Use the existing production feature flags and shared pinned modules. One incremental build of this consolidated candidate after production-flag preflight. Run the new --umt-f01-f08 regression mode of the existing RandomX headersync regression binary, then targeted recovery, cancellation, startup, rescanning, and protection checks. No unaffected test campaign rerun. No treasury, gaming, swap or legacy changes.
+
+Release hold: F02 recovery, F04 admission cancellation, performance, F08 enforcement and the rest of this candidate's native compilation/runtime qualification are unverified. Mainnet consensus/production Quantum Shield remains a separate mandatory gate. No deployment or Golden Standard claim until successful production integration and sustained operation.

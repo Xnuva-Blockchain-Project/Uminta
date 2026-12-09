@@ -56,8 +56,8 @@ public:
     enum ColumnWidths {
         STATUS_COLUMN_WIDTH = 30,
         DATE_COLUMN_WIDTH = 175,
-        TYPE_COLUMN_WIDTH = 113,
-        AMOUNT_MINIMUM_COLUMN_WIDTH = 120,
+        TYPE_COLUMN_WIDTH = 160,
+        AMOUNT_MINIMUM_COLUMN_WIDTH = 160,
         MINIMUM_COLUMN_WIDTH = 23
     };
 

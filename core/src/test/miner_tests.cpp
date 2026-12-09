@@ -910,6 +910,35 @@ BOOST_AUTO_TEST_CASE(production_chain_identity)
     BOOST_CHECK(!CanRecoverStaleTip(policy, recovery, &anchor, &anchor, false, true, true, now));
 }
 
+BOOST_AUTO_TEST_CASE(founding_recovery_observation)
+{
+    using namespace xnuva::security;
+    LOCK(cs_main);
+    const auto hash = *uint256::FromHex(std::string(64,'1'));
+    const auto different = *uint256::FromHex(std::string(64,'2'));
+    CBlockIndex parent;
+    parent.phashBlock = &hash;
+    parent.nHeight = 1;
+    parent.nStatus = BLOCK_VALID_SCRIPTS;
+    const int64_t now = 1800000000;
+    parent.nTime = now - 25 * 60 * 60;
+    parent.nChainWork = arith_uint256{5};
+    const RecoveryObservation valid{now-10,1,hash};
+    BOOST_CHECK(valid.Matches(&parent,now));
+    BOOST_CHECK(!valid.Matches(nullptr,now));
+    const RecoveryObservation wrong_hash{now-10,1,different};
+    const RecoveryObservation wrong_height{now-10,2,hash};
+    const RecoveryObservation expired{now-121,1,hash};
+    const RecoveryObservation future{now+1,1,hash};
+    BOOST_CHECK(!wrong_hash.Matches(&parent,now));
+    BOOST_CHECK(!wrong_height.Matches(&parent,now));
+    BOOST_CHECK(!expired.Matches(&parent,now));
+    BOOST_CHECK(!future.Matches(&parent,now));
+    BOOST_CHECK(AgeOnlyInitialDownload(&parent,arith_uint256{5},now,24*60*60));
+    BOOST_CHECK(!AgeOnlyInitialDownload(&parent,arith_uint256{6},now,24*60*60));
+    BOOST_CHECK(!AgeOnlyInitialDownload(&parent,arith_uint256{5},now,26*60*60));
+}
+
 BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
 {
     auto mining{MakeMining()};

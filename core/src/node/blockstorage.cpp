@@ -50,6 +50,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <exception>
+#include <future>
+#include <thread>
+#include <vector>
 #include <map>
 #include <optional>
 #include <ostream>
@@ -176,27 +179,15 @@ namespace node {
 
 bool CBlockIndexWorkComparator::operator()(const CBlockIndex* pa, const CBlockIndex* pb) const
 {
-    // First sort by most total work, ...
-    if (pa->nChainWork > pb->nChainWork) return false;
-    if (pa->nChainWork < pb->nChainWork) return true;
-
-    // Isolated founding candidate: equal-work branches are grouped by their
-    // most recent work anchor, then by height within that anchor. A stable
-    // hash order resolves distinct anchors for this qualification only.
-    // No unknown stake header enters the index; never add stake chainwork.
+    // A single ordering for native index candidates and authenticated
+    // issuance records. Index headers alone never establish full validity.
+    if (pa->nChainWork!=pb->nChainWork) return pa->nChainWork<pb->nChainWork;
     const auto* a=pa; const auto* b=pb;
     while (a->pprev && xnuva::founding::DeclaresStake(a->nVersion)) a=a->pprev;
     while (b->pprev && xnuva::founding::DeclaresStake(b->nVersion)) b=b->pprev;
-    if (a->GetBlockHash()!=b->GetBlockHash()) return a->GetBlockHash()<b->GetBlockHash();
-    if (pa->nHeight!=pb->nHeight) return pa->nHeight<pb->nHeight;
-
-    // Isolated candidate: equal-height stakes on the same work anchor
-    // must not depend on message arrival, sequence ID or process address.
-    // Stable ordering is not a production finality or grinding defence.
-    if (xnuva::founding::DeclaresStake(pa->nVersion) &&
-        xnuva::founding::DeclaresStake(pb->nVersion) &&
-        pa->GetBlockHash()!=pb->GetBlockHash())
-        return pa->GetBlockHash()<pb->GetBlockHash();
+    const int order=xnuva::founding::CompareFoundingOrder(pa->nChainWork,a->GetBlockHash(),pa->nHeight,pa->GetBlockHash(),
+        pb->nChainWork,b->GetBlockHash(),pb->nHeight,pb->GetBlockHash());
+    if (order!=0) return order<0;
 
     // ... then by earliest activatable time, ...
     if (pa->nSequenceId < pb->nSequenceId) return false;
@@ -266,6 +257,7 @@ CBlockIndex* BlockManager::AddToBlockIndex(const CBlockHeader& block, CBlockInde
     }
     pindexNew->nTimeMax = (pindexNew->pprev ? std::max(pindexNew->pprev->nTimeMax, pindexNew->nTime) : pindexNew->nTime);
     pindexNew->nChainWork = (pindexNew->pprev ? pindexNew->pprev->nChainWork : 0) + GetBlockProof(*pindexNew);
+    pindexNew->BuildFoundingHeaderHistory();
     pindexNew->RaiseValidity(BLOCK_VALID_TREE);
     if (best_header == nullptr || CBlockIndexWorkComparator()(best_header,pindexNew)) {
         best_header = pindexNew;
@@ -478,9 +470,22 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
               CBlockIndexHeightOnlyComparator());
 
     // XNUVA_STARTUP_POW_VERIFICATION
-    // Verify ancestry and PoW before accepting chainwork.
+    // Stage immutable headers and seed identities from structurally checked
+    // ancestry. No chainwork is published until every proof has passed.
+    struct StartupProof {
+        CBlockHeader header;
+        xnuva::consensus_pow::PoWAlgorithm algorithm;
+        std::optional<uint256> seed;
+        int height;
+    };
+    std::vector<StartupProof> proofs;
+    proofs.reserve(vSortedByHeight.size());
     std::unordered_set<const CBlockIndex*> verified_indices;
     CBlockIndex* previous_index{nullptr};
+    const auto adaptive_policy = GetConsensus().founding_adaptive
+        ? xnuva::founding::FoundingHybridPolicy(GetConsensus()) : std::nullopt;
+    if (GetConsensus().founding_adaptive && !adaptive_policy) return false;
+    if (GetConsensus().founding_custody_only && std::any_of(vSortedByHeight.begin(),vSortedByHeight.end(),[](const auto* index){return index->nHeight!=0;})) return false;
     for (CBlockIndex* pindex : vSortedByHeight) {
         if (m_interrupt) return false;
         if (previous_index && pindex->nHeight > previous_index->nHeight + 1) {
@@ -510,16 +515,27 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             }
         }
 
-        if (xnuva::founding::DeclaresStake(header.nVersion)) {
+        if (pindex->nHeight==0 && GetConsensus().randomx_activation_height!=-1) {
+            // Genesis has its independent RandomX vector, not inherited Scrypt.
+            const auto proof=xnuva::founding::VerifyFoundingGenesisProof(header,GetConsensus());
+            if (!proof || !CheckProofOfWork(*proof,header.nBits,GetConsensus())) return false;
+        } else if (xnuva::founding::DeclaresStake(header.nVersion)) {
             // Index loading cannot reconstruct parent UTXOs. Require an already
             // fully connected stake with durable block/undo and valid signature.
             // Full replay below the chainstate is still a separate release gate.
             CBlock stored;
-            if (!xnuva::founding::OperationalRegtestPolicy(GetConsensus()) || !parent ||
+            if (!xnuva::founding::FoundingHybridPolicy(GetConsensus()) || !parent ||
                 (pindex->nStatus & BLOCK_VALID_MASK)<BLOCK_VALID_SCRIPTS ||
                 !(pindex->nStatus & BLOCK_HAVE_UNDO) || !(pindex->nStatus & BLOCK_HAVE_DATA) ||
                 !ReadBlock(stored,*pindex)) return false;
         } else {
+        if (adaptive_policy && parent) {
+            const auto expected=xnuva::founding::NextHeaderWorkBits(*adaptive_policy,*parent);
+            if (!expected || header.nBits != *expected) {
+                LogError("Uminta startup: adaptive work target mismatch at height %d", pindex->nHeight);
+                return false;
+            }
+        }
         const auto algorithm = xnuva::consensus_pow::SelectPoWAlgorithm(
             pindex->nHeight, GetConsensus());
         if (!algorithm) return false;
@@ -540,17 +556,48 @@ bool BlockManager::LoadBlockIndex(const std::optional<uint256>& snapshot_blockha
             seed = ancestor->GetBlockHash();
         }
 
-        const auto pow_hash = xnuva::consensus_pow::CalculatePoWHash(
-            header, algorithm, seed);
-        if (!pow_hash ||
-            !CheckProofOfWork(*pow_hash, pindex->nBits, GetConsensus())) {
-            LogError("Uminta startup: contextual PoW failed at height %d", pindex->nHeight);
-            return false;
+        proofs.push_back({header, *algorithm, seed, pindex->nHeight});
         }
-
-        }
+        pindex->BuildFoundingHeaderHistory();
         verified_indices.insert(pindex);
         previous_index = pindex;
+        if (pindex->pprev) pindex->BuildSkip();
+    }
+
+    // Independent hashing of immutable inputs is safe in parallel. Each
+    // worker retains the existing shared RandomX adapter's private VM.
+    // Bound worker count to cap memory, and keep contiguous seed runs.
+    const size_t workers = std::min<size_t>(4, std::max(1u, std::thread::hardware_concurrency()));
+    const size_t chunk = (proofs.size() + workers - 1) / workers;
+    std::vector<std::future<bool>> pending;
+    try {
+        for (size_t first = 0; first < proofs.size(); first += chunk) {
+            const size_t last = std::min(first + chunk, proofs.size());
+            pending.push_back(std::async(std::launch::async, [&, first, last] {
+                for (size_t i = first; i < last; ++i) {
+                    if (m_interrupt) return false;
+                    const auto& proof = proofs[i];
+                    const auto digest = xnuva::consensus_pow::CalculatePoWHash(
+                        proof.header, proof.algorithm, proof.seed);
+                    if (!digest || !CheckProofOfWork(*digest, proof.header.nBits, GetConsensus())) {
+                        LogError("Uminta startup: contextual PoW failed at height %d", proof.height);
+                        return false;
+                    }
+                }
+                return true;
+            }));
+        }
+        bool success = true;
+        for (auto& task : pending) if (!task.get()) success = false;
+        if (!success || m_interrupt) return false;
+    } catch (const std::exception& e) {
+        LogError("Uminta startup: proof verification failed: %s", e.what());
+        return false;
+    }
+    LogInfo("Uminta startup: verified %u work proofs using up to %u workers", proofs.size(), workers);
+
+    for (CBlockIndex* pindex : vSortedByHeight) {
+        if (m_interrupt) return false;
         pindex->nChainWork = (pindex->pprev ? pindex->pprev->nChainWork : 0) + GetBlockProof(*pindex);
         pindex->nTimeMax = (pindex->pprev ? std::max(pindex->pprev->nTimeMax, pindex->nTime) : pindex->nTime);
 
@@ -1143,7 +1190,7 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
     if (xnuva::founding::DeclaresStake(block.nVersion)) {
         LOCK(cs_main);
         const auto* index=LookupBlockIndex(block_hash);
-        return xnuva::founding::OperationalRegtestPolicy(GetConsensus()).has_value() &&
+        return xnuva::founding::FoundingHybridPolicy(GetConsensus()).has_value() &&
             index && index->pprev && index->nBits==block.nBits &&
             (!expected_hash || *expected_hash==block_hash) &&
             xnuva::founding::CheckStoredStakeSignature(block,GetConsensus().hashGenesisBlock);
@@ -1170,20 +1217,28 @@ bool BlockManager::ReadBlock(CBlock& block, const FlatFilePos& pos, const std::o
                     return false;
                 }
                 if (GetConsensus().randomx_activation_height != -1) {
-                    if (!xnuva::founding::VerifyRegtestGenesisProof(block)) return false;
-                    pow_hash = uint256{xnuva::founding::regtest::PROOF};
+                    pow_hash=xnuva::founding::VerifyFoundingGenesisProof(block,GetConsensus());
+                    if (!pow_hash) return false;
                 } else {
                     pow_hash = block.GetPoWHash();
                 }
             } else {
+                // An indexed block being disconnected may have a failed
+                // ancestor. Only an exact, previously connected disk record
+                // may use historical proof context; admission stays strict.
+                const bool stored_history = expected_hash && *expected_hash == block_hash &&
+                    (index->nStatus & BLOCK_VALID_MASK) >= BLOCK_VALID_SCRIPTS &&
+                    (index->nStatus & BLOCK_HAVE_DATA) && (index->nStatus & BLOCK_HAVE_UNDO);
                 pow_hash = xnuva::consensus_pow::CalculateContextualPoWHash(
-                    block, index->pprev, GetConsensus());
+                    block, index->pprev, GetConsensus(), stored_history
+                        ? xnuva::consensus_pow::PoWContext::StoredHistory
+                        : xnuva::consensus_pow::PoWContext::LiveAdmission);
             }
         } else if (GetConsensus().randomx_activation_height == -1) {
             pow_hash = block.GetPoWHash();
         } else if (block_hash == GetConsensus().hashGenesisBlock) {
-            if (!xnuva::founding::VerifyRegtestGenesisProof(block)) return false;
-            pow_hash = uint256{xnuva::founding::regtest::PROOF};
+            pow_hash=xnuva::founding::VerifyFoundingGenesisProof(block,GetConsensus());
+            if (!pow_hash) return false;
         } else {
             // XNUVA_RAW_PARENT_CONTEXT_REPAIR
             // Out-of-order import: the block may not yet be indexed,

@@ -23,6 +23,18 @@ inline constexpr bool ValidLimits(const IssuanceLimits& l) noexcept
         InRange(l.migration, MAX_LIFETIME_ATOMS - l.ordinary) &&
         l.restitution == MAX_LIFETIME_ATOMS - l.ordinary - l.migration;
 }
+// Owner-approved production envelope, 8 December 2026. Historical
+// Numoneta restitution remains with Numoneta; no Uminta restitution issuance.
+// The old qualification fixture retains its original independent limits.
+inline constexpr IssuanceLimits PRODUCTION_ISSUANCE_LIMITS{
+    50'000'000 * ATOMS_PER_UNIT, 50'000'000 * ATOMS_PER_UNIT, 0};
+static_assert(ValidLimits(PRODUCTION_ISSUANCE_LIMITS));
+inline constexpr bool MatchesProductionLimits(const IssuanceLimits& l) noexcept
+{
+    return l.ordinary==PRODUCTION_ISSUANCE_LIMITS.ordinary &&
+        l.migration==PRODUCTION_ISSUANCE_LIMITS.migration &&
+        l.restitution==PRODUCTION_ISSUANCE_LIMITS.restitution;
+}
 inline constexpr bool ValidIssued(const Issued& s, const IssuanceLimits& l, Atoms height) noexcept
 {
     using xnuva::amount::InRange;

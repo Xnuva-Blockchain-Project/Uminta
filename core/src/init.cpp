@@ -14,6 +14,7 @@
 #include <blockfilter.h>
 #include <chain.h>
 #include <chainparams.h>
+#include <chain_identity_security.h>
 #include <chainparamsbase.h>
 #include <clientversion.h>
 #include <common/args.h>
@@ -268,6 +269,11 @@ static void ShutdownNotify(const ArgsManager& args)
 
 void Interrupt(NodeContext& node)
 {
+    node.headless_staking_shutdown.store(true);
+    {
+        std::lock_guard lock(node.headless_staking_mutex);
+        node.headless_staking_thread.request_stop();
+    }
 #if HAVE_SYSTEM
     ShutdownNotify(*node.args);
 #endif
@@ -305,6 +311,12 @@ void Shutdown(NodeContext& node)
     StopREST();
     StopRPC();
     StopHTTPServer();
+    node.headless_staking_shutdown.store(true);
+    {
+        std::lock_guard lock(node.headless_staking_mutex);
+        node.headless_staking_thread.request_stop();
+        if (node.headless_staking_thread.joinable()) node.headless_staking_thread.join();
+    }
     for (auto& client : node.chain_clients) {
         try {
             client->stop();
@@ -917,7 +929,25 @@ bool AppInitParameterInteraction(const ArgsManager& args)
 {
     const CChainParams& chainparams = Params();
     const bool peer_qualification=args.GetBoolArg("-umintapeerqualification",false);
-    if (peer_qualification) {
+    if (chainparams.GetConsensus().founding_custody_only) {
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
+        return InitError(Untranslated("Custody setup requires compiled Quantum Shield"));
+#else
+        if (!args.IsArgSet("-datadir") || args.GetBoolArg("-server",true) ||
+            args.GetBoolArg("-listen",true) || args.GetBoolArg("-networkactive",true) ||
+            args.GetIntArg("-maxconnections",125)!=0 || args.GetBoolArg("-dnsseed",true) ||
+            args.GetBoolArg("-fixedseeds",true) || args.GetBoolArg("-discover",true) ||
+            args.GetBoolArg("-listenonion",true) || args.GetBoolArg("-i2pacceptincoming",true) ||
+            args.GetBoolArg("-natpmp",true) || args.IsArgSet("-proxy") ||
+            args.IsArgSet("-i2psam") || args.IsArgSet("-walletdir") ||
+            args.IsArgSet("-blocksdir") || args.IsArgSet("-loadblock") ||
+            args.GetBoolArg("-reindex",false) || args.GetBoolArg("-reindex-chainstate",false) ||
+            !args.GetArgs("-connect").empty() || !args.GetArgs("-addnode").empty() ||
+            !args.GetArgs("-seednode").empty() || !args.GetArgs("-bind").empty() ||
+            !args.GetArgs("-whitebind").empty())
+            return InitError(Untranslated("Custody setup requires explicit offline datadir, server/listen/networkactive/discovery disabled, zero connections and no imported chainstate"));
+#endif
+    } else if (peer_qualification) {
         auto loopback=[](const std::string& endpoint) {
             constexpr std::string_view prefix="127.0.0.1:";
             if (!endpoint.starts_with(prefix) || endpoint.size()<=prefix.size() ||
@@ -941,6 +971,16 @@ bool AppInitParameterInteraction(const ArgsManager& args)
             !args.GetArgs("-whitebind").empty() || !args.GetArgs("-externalip").empty() ||
             args.IsArgSet("-proxy") || args.IsArgSet("-i2psam"))
             return InitError(Untranslated("Uminta peer qualification requires explicit loopback bind/connect, isolated regtest and no external discovery or proxies"));
+    } else if (chainparams.GetConsensus().founding_adaptive) {
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
+        return InitError(Untranslated("Uminta adaptive founding requires compiled Quantum Shield"));
+#else
+        if (!xnuva::security::FoundingPublicPeersEnabled(chainparams))
+            return InitError(Untranslated("Uminta public founding peer activation is held"));
+        if (args.GetIntArg("-prune",0)!=0 || args.IsArgSet("-assumevalid") ||
+            args.IsArgSet("-minimumchainwork"))
+            return InitError(Untranslated("Uminta founding requires full block history and native verified work without imported anchors"));
+#endif
     } else if (chainparams.GetConsensus().founding_issuance_limits &&
         (chainparams.GetChainType()!=ChainType::REGTEST || !args.IsArgSet("-datadir") ||
          args.GetBoolArg("-listen",true) || args.GetBoolArg("-networkactive",true) ||

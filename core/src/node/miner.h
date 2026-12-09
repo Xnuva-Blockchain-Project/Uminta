@@ -6,6 +6,7 @@
 #ifndef BITCOIN_NODE_MINER_H
 #define BITCOIN_NODE_MINER_H
 
+#include <chain_identity_security.h>
 #include <interfaces/types.h>
 #include <node/types.h>
 #include <policy/policy.h>
@@ -17,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 
 #include <boost/multi_index/identity.hpp>
 #include <boost/multi_index/indexed_by.hpp>
@@ -37,6 +39,17 @@ using interfaces::BlockRef;
 
 namespace node {
 class KernelNotifications;
+
+// Only temporary local production-readiness failures use this type.
+class MiningReadinessUnavailable : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Caller holds cs_main; peer and observation snapshots are collected beforehand.
+bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_founding,
+                        bool allow_recovery,
+                        const std::optional<xnuva::security::RecoveryObservation>& observation);
 
 static const bool DEFAULT_PRINT_MODIFIED_FEE = false;
 
@@ -91,6 +104,9 @@ public:
         std::function<bool()> has_mining_peer{};
         // Native recovery is opt-in; generic template callers retain normal IBD checks.
         bool allow_stale_tip_recovery{false};
+        std::optional<xnuva::security::RecoveryObservation> recovery_observation{};
+        // Explicit opt-in by the native producer; generic callers cannot bypass IBD.
+        bool allow_founding_bootstrap{false};
     };
 
     explicit BlockAssembler(Chainstate& chainstate, const CTxMemPool* mempool, const Options& options);

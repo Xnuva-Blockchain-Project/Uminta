@@ -86,10 +86,47 @@ struct BIP9Deployment {
  */
 struct Params {
     uint256 hashGenesisBlock;
+    bool founding_custody_only{false}; // isolated genesis-only wallet preparation
     // Founding reward policy is unset in every current network factory.
     // No runtime argument or operator-editable subsidy/recipient override.
     std::optional<xnuva::founding::IssuanceLimits> founding_issuance_limits;
     std::vector<unsigned char> founding_development_script;
+    // Unset in every current network factory. Future approved adaptive
+    // founding parameters are immutable network constants, never RPC/CLI overrides.
+    struct FoundingAdaptiveParams {
+        uint256 stake_limit;
+        uint32_t stake_timestamp_mask;
+        uint32_t retarget_intervals;
+        // Synchronous branch reconstruction resource bounds, not finality.
+        // No production values assigned; deeper-fork handling remains held.
+        int max_branch_steps{0};
+        uint64_t max_branch_cache_bytes{0};
+        // Explicit local scratch storage budget; no production default.
+        uint64_t max_branch_scratch_bytes{0};
+        // First lane targets are independent of their easiest retarget limits.
+        uint32_t initial_work_bits{0}, initial_stake_bits{0};
+    };
+    std::optional<FoundingAdaptiveParams> founding_adaptive;
+    struct FoundingGenesisVector {
+        uint256 seed, merkle, proof;
+    };
+    // Independently pinned, non-circular RandomX genesis vector.
+    // No production vector is assigned by the held factory.
+    std::optional<FoundingGenesisVector> founding_genesis;
+    // Candidate profile for the existing genesis-bound v2/32 wire format.
+    // No production values or factory assignment are approved.
+    struct FoundingShieldParams {
+        enum class Encoding : uint8_t { unset, genesis_bound_v2_candidate };
+        Encoding encoding{Encoding::unset};
+        uint64_t protected_cost{0}, block_limit{0};
+        bool Valid() const noexcept
+        {
+            // Protected coinstake needs input and header authorizations.
+            return encoding == Encoding::genesis_bound_v2_candidate &&
+                protected_cost != 0 && block_limit / protected_cost >= 2;
+        }
+    };
+    std::optional<FoundingShieldParams> founding_shield;
     int nSubsidyHalvingInterval;
     // Recovery disabled until network-specific integration.
     int nRecoveryActivationHeight{-1};

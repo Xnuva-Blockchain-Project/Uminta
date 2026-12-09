@@ -8,7 +8,12 @@
 #include <interfaces/wallet.h>
 
 #include <QWidget>
+#include <QPointer>
 #include <memory>
+#include <future>
+#include <QElapsedTimer>
+class UniValue;
+QString ShieldStatusText(const UniValue& status);
 
 class ClientModel;
 class TransactionFilterProxy;
@@ -22,6 +27,8 @@ namespace Ui {
 
 QT_BEGIN_NAMESPACE
 class QModelIndex;
+class QPushButton;
+class QTimer;
 QT_END_NAMESPACE
 
 /** Overview ("home") page widget */
@@ -50,9 +57,14 @@ protected:
 
 private:
     Ui::OverviewPage *ui;
-    ClientModel* clientModel{nullptr};
-    WalletModel* walletModel{nullptr};
+    QPointer<ClientModel> clientModel;
+    QPointer<WalletModel> walletModel;
     bool m_privacy{false};
+    std::future<QString> m_shield_status;
+    QElapsedTimer m_shield_age;
+    QPushButton* m_shield_refresh{nullptr};
+    QTimer* m_shield_timer{nullptr};
+    void refreshShieldStatus();
 
     const PlatformStyle* m_platform_style;
 

@@ -56,6 +56,7 @@
 #include <script/script.h>
 #include <script/sigcache.h>
 #include <signet.h>
+#include <streams.h>
 #include <tinyformat.h>
 #include <txdb.h>
 #include <txmempool.h>
@@ -919,9 +920,11 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // standardness or accept unknown witness versions on other networks.
     bool protected_regtest=false;
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
-    protected_regtest=xnuva::founding::OperationalRegtestPolicy(
-        m_active_chainstate.m_chainman.GetConsensus()).has_value() &&
-        m_active_chainstate.m_chainman.GetParams().GetChainType()==ChainType::REGTEST;
+    const auto& shield_manager=m_active_chainstate.m_chainman;
+    const auto& shield_params=shield_manager.GetConsensus();
+    protected_regtest=xnuva::founding::FoundingHybridPolicy(shield_params).has_value() &&
+        (shield_manager.GetParams().GetChainType()==ChainType::REGTEST ||
+         (shield_manager.GetParams().GetChainType()==ChainType::MAIN && shield_params.founding_adaptive.has_value()));
 #endif
     if (m_pool.m_opts.require_standard && !AreInputsStandard(tx, m_view, protected_regtest)) {
         return state.Invalid(TxValidationResult::TX_INPUTS_NOT_STANDARD, "bad-txns-nonstandard-inputs");
@@ -1169,7 +1172,10 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
     constexpr script_verify_flags scriptVerifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
 
     const auto& manager=m_active_chainstate.m_chainman;
-    const bool operational_shield=xnuva::founding::OperationalRegtestPolicy(manager.GetConsensus()).has_value();
+    const auto& shield_params=manager.GetConsensus();
+    const bool operational_shield=xnuva::founding::FoundingHybridPolicy(shield_params).has_value();
+    if (shield_params.founding_adaptive && !operational_shield)
+        return state.Error("profundus-founding-policy-unavailable");
 #ifdef XNUVA_ENABLE_QUANTUMSHIELD
     if (operational_shield || manager.m_options.profundus_regtest_enforcement) {
         using namespace profundus;
@@ -1181,15 +1187,17 @@ bool MemPoolAccept::PolicyScriptChecks(const ATMPArgs& args, Workspace& ws)
         const bool protected_spend=std::any_of(tx.vin.begin(),tx.vin.end(),
             [&](const CTxIn& input) { return is_protected(m_view.AccessCoin(input.prevout).out.scriptPubKey); });
         if (protected_spend) {
-            if (manager.GetParams().GetChainType()!=ChainType::REGTEST ||
+            const bool native_network=manager.GetParams().GetChainType()==ChainType::REGTEST ||
+                (manager.GetParams().GetChainType()==ChainType::MAIN && shield_params.founding_adaptive && operational_shield);
+            const auto rules=core_adapter::NativeShieldBudget(shield_params.founding_shield);
+            if (!native_network || !rules ||
                 !(GetBlockScriptFlags(*m_active_chainstate.m_chain.Tip(),manager) & SCRIPT_VERIFY_WITNESS))
-                return state.Error("profundus-regtest-mempool-prerequisite");
+                return state.Error("profundus-native-mempool-prerequisite");
             try {
                 core_adapter::CandidateQueue queue(2,0);
                 const auto outcome=core_adapter::CheckCandidate(tx,m_view,
                     manager.GetConsensus().hashGenesisBlock,true,
-                    {0,core_adapter::REGTEST_PROTECTED_COST,core_adapter::REGTEST_PROTECTED_LIMIT},
-                    nullptr,nullptr,&queue,validation::LabEncoding::regtest_v2);
+                    *rules,nullptr,nullptr,&queue,validation::LabEncoding::regtest_v2);
                 const auto disposition=core_adapter::TransportCandidate(outcome.result,state);
                 if (disposition==D::defer_local) return false;
                 if (disposition==D::reject_candidate) {
@@ -2045,7 +2053,9 @@ void Chainstate::CheckForkWarningConditions()
         return;
     }
 
-    if (m_chainman.m_best_invalid && m_chainman.m_best_invalid->nChainWork > m_chain.Tip()->nChainWork + (GetBlockProof(*m_chain.Tip()) * 6)) {
+    // Stake contributes no proof-of-work. Use the most recent work block
+    // for the six-work-block warning threshold, not a zero-work stake tip.
+    if (HasExcessInvalidWork(m_chain.Tip(),m_chainman.m_best_invalid)) {
         LogWarning("Found invalid chain more than 6 blocks longer than our best chain. This could be due to database corruption or consensus incompatibility with peers.");
         m_chainman.GetNotifications().warningSet(
             kernel::Warning::LARGE_WORK_INVALID_CHAIN,
@@ -2288,7 +2298,9 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
         return DISCONNECT_FAILED;
     }
 
-    if (const auto policy=xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus()); policy && !interrupted_replay) {
+    const auto hybrid_policy=xnuva::founding::FoundingHybridPolicy(m_chainman.GetConsensus());
+    if (m_chainman.GetConsensus().founding_issuance_limits && !hybrid_policy) return DISCONNECT_FAILED;
+    if (const auto& policy=hybrid_policy; policy && !interrupted_replay) {
         if (!pindex->pprev) return DISCONNECT_FAILED;
         return xnuva::founding::DisconnectHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,view,block,blockUndo,xnuva::founding::StoredStakeSignature(block))
             ? DISCONNECT_OK : DISCONNECT_FAILED;
@@ -2454,9 +2466,17 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     m_chainman.num_blocks_total++;
 
     const auto& monetary_params = params.GetConsensus();
+    if (monetary_params.founding_custody_only && block_hash!=monetary_params.hashGenesisBlock)
+        return state.Error("custody-setup-genesis-only");
     const auto work_policy = FoundingWorkPolicy(monetary_params);
-    if (monetary_params.founding_issuance_limits && (!work_policy || params.GetChainType() != ChainType::REGTEST))
-        return state.Error("Uminta invalid isolated founding reward configuration");
+    const auto hybrid_policy=xnuva::founding::FoundingHybridPolicy(monetary_params);
+    if (monetary_params.founding_issuance_limits && (!work_policy || !hybrid_policy ||
+        (params.GetChainType()!=ChainType::REGTEST &&
+         !(params.GetChainType()==ChainType::MAIN && monetary_params.founding_adaptive))))
+        return state.Error("Uminta invalid or held founding hybrid configuration");
+#ifndef XNUVA_ENABLE_QUANTUMSHIELD
+    if (monetary_params.founding_adaptive) return state.Error("Uminta production Shield unavailable");
+#endif
 
     // Special case for the genesis block, skipping connection of its transactions
     // (its coinbase is unspendable)
@@ -2464,7 +2484,7 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         if (!fJustCheck) {
             if (work_policy) {
                 xnuva::founding::IssuanceRecord record{block_hash,uint256{},0,{}};
-                if (xnuva::founding::OperationalRegtestPolicy(monetary_params))
+                if (hybrid_policy)
                     record.hybrid=xnuva::founding::GenesisProofHistory(block_hash);
                 if (!view.StageIssuance(record)) return state.Error("Uminta conflicting genesis issuance record");
             }
@@ -2473,9 +2493,9 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         return true;
     }
 
-    if (const auto policy=xnuva::founding::OperationalRegtestPolicy(monetary_params)) {
+    if (const auto& policy=hybrid_policy) {
         if (!pindex->pprev || lab_check)
-            return state.Error("Uminta operational regtest proof framing hold");
+            return state.Error("Uminta native hybrid proof framing hold");
         CCoinsViewCache staged(&view);
         // Merkle root is constructed by BlockAssembler for the pre-solve path.
         auto undo=xnuva::founding::ConnectHybridCoins(*policy,monetary_params,*pindex->pprev,staged,
@@ -3006,10 +3026,19 @@ bool Chainstate::FlushStateToDisk(
             {
                 LOG_TIME_MILLIS_WITH_CATEGORY("write block and undo data to disk", BCLog::BENCH);
 
-                // First make sure all block and undo data is flushed to disk.
-                // TODO: Handle return error, or add detailed comment why it is
-                // safe to not return an error upon failure.
-                if (!m_blockman.FlushChainstateBlockFile(m_chain.Height())) {
+                // Every issuance-tracked founding chain must persist dirty files
+                // (including older side-branch undo) before the index or
+                // issuance/UTXO checkpoint can reference them. This storage
+                // requirement is independent of the selected proof profile.
+                if (m_chainman.GetConsensus().founding_issuance_limits.has_value()) {
+                    for (const int file : m_blockman.m_dirty_fileinfo) {
+                        // Pruned file entries have no remaining block data.
+                        if (m_blockman.m_blockfile_info[file].nSize == 0) continue;
+                        if (!m_blockman.FlushBlockFile(file, /*fFinalize=*/false, /*finalize_undo=*/false)) {
+                            return FatalError(m_chainman.GetNotifications(), state, _("Unable to persist hybrid block and undo data."));
+                        }
+                    }
+                } else if (!m_blockman.FlushChainstateBlockFile(m_chain.Height())) {
                     LogWarning("%s: Failed to flush block file.\n", __func__);
                 }
             }
@@ -3604,6 +3633,7 @@ bool Chainstate::ActivateBestChain(BlockValidationState& state, std::shared_ptr<
     // during large connects - and to allow for e.g. the callback queue to drain
     // we use m_chainstate_mutex to enforce mutual exclusion so that only one caller may execute this function at a time
     LOCK(m_chainstate_mutex);
+    if (m_chainman.m_interrupt) return state.Error("shutdown requested");
 
     // Belt-and-suspenders check that we aren't attempting to advance the
     // chainstate past the target block.
@@ -4097,10 +4127,12 @@ void ChainstateManager::ReceivedBlockTransactions(const CBlock& block, CBlockInd
 
 static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& state, const Consensus::Params& consensusParams, bool fCheckPOW = true)
 {
+    if (consensusParams.founding_custody_only && block.GetHash()!=consensusParams.hashGenesisBlock)
+        return state.Error("custody-setup-genesis-only");
     // Structural stake-header check only. AcceptBlockHeader independently
     // refuses previously unknown stake headers; full-block prevalidation is required.
     if (xnuva::founding::DeclaresStake(block.nVersion)) {
-        const auto policy=xnuva::founding::OperationalRegtestPolicy(consensusParams);
+        const auto policy=xnuva::founding::FoundingHybridPolicy(consensusParams);
         const auto target=policy?DeriveTarget(block.nBits,policy->stake_limit):std::nullopt;
         return (target && target->GetCompact()==block.nBits) ||
             state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER,"founding-stake-admission-held");
@@ -4114,8 +4146,8 @@ static bool CheckBlockHeader(const CBlockHeader& block, BlockValidationState& st
     if (fCheckPOW) {
         if (block.GetHash() == consensusParams.hashGenesisBlock &&
             consensusParams.randomx_activation_height != -1) {
-            if (!xnuva::founding::VerifyRegtestGenesisProof(block) ||
-                !CheckProofOfWork(uint256{xnuva::founding::regtest::PROOF}, block.nBits, consensusParams)) {
+            const auto proof=xnuva::founding::VerifyFoundingGenesisProof(block,consensusParams);
+            if (!proof || !CheckProofOfWork(*proof, block.nBits, consensusParams)) {
                 return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-founding-genesis-proof");
             }
             return true;
@@ -4229,7 +4261,7 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
     // These are checks that are independent of context.
 
     if (xnuva::founding::DeclaresStake(block.nVersion)) {
-        if (!xnuva::founding::OperationalRegtestPolicy(consensusParams))
+        if (!xnuva::founding::FoundingHybridPolicy(consensusParams))
             return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"bad-stake-framing-signature");
         const auto signature=xnuva::founding::CheckStoredStakeSignatureStatus(block,consensusParams.hashGenesisBlock);
         using S=xnuva::founding::StakeSignatureStatus;
@@ -4407,11 +4439,23 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     const int nHeight = pindexPrev->nHeight + 1;
     const bool stake=xnuva::founding::DeclaresStake(block.nVersion);
     const Consensus::Params& consensusParams = chainman.GetConsensus();
-    if (stake && !xnuva::founding::OperationalRegtestPolicy(consensusParams))
+    if (stake && !xnuva::founding::FoundingHybridPolicy(consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER,"founding-stake-admission-held");
     // Only the full parent-view validator determines stake difficulty.
-    if (!stake && block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams))
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
+    // For founding work, use the same retarget arithmetic as the full
+    // issuance-bound validator, projected from already admitted headers.
+    if (!stake) {
+        const auto policy = xnuva::founding::FoundingHybridPolicy(consensusParams);
+        if (consensusParams.founding_issuance_limits) {
+            if (!policy) return state.Error("Uminta founding work policy unavailable");
+            const auto expected = xnuva::founding::NextHeaderWorkBits(*policy, *pindexPrev);
+            if (!expected) return state.Error("Uminta founding work header history unavailable");
+            if (block.nBits != *expected)
+                return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect founding work target");
+        } else if (block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams)) {
+            return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
+        }
+    }
 
     // Contextual proof verification uses the selected algorithm and verified parent.
     // Independent RandomX-only founding policy and all remaining consumers
@@ -4554,6 +4598,8 @@ static bool ContextualCheckBlock(const CBlock& block, BlockValidationState& stat
 bool ChainstateManager::AcceptBlockHeader(const CBlockHeader& block, BlockValidationState& state, CBlockIndex** ppindex, bool min_pow_checked)
 {
     AssertLockHeld(cs_main);
+    if (GetConsensus().founding_custody_only && block.GetHash()!=GetConsensus().hashGenesisBlock)
+        return state.Error("custody-setup-genesis-only");
 
     // Check for duplicate
     uint256 hash = block.GetHash();
@@ -4667,46 +4713,257 @@ void ChainstateManager::ReportHeadersPresync(int64_t height, int64_t timestamp)
     }
 }
 
+// Deep-fork preparation uses one separate checkpointed native coin database.
+// No active chainstate, wallet, mempool or notification is changed. A slice
+// may defer before reaching its target; a subsequent request can resume.
+// This is an operational resource limit, not a consensus rejection.
+// Public peer activation remains held until scheduling/quotas are qualified.
+static std::unique_ptr<CCoinsViewDB> AdvanceFoundingScratch(
+    ChainstateManager& manager, CBlockIndex& target,
+    const xnuva::founding::HybridPolicy& policy, std::stop_token stop)
+    EXCLUSIVE_LOCKS_REQUIRED(cs_main)
+{
+    AssertLockHeld(cs_main);
+    const auto& params=manager.GetConsensus();
+    if (!params.founding_adaptive || manager.m_interrupt || stop.stop_requested()) return {};
+    const auto& limits=*params.founding_adaptive;
+    const uint64_t cache_limit=limits.max_branch_cache_bytes;
+    const uint64_t disk_limit=limits.max_branch_scratch_bytes;
+    if (!cache_limit || cache_limit>std::numeric_limits<size_t>::max() ||
+        disk_limit/4<cache_limit || limits.max_branch_steps<=0) return {};
+    // One global scratch service, independent of peer count or reconnects.
+    // A progressing target retains its lease; stalled targets eventually
+    // yield. These provisional local service intervals are not finality.
+    const auto now=std::chrono::steady_clock::now();
+    if (now<manager.m_founding_scratch_next_slice) return {};
+    const auto target_id=target.GetBlockHash();
+    if (now>=manager.m_founding_scratch_waiting_until)
+        manager.m_founding_scratch_waiting_target.SetNull();
+    if (!manager.m_founding_scratch_target.IsNull() &&
+        manager.m_founding_scratch_target!=target_id &&
+        now<manager.m_founding_scratch_lease_until) {
+        // One authenticated waiting parent only, never an unbounded peer queue.
+        if (manager.m_founding_scratch_waiting_target.IsNull()) {
+            manager.m_founding_scratch_waiting_target=target_id;
+            manager.m_founding_scratch_waiting_until=manager.m_founding_scratch_lease_until+std::chrono::minutes{1};
+        }
+        return {};
+    }
+    if (!manager.m_founding_scratch_waiting_target.IsNull() &&
+        (manager.m_founding_scratch_target.IsNull() || now>=manager.m_founding_scratch_lease_until)) {
+        if (manager.m_founding_scratch_waiting_target!=target_id) return {};
+        manager.m_founding_scratch_waiting_target.SetNull();
+    }
+    if (manager.m_founding_scratch_target!=target_id ||
+        now>=manager.m_founding_scratch_lease_until) {
+        manager.m_founding_scratch_target=target_id;
+        manager.m_founding_scratch_lease_until=now+std::chrono::minutes{5};
+    }
+    // Reserve the rate slot even for an unsuccessful disk or proof attempt.
+    // Start the next slice only after this one ends, including on exception.
+    struct SliceCooldown {
+        ChainstateManager& manager;
+        ~SliceCooldown() EXCLUSIVE_LOCKS_REQUIRED(cs_main) {
+            manager.m_founding_scratch_next_slice=std::chrono::steady_clock::now()+std::chrono::seconds{2};
+        }
+    } cooldown{manager};
+    try {
+        const fs::path root=manager.m_options.datadir/"uminta-branch-validation-v1";
+        if (fs::is_symlink(fs::symlink_status(root))) return {};
+        fs::create_directories(root);
+        const fs::path path=root/fs::u8path(params.hashGenesisBlock.GetHex());
+        if (fs::is_symlink(fs::symlink_status(path))) return {};
+        fs::create_directories(path);
+        // Include all files, not just the estimated UTXO key range. Reserve
+        // headroom for a write/compaction; LevelDB sizes can change during I/O.
+        const auto space_available=[&]() {
+            uint64_t used=0;
+            for (const auto& entry:fs::recursive_directory_iterator(path)) {
+                const auto status=entry.symlink_status();
+                if (fs::is_symlink(status)) return false;
+                if (fs::is_directory(status)) continue;
+                if (!fs::is_regular_file(status)) return false;
+                const auto bytes=entry.file_size();
+                if (bytes>disk_limit-used) return false;
+                used+=bytes;
+            }
+            return disk_limit-used>=2*cache_limit && CheckDiskSpace(path,2*cache_limit);
+        };
+        if (!space_available()) return {};
+        // A single bounded block checkpoint is one synchronous LevelDB
+        // batch, with no partially published best pointer. Never wipe an
+        // existing scratch DB automatically, or use simulated crash options.
+        auto db=std::make_unique<CCoinsViewDB>(
+            DBParams{.path=path,.cache_bytes=static_cast<size_t>(cache_limit/4),
+                .memory_only=false,.wipe_data=false,.obfuscate=true},
+            CoinsViewOptions{.batch_write_bytes=std::numeric_limits<size_t>::max(),
+                .simulate_crash_ratio=0});
+        if (db->NeedsUpgrade() || !db->GetHeadBlocks().empty()) return {};
+        auto& native=manager.ActiveChainstate().CoinsTip();
+        const auto matches=[&](const CBlockIndex& index) {
+            const auto saved=db->GetIssuanceAt(index.GetBlockHash());
+            const auto authoritative=native.GetIssuanceAt(index.GetBlockHash());
+            return saved && authoritative && *saved==*authoritative &&
+                saved->WellFormed() && saved->hybrid.Tracked() &&
+                saved->height==index.nHeight && saved->block==index.GetBlockHash();
+        };
+        auto tip=db->GetBestBlock();
+        if (tip.IsNull()) {
+            // Genesis has no spendable coins. Start only from an empty DB
+            // and the exact already authenticated native genesis record.
+            if (db->Cursor()->Valid()) return {};
+            const auto& genesis=manager.GetParams().GenesisBlock();
+            const auto record=native.GetIssuanceAt(params.hashGenesisBlock);
+            if (!xnuva::founding::VerifyFoundingGenesisProof(genesis,params) ||
+                !record || !record->WellFormed() || record->height!=0 ||
+                record->block!=params.hashGenesisBlock ||
+                !record->hybrid.Is(xnuva::founding::HybridProof::Genesis)) return {};
+            CCoinsViewCache first(db.get());
+            if (!first.StageIssuance(*record)) return {};
+            first.SetBestBlock(params.hashGenesisBlock);
+            first.Flush();
+            tip=db->GetBestBlock();
+        }
+        auto* cursor=manager.m_blockman.LookupBlockIndex(tip);
+        if (!cursor || !matches(*cursor) ||
+            (cursor->nHeight>0 && !cursor->IsValid(BLOCK_VALID_SCRIPTS))) return {};
+        const auto* root_index=cursor->GetAncestor(0);
+        if (!root_index || root_index->GetBlockHash()!=params.hashGenesisBlock) return {};
+        const auto* fork=LastCommonAncestor(cursor,&target);
+        if (!fork) return {};
+        for (int step=0;step<limits.max_branch_steps && cursor!=&target;++step) {
+            if (manager.m_interrupt || stop.stop_requested() || !space_available()) return {};
+            CCoinsViewCache view(db.get());
+            if (cursor!=fork && cursor->nHeight>fork->nHeight &&
+                (cursor->nHeight>target.nHeight || cursor!=target.GetAncestor(cursor->nHeight))) {
+                CBlock block;
+                CBlockUndo undo;
+                if (!cursor->pprev || !matches(*cursor->pprev) ||
+                    !manager.m_blockman.ReadBlock(block,*cursor) ||
+                    !manager.m_blockman.ReadBlockUndo(undo,*cursor) ||
+                    !xnuva::founding::DisconnectHybridCoins(policy,params,*cursor->pprev,view,
+                        block,undo,xnuva::founding::StoredStakeSignature(block))) return {};
+                cursor=cursor->pprev;
+            } else {
+                auto* next=target.GetAncestor(cursor->nHeight+1);
+                if (!next || next->pprev!=cursor || !next->IsValid(BLOCK_VALID_SCRIPTS)) return {};
+                const auto authoritative=native.GetIssuanceAt(next->GetBlockHash());
+                CBlock block;
+                CBlockUndo stored;
+                BlockValidationState state;
+                if (!authoritative || !authoritative->WellFormed() ||
+                    !manager.m_blockman.ReadBlock(block,*next) ||
+                    !manager.m_blockman.ReadBlockUndo(stored,*next) ||
+                    !CheckBlock(block,state,params) ||
+                    !ContextualCheckBlockHeader(block,state,manager.m_blockman,manager,cursor) ||
+                    !ContextualCheckBlock(block,state,manager,cursor)) return {};
+                const auto undo=xnuva::founding::ConnectHybridCoins(policy,params,*cursor,view,block,
+                    xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(*next,manager));
+                if (!undo || (HashWriter{} << *undo).GetHash()!=(HashWriter{} << stored).GetHash() ||
+                    view.GetIssuanceAt(next->GetBlockHash())!=authoritative) return {};
+                cursor=next;
+            }
+            if (view.GetBestBlock()!=cursor->GetBlockHash() ||
+                view.DynamicMemoryUsage()>cache_limit || !space_available()) return {};
+            view.Flush();
+            if (db->GetBestBlock()!=cursor->GetBlockHash() ||
+                !db->GetHeadBlocks().empty() || !matches(*cursor)) return {};
+            // Only durable progress renews an existing lease.
+            if (manager.m_founding_scratch_waiting_target.IsNull())
+                manager.m_founding_scratch_lease_until=std::chrono::steady_clock::now()+std::chrono::minutes{5};
+        }
+        if (cursor!=&target || !space_available()) return {}; // durable progress, retry
+        manager.m_founding_scratch_target.SetNull();
+        manager.m_founding_scratch_lease_until={};
+        return db;
+    } catch (const std::exception& e) {
+        LogError("Uminta branch scratch deferred: %s",e.what());
+        return {};
+    }
+}
+
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
-bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked)
+bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked, std::stop_token local_stake_stop, const std::function<bool()>& local_admission)
 {
     const CBlock& block = *pblock;
 
     if (fNewBlock) *fNewBlock = false;
     AssertLockHeld(cs_main);
+    if (local_admission && !local_admission()) return state.Error("local-producer-admission-revoked");
 
+    // A cancellable local stake must extend the current active tip, must be
+    // new, and cannot use the peer/import side-branch admission path.
+    if (local_stake_stop.stop_possible()) {
+        const auto* tip = ActiveChain().Tip();
+        if (local_stake_stop.stop_requested() || m_interrupt || !tip ||
+            !xnuva::founding::DeclaresStake(block.nVersion) || dbp ||
+            block.hashPrevBlock != tip->GetBlockHash() || m_blockman.LookupBlockIndex(block.GetHash()))
+            return state.Error("local-stake-cancelled-or-stale");
+    }
     CBlockIndex *pindexDummy = nullptr;
     CBlockIndex *&pindex = ppindex ? *ppindex : pindexDummy;
 
     bool accepted_header=false;
-    std::optional<CBlockUndo> verified_stake_undo;
+    std::optional<CBlockUndo> verified_branch_undo;
     std::vector<xnuva::founding::IssuanceRecord> verified_branch_records;
-    if (xnuva::founding::DeclaresStake(block.nVersion) && !m_blockman.LookupBlockIndex(block.GetHash())) {
-        const auto policy=xnuva::founding::OperationalRegtestPolicy(GetConsensus());
+    const bool stake=xnuva::founding::DeclaresStake(block.nVersion);
+    const auto* known=m_blockman.LookupBlockIndex(block.GetHash());
+    // In the adaptive profile authenticate work blocks as well as stakes
+    // before publishing their branch record. A losing work parent otherwise
+    // stalls the sequential full-block protocol. Preserve isolated work admission.
+    const bool adaptive_full_block=GetConsensus().founding_adaptive &&
+        block.GetHash()!=GetConsensus().hashGenesisBlock &&
+        (!known || !(known->nStatus & BLOCK_HAVE_DATA));
+    if ((stake && !known) || adaptive_full_block) {
+        if (known && (known->nStatus & BLOCK_FAILED_VALID))
+            return state.Invalid(BlockValidationResult::BLOCK_CACHED_INVALID,"duplicate-invalid");
+        if (!stake && !min_pow_checked)
+            return state.Invalid(BlockValidationResult::BLOCK_HEADER_LOW_WORK,"too-little-chainwork");
+        const auto policy=xnuva::founding::FoundingHybridPolicy(GetConsensus());
         auto* parent=m_blockman.LookupBlockIndex(block.hashPrevBlock);
         auto* active=ActiveChain().Tip();
-        if (!policy || !parent || !active || dbp ||
-            !parent->IsValid(BLOCK_VALID_SCRIPTS))
-            return state.Invalid(BlockValidationResult::BLOCK_INVALID_PREV,"stake-parent-not-authenticated");
-        // Isolated candidate only. Limit synchronous branch reconstruction
-        // under cs_main; these are resource bounds, NOT production finality.
-        constexpr int MAX_BRANCH_STEPS=8;
-        constexpr size_t MAX_BRANCH_CACHE=32*1024*1024;
+        // Disk-import positions identify existing storage, not a proof bypass.
+        // Require the same authenticated parent and full proof for reindex.
+        if (!policy || !parent || !active)
+            return state.Error("founding-parent-or-policy-unavailable");
+        const bool genesis_parent=parent->nHeight==0 &&
+            parent->GetBlockHash()==GetConsensus().hashGenesisBlock &&
+            parent->IsValid(BLOCK_VALID_TRANSACTIONS);
+        if (!parent->IsValid(BLOCK_VALID_SCRIPTS) && !genesis_parent)
+            return state.Error("founding-parent-not-authenticated");
+        auto& active_view=ActiveChainstate().CoinsTip();
+        const auto parent_record=active_view.GetIssuanceAt(parent->GetBlockHash());
+        if (!parent_record || !parent_record->WellFormed() ||
+            !parent_record->hybrid.Tracked() ||
+            parent_record->height!=parent->nHeight ||
+            parent_record->block!=parent->GetBlockHash())
+            return state.Error("founding-parent-record-unavailable");
+        // Explicit adaptive operational bounds; do not silently reuse the
+        // isolated fixture limits. Exceeding them defers, never invalidates.
+        // A deeper-branch synchronization strategy is still a release blocker.
+        const auto& adaptive=GetConsensus().founding_adaptive;
+        const int MAX_BRANCH_STEPS=adaptive?adaptive->max_branch_steps:8;
+        const uint64_t MAX_BRANCH_CACHE=adaptive?adaptive->max_branch_cache_bytes:32*1024*1024;
         const auto* fork=LastCommonAncestor(active,parent);
-        if (!fork || active->nHeight-fork->nHeight>MAX_BRANCH_STEPS ||
-            parent->nHeight-fork->nHeight>MAX_BRANCH_STEPS)
-            return state.Error("stake-branch-reconstruction-bound");
+        if (!fork) return state.Error("founding-branch-common-ancestor-unavailable");
+        const bool deep=active->nHeight-fork->nHeight>MAX_BRANCH_STEPS ||
+            parent->nHeight-fork->nHeight>MAX_BRANCH_STEPS;
+        if (deep && !adaptive) return state.Error("stake-branch-reconstruction-bound");
         if (parent!=active && !fRequested)
             return state.Error("stake-side-branch-request-required");
         if (!CheckBlock(block,state,GetConsensus()) ||
             !ContextualCheckBlockHeader(block,state,m_blockman,*this,parent) ||
             !ContextualCheckBlock(block,state,*this,parent)) return false;
-        auto& active_view=ActiveChainstate().CoinsTip();
-        CCoinsViewCache precheck(&active_view);
+        std::unique_ptr<CCoinsViewDB> scratch;
+        if (deep) {
+            scratch=AdvanceFoundingScratch(*this,*parent,*policy,local_stake_stop);
+            if (!scratch) return state.Error("founding-deep-branch-slice-deferred");
+        }
+        CCoinsViewCache precheck(scratch?static_cast<CCoinsView*>(scratch.get()):static_cast<CCoinsView*>(&active_view));
         // Never change the active UTXOs, wallet, mempool, or tip during
         // branch authentication. Strict undo on the old branch is followed
         // by full validation (not blind replay) of stored side-branch blocks.
-        for (auto* cursor=active;cursor!=fork;cursor=cursor->pprev) {
+        for (auto* cursor=active;!deep && cursor!=fork;cursor=cursor->pprev) {
             CBlock previous;
             CBlockUndo undo;
             if (!cursor->pprev || !m_blockman.ReadBlock(previous,*cursor) ||
@@ -4719,7 +4976,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
                 return state.Error("stake-branch-cache-bound");
         }
         std::vector<CBlockIndex*> side;
-        for (auto* cursor=parent;cursor!=fork;cursor=cursor->pprev) side.push_back(cursor);
+        for (auto* cursor=parent;!deep && cursor!=fork;cursor=cursor->pprev) side.push_back(cursor);
         for (auto it=side.rbegin();it!=side.rend();++it) {
             auto* cursor=*it;
             CBlock previous;
@@ -4742,23 +4999,45 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         CBlockIndex candidate(block);
         candidate.pprev=parent;
         candidate.nHeight=parent->nHeight+1;
-        verified_stake_undo=xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
-            xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this));
-        // This adapter cannot yet distinguish every provider/local failure
-        // from a bad proof. Do not permanently invalidate or punish a peer.
-        if (!verified_stake_undo)
-            return state.Error("stake-full-proof-rejected-or-deferred");
+        using Failure=xnuva::founding::HybridProofFailure;
+        Failure failure=Failure::Unclassified;
+        verified_branch_undo=xnuva::founding::ConnectHybridCoins(*policy,GetConsensus(),*parent,precheck,block,
+            xnuva::founding::StoredStakeSignature(block),GetBlockScriptFlags(candidate,*this),false,&failure);
+        if (!verified_branch_undo) {
+            // Before index publication. Witness/header authorization may be
+            // corrected for an identical block ID; never poison that ID.
+            if (failure==Failure::InvalidAuthorization)
+                return state.Invalid(BlockValidationResult::BLOCK_MUTATED,"founding-protected-authorization-rejected");
+            if (failure==Failure::InvalidWork)
+                return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,"founding-randomx-proof-rejected");
+            if (failure==Failure::LocalProvider)
+                return state.Error("founding-proof-provider-unavailable");
+            return state.Error("founding-full-proof-rejected-or-deferred");
+        }
         const auto record=precheck.GetIssuanceAt(block.GetHash());
         if (!record || precheck.DynamicMemoryUsage()>MAX_BRANCH_CACHE)
             return state.Error("stake-branch-record-or-cache-bound");
         verified_branch_records.push_back(*record);
-        // Refuse unrequested low-work stakes before inserting an index entry.
+        // Refuse unrequested low-work branches before inserting an index entry.
         if (!fRequested && (parent->nChainWork<MinimumChainWork() ||
             parent->nChainWork<active->nChainWork))
             return state.Error("stake-insufficient-requested-work");
-        pindex=m_blockman.AddToBlockIndex(block,m_best_header);
-        accepted_header=true;
+        // Last cancellation boundary after full proof/branch precheck and
+        // before any stake index entry or block data is published. Once
+        // admitted, complete the atomic validation path; do not invalidate
+        // a valid block merely because a local operator stopped staking.
+        if (m_interrupt || local_stake_stop.stop_requested() || (local_admission && !local_admission()))
+            return state.Error("local-producer-cancelled-before-admission");
+        // New stakes cannot use header-only admission. Work still uses
+        // normal header admission, including duplicate and anti-DoS checks.
+        if (stake && !known) {
+            pindex=m_blockman.AddToBlockIndex(block,m_best_header);
+            accepted_header=true;
+        } else {
+            accepted_header=AcceptBlockHeader(block,state,&pindex,min_pow_checked);
+        }
     } else {
+        if (local_admission && !local_admission()) return state.Error("local-producer-cancelled-before-admission");
         accepted_header=AcceptBlockHeader(block,state,&pindex,min_pow_checked);
     }
     CheckBlockIndex();
@@ -4813,7 +5092,7 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
 
     // Header is valid/has work, merkle tree and segwit merkle tree are good...RELAY NOW
     // (but if it does not build on our best tip, let the SendMessages loop relay it)
-    if (!xnuva::founding::DeclaresStake(block.nVersion) && !IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
+    if (!GetConsensus().founding_adaptive && !xnuva::founding::DeclaresStake(block.nVersion) && !IsInitialBlockDownload() && ActiveTip() == pindex->pprev && m_options.signals) {
         m_options.signals->NewPoWValidBlock(pindex, pblock);
     }
 
@@ -4832,15 +5111,15 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
             }
         }
         ReceivedBlockTransactions(block, pindex, blockPos);
-        if (verified_stake_undo) {
-            // Even a losing authenticated stake needs its own durable undo
+        if (verified_branch_undo) {
+            // Even a losing authenticated branch needs its own durable undo
             // and script-valid status before the normal index flush. Publish
             // only immutable branch records, never the disposable UTXO view.
-            if (!m_blockman.WriteBlockUndo(*verified_stake_undo,state,*pindex))
-                return FatalError(GetNotifications(),state,_("Unable to persist authenticated stake undo."));
+            if (!m_blockman.WriteBlockUndo(*verified_branch_undo,state,*pindex))
+                return FatalError(GetNotifications(),state,_("Unable to persist authenticated branch undo."));
             for (const auto& record:verified_branch_records) {
                 if (!ActiveChainstate().CoinsTip().StageIssuance(record))
-                    return FatalError(GetNotifications(),state,_("Conflicting authenticated stake branch record."));
+                    return FatalError(GetNotifications(),state,_("Conflicting authenticated branch record."));
             }
             pindex->RaiseValidity(BLOCK_VALID_SCRIPTS);
             m_blockman.m_dirty_blockindex.insert(pindex);
@@ -4856,14 +5135,14 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
     // the block files may be pruned, so we can just call this on one
     // chainstate (particularly if we haven't implemented pruning with
     // background validation yet).
-    ActiveChainstate().FlushStateToDisk(state, FlushStateMode::NONE);
+    if (!ActiveChainstate().FlushStateToDisk(state, FlushStateMode::NONE)) return false;
 
     CheckBlockIndex();
 
     return true;
 }
 
-bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block)
+bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& block, bool force_processing, bool min_pow_checked, bool* new_block, std::stop_token local_stake_stop, const std::function<bool()>& local_admission)
 {
     AssertLockNotHeld(cs_main);
 
@@ -4875,6 +5154,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         // CheckBlock() does not support multi-threaded block validation because CBlock::fChecked can cause data race.
         // Therefore, the following critical section must include the CheckBlock() call as well.
         LOCK(cs_main);
+        if (m_interrupt || local_stake_stop.stop_requested() || (local_admission && !local_admission())) return false;
 
         // Skipping AcceptBlock() for CheckBlock() failures means that we will never mark a block as invalid if
         // CheckBlock() fails.  This is protective against consensus failure if there are any unknown forms of block
@@ -4884,7 +5164,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         bool ret = CheckBlock(*block, state, GetConsensus());
         if (ret) {
             // Store to disk
-            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked);
+            ret = AcceptBlock(block, state, &pindex, force_processing, nullptr, new_block, min_pow_checked, local_stake_stop, local_admission);
         }
         if (!ret) {
             if (m_options.signals) {
@@ -4895,6 +5175,7 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         }
     }
 
+    if (m_interrupt) return false;
     NotifyHeaderTip();
 
     BlockValidationState state; // Only used to report errors, not invalidity - ignore it
@@ -4909,6 +5190,20 @@ bool ChainstateManager::ProcessNewBlock(const std::shared_ptr<const CBlock>& blo
         LogError("%s: [background] ActivateBestChain failed (%s)\n", __func__, bg_state.ToString());
         return false;
      }
+
+    // Native hybrid ProcessNewBlock success is a durable checkpoint, not
+    // merely an in-memory tip. Activation queues BlockConnected before the
+    // ChainStateFlushed locator notification. Include authenticated losing
+    // branch records even when activation did not change the active tip.
+    // Do not force a checkpoint for every historical import record here:
+    // the importer has its own activation path and qualification boundary.
+    if (GetConsensus().founding_issuance_limits.has_value()) {
+        LOCK(cs_main);
+        if (!ActiveChainstate().FlushStateToDisk(state, FlushStateMode::FORCE_SYNC)) {
+            LogError("%s: hybrid acceptance checkpoint failed (%s)", __func__, state.ToString());
+            return false;
+        }
+    }
 
     return true;
 }
@@ -5027,7 +5322,9 @@ bool Chainstate::LoadChainTip()
     if (!pindex) {
         return false;
     }
-    if (xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus())) {
+    const auto hybrid_policy=xnuva::founding::FoundingHybridPolicy(m_chainman.GetConsensus());
+    if (m_chainman.GetConsensus().founding_issuance_limits && !hybrid_policy) return false;
+    if (hybrid_policy) {
         // Validate immutable active-branch accounting and proof history on
         // reopen. The disk index has already verified work and stake framing.
         // This is continuity validation, not a fresh UTXO replay of history.
@@ -5255,7 +5552,9 @@ bool Chainstate::RollforwardBlock(const CBlockIndex* pindex, CCoinsViewCache& in
         LogError("Uminta: missing or inconsistent undo during transfer recovery");
         return false;
     }
-    if (const auto policy=xnuva::founding::OperationalRegtestPolicy(m_chainman.GetConsensus()); policy && pindex->nHeight>0) {
+    const auto hybrid_policy=xnuva::founding::FoundingHybridPolicy(m_chainman.GetConsensus());
+    if (m_chainman.GetConsensus().founding_issuance_limits && !hybrid_policy) return false;
+    if (const auto& policy=hybrid_policy; policy && pindex->nHeight>0) {
         if (!pindex->pprev) return false;
         return xnuva::founding::ReplayHybridCoins(*policy,m_chainman.GetConsensus(),*pindex->pprev,inputs,block,undo,xnuva::founding::StoredStakeSignature(block));
     }
@@ -5491,6 +5790,18 @@ void ChainstateManager::LoadExternalBlockFile(
     const auto start{SteadyClock::now()};
     const CChainParams& params{GetParams()};
 
+    // Operational hybrid admission needs a fully connected parent UTXO
+    // view. Unlike the ordinary PoW import path, activate as we import.
+    const bool hybrid_import = xnuva::founding::FoundingHybridPolicy(GetConsensus()).has_value();
+    const auto activate_imported = [this, hybrid_import]() {
+        if (!hybrid_import) return true;
+        if (auto result{ActivateBestChains()}; !result) {
+            if (!m_interrupt) GetNotifications().fatalError(util::ErrorString(result));
+            return false;
+        }
+        return true;
+    };
+
     int nLoaded = 0;
     try {
         BufferedFile blkdat{file_in, 2 * MAX_BLOCK_SERIALIZED_SIZE, MAX_BLOCK_SERIALIZED_SIZE + 8};
@@ -5537,6 +5848,7 @@ void ChainstateManager::LoadExternalBlockFile(
                 blkdat.SkipTo(nRewind);
 
                 std::shared_ptr<CBlock> pblock{}; // needs to remain available after the cs_main lock is released to avoid duplicate reads from disk
+                bool admitted{false};
 
                 {
                     LOCK(cs_main);
@@ -5560,16 +5872,30 @@ void ChainstateManager::LoadExternalBlockFile(
                         nRewind = blkdat.GetPos();
 
                         BlockValidationState state;
-                        if (AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, true)) {
+                        admitted = AcceptBlock(pblock, state, nullptr, true, dbp, nullptr, true);
+                        if (admitted) {
                             nLoaded++;
+                        } else if (hybrid_import) {
+                            LogError("Hybrid import rejected block %s at file offset %u: %s",
+                                     hash.ToString(), nBlockPos, state.ToString());
                         }
                         if (state.IsError()) {
+                            if (hybrid_import && !m_interrupt) {
+                                GetNotifications().fatalError(Untranslated(strprintf("Hybrid block import stopped: %s", state.ToString())));
+                                return;
+                            }
                             break;
                         }
                     } else if (hash != params.GetConsensus().hashGenesisBlock && pindex->nHeight % 1000 == 0) {
                         LogDebug(BCLog::REINDEX, "Block Import: already had block %s at height %d\n", hash.ToString(), pindex->nHeight);
                     }
                 }
+
+                // Activation must occur outside cs_main. An imported stake is
+                // authenticated by AcceptBlock before its index entry exists.
+                // Connect each accepted hybrid block so the next block sees
+                // the correct parent UTXOs and issuance/proof history.
+                if (hybrid_import && (admitted || !pblock) && !activate_imported()) return;
 
                 // Activate the genesis block so normal node progress can continue
                 // During first -reindex, this will only connect Genesis since
@@ -5613,14 +5939,45 @@ void ChainstateManager::LoadExternalBlockFile(
                     while (range.first != range.second) {
                         std::multimap<uint256, FlatFilePos>::iterator it = range.first;
                         std::shared_ptr<CBlock> pblockrecursive = std::make_shared<CBlock>();
-                        if (m_blockman.ReadBlock(*pblockrecursive, it->second, {})) {
-                            const auto& block_hash{pblockrecursive->GetHash()};
+                        bool read_ok{false};
+                        if (hybrid_import) {
+                            // The normal historical reader requires an existing
+                            // stake index entry. A deferred import has none.
+                            // Decode untrusted bytes here; AcceptBlock below
+                            // remains the full authentication boundary.
+                            const auto raw = m_blockman.ReadRawBlock(it->second);
+                            if (raw && raw->size() <= MAX_BLOCK_SERIALIZED_SIZE) {
+                                try {
+                                    SpanReader reader{*raw};
+                                    reader >> TX_WITH_WITNESS(*pblockrecursive);
+                                    read_ok = reader.empty() && pblockrecursive->hashPrevBlock == head;
+                                } catch (const std::exception& e) {
+                                    LogError("Hybrid deferred import decode failed: %s", e.what());
+                                }
+                            }
+                            if (!read_ok) LogError("Hybrid deferred import unreadable at %s", it->second.ToString());
+                        } else {
+                            read_ok = m_blockman.ReadBlock(*pblockrecursive, it->second, {});
+                        }
+                        if (read_ok) {
+                            const auto block_hash{pblockrecursive->GetHash()};
                             LogDebug(BCLog::REINDEX, "%s: Processing out of order child %s of %s", __func__, block_hash.ToString(), head.ToString());
-                            LOCK(cs_main);
-                            BlockValidationState dummy;
-                            if (AcceptBlock(pblockrecursive, dummy, nullptr, true, &it->second, nullptr, true)) {
+                            bool accepted{false};
+                            BlockValidationState state;
+                            {
+                                LOCK(cs_main);
+                                accepted = AcceptBlock(pblockrecursive, state, nullptr, true, &it->second, nullptr, true);
+                            }
+                            if (accepted) {
                                 nLoaded++;
                                 queue.push_back(block_hash);
+                                if (!activate_imported()) return;
+                            } else if (hybrid_import) {
+                                LogError("Hybrid deferred import rejected block %s: %s", block_hash.ToString(), state.ToString());
+                                if (state.IsError() && !m_interrupt) {
+                                    GetNotifications().fatalError(Untranslated(strprintf("Hybrid deferred block import stopped: %s", state.ToString())));
+                                    return;
+                                }
                             }
                         }
                         range.first++;

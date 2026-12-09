@@ -4,6 +4,7 @@
 #include <wallet/crypter.h>
 #include <wallet/walletdb.h>
 #include <kernel/regtest_genesis_vector.h>
+#include <chain_identity_security.h>
 #include <consensus/founding_producer.h>
 #include <consensus/merkle.h>
 #include <interfaces/chain.h>
@@ -34,7 +35,23 @@ tx::Digest Raw(const uint256& value)
 bool IsCandidateChain(const tx::Digest& chain)
 {
     const auto expected=uint256::FromHex(xnuva::founding::regtest::BLOCK_ID);
-    return expected && chain==Raw(*expected);
+    if (expected && chain==Raw(*expected)) return true;
+    // A production record must identify the independently pinned Uminta
+    // genesis, never a caller-selected or donor identity. Currently held.
+    // Structural recognition is not activation or signing permission.
+    return chain==Raw(uint256{xnuva::founding::mainnet_candidate::GENESIS_BLOCK_ID});
+}
+std::optional<xnuva::founding::HybridPolicy> NativeWalletPolicy(const ChainstateManager& manager)
+{
+    const auto& params=manager.GetConsensus();
+    const auto type=manager.GetParams().GetChainType();
+    if (type==ChainType::REGTEST) return xnuva::founding::OperationalRegtestPolicy(params);
+    if (type!=ChainType::MAIN || !params.founding_adaptive ||
+        !params.founding_shield || !params.founding_shield->Valid() ||
+        !IsCandidateChain(Raw(params.hashGenesisBlock))) return {};
+    // This prepares the internal native path only; mainnet construction and
+    // public wallet entry points remain held by their separate guards.
+    return xnuva::founding::FoundingHybridPolicy(params);
 }
 bool Shape(const Record& record)
 {
@@ -191,8 +208,8 @@ std::optional<CBlock> BuildStakeCandidate(ChainstateManager& manager,
         TRY_LOCK(owner.cs_wallet,wallet_lock);
         if (!wallet_lock) return {};
         const auto& params=manager.GetConsensus();
-        const auto policy=OperationalRegtestPolicy(params);
-        if(!policy || manager.GetParams().GetChainType()!=ChainType::REGTEST ||
+        const auto policy=NativeWalletPolicy(manager);
+        if(!policy ||
             !LocalEncryptedWallet(owner) || !owner.HaveChain() ||
             !owner.IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD) ||
             point.IsNull() || owner.IsLockedCoin(point)) return {};
@@ -718,8 +735,12 @@ std::optional<wallet_lab::SpendPreview> NativePreview(ChainstateManager& manager
     auto* tip=cs.m_chain.Tip();
     auto* pool=cs.GetMempool();
     if(!tip || !pool || tip->nHeight==std::numeric_limits<int>::max() ||
-        !CheckFinalTxAtTip(*tip,transaction) ||
-        transaction.vin.size()>2) return {};
+        !CheckFinalTxAtTip(*tip,transaction)) return {};
+    const auto& shield=manager.GetConsensus().founding_shield;
+    if (shield) {
+        if (!shield->Valid() || !tx::charge(0,transaction.vin.size(),
+            shield->protected_cost,shield->block_limit)) return {};
+    } else if (transaction.vin.size()>2) return {}; // existing isolated budget
     {
         LOCK(pool->cs);
         for(const auto& in:transaction.vin)
@@ -737,7 +758,7 @@ std::optional<Record> NativeRecord(ChainstateManager& manager,::wallet::CWallet&
 {
     AssertLockHeld(cs_main);
     AssertLockHeld(owner.cs_wallet);
-    if(!xnuva::founding::OperationalRegtestPolicy(manager.GetConsensus()) ||
+    if(!NativeWalletPolicy(manager) ||
         !LocalEncryptedWallet(owner) || !owner.HaveChain() ||
         !owner.IsWalletFlagSet(::wallet::WALLET_FLAG_UMINTA_PROTECTED_RECORD) ||
         owner.chain().getBlockHash(0)!=manager.GetConsensus().hashGenesisBlock) return {};
@@ -747,6 +768,48 @@ std::optional<Record> NativeRecord(ChainstateManager& manager,::wallet::CWallet&
         record.chain!=Raw(manager.GetConsensus().hashGenesisBlock)) return {};
     return record;
 }
+}
+std::optional<CMutableTransaction> BuildProtectedPayment(ChainstateManager& manager,
+    ::wallet::CWallet& owner,const std::vector<COutPoint>& points,
+    const CScript& destination,CAmount amount,CAmount fee) noexcept
+{
+    try {
+        LOCK(cs_main);
+        TRY_LOCK(owner.cs_wallet,wallet_lock);
+        if (!wallet_lock || points.empty() || points.size()>tx::MAX_RECORDS ||
+            destination.empty() || destination.IsUnspendable() ||
+            !MoneyRange(amount) || amount==0 || !MoneyRange(fee) ||
+            fee>MAX_MONEY-amount) return {};
+        const auto record=NativeRecord(manager,owner);
+        if (!record) return {};
+        const bool verified=owner.WithEncryptionKey([&](const ::wallet::CKeyingMaterial& master){
+            ::wallet::CKeyingMaterial wrap;
+            return Unwrap(*record,master,wrap).has_value();
+        });
+        if (!verified) return {};
+        const auto change=CScript()<<OP_2<<std::vector<unsigned char>(record->commitment.begin(),record->commitment.end());
+        auto& coins=manager.ActiveChainstate().CoinsTip();
+        CMutableTransaction payment;
+        CAmount total{0};
+        std::set<COutPoint> seen;
+        for (const auto& point:points) {
+            if (point.IsNull() || !seen.insert(point).second) return {};
+            const auto coin=coins.GetCoin(point);
+            if (!coin || coin->IsSpent() || coin->out.scriptPubKey!=change ||
+                !MoneyRange(coin->out.nValue) || coin->out.nValue>MAX_MONEY-total) return {};
+            total+=coin->out.nValue;
+            payment.vin.emplace_back(point);
+        }
+        if (total<amount+fee) return {};
+        payment.vout.emplace_back(amount,destination);
+        if (const auto surplus=total-amount-fee; surplus>0)
+            payment.vout.emplace_back(surplus,change);
+        // Reuse native ownership, maturity, sequence, budget and reservation
+        // checks. Never silently add a dust remainder to the requested fee.
+        const auto preview=NativePreview(manager,owner,CTransaction(payment),*record);
+        if (!preview || preview->fee!=fee) return {};
+        return payment;
+    } catch (...) { return {}; }
 }
 std::optional<wallet_lab::SpendPreview> PreviewSpend(ChainstateManager& manager,
     ::wallet::CWallet& owner,const CTransaction& transaction) noexcept
@@ -864,6 +927,8 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
         auto* pool=cs.GetMempool();
         if(!tip || !pool || owner.GetLastBlockHash()!=tip->GetBlockHash()) return {};
         std::vector<COutPoint> points,eligible;
+        std::vector<std::pair<COutPoint,CAmount>> spendable;
+        CAmount eligible_amount{0};
         size_t tracked{};
         LOCK(pool->cs);
         for(const auto& [id,wtx]:owner.mapWallet) {
@@ -875,11 +940,18 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
                 const auto coin=cs.CoinsTip().GetCoin(point);
                 if(coin && !coin->IsSpent() && coin->out.scriptPubKey==*script) {
                     points.push_back(point);
+                    if ((!coin->IsCoinBase() || int64_t{tip->nHeight}+1-coin->nHeight>=COINBASE_MATURITY) &&
+                        !owner.IsLockedCoin(point) && !pool->GetConflictTx(point) &&
+                        MoneyRange(coin->out.nValue) && coin->out.nValue>0)
+                        spendable.emplace_back(point,coin->out.nValue);
                     if(coin->ValidStakeEligibility() &&
                         coin->stake_eligible>=xnuva::founding::MINIMUM_STAKE_ATOMS &&
                         int64_t{tip->nHeight}+1-coin->nHeight>=xnuva::founding::STAKE_MATURITY_BLOCKS &&
-                        !owner.IsLockedCoin(point) && !pool->GetConflictTx(point))
+                        !owner.IsLockedCoin(point) && !pool->GetConflictTx(point)) {
+                        if (!MoneyRange(coin->stake_eligible) || coin->stake_eligible>MAX_MONEY-eligible_amount) return {};
+                        eligible_amount+=coin->stake_eligible;
                         eligible.push_back(point);
+                    }
                 } else if(const auto pending=pool->get(id);
                     pending && n<pending->vout.size() && pending->vout[n].scriptPubKey==*script &&
                     !pool->GetConflictTx(point)) points.push_back(point);
@@ -901,12 +973,19 @@ std::optional<TrackedInventory> InspectTracked(ChainstateManager& manager,::wall
         const auto balance=InspectOutputs(manager,owner,points);
         if(!balance || balance->tip!=tip->GetBlockHash()) return {};
         std::sort(eligible.begin(),eligible.end());
+        std::sort(spendable.begin(),spendable.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+        CAmount available{0};
+        for (const auto& entry:spendable) {
+            if (entry.second>MAX_MONEY-available) return {};
+            available+=entry.second;
+        }
+        if (available!=balance->available_verified) return {};
         std::pair<CScript,uint256> coverage;
         auto batch=owner.GetDatabase().MakeBatch();
         const auto* covered=batch->Read(std::string{"uminta-protected-coverage-v1"},coverage) &&
             coverage.first==*script ? manager.m_blockman.LookupBlockIndex(coverage.second):nullptr;
         return TrackedInventory{*balance,std::move(eligible),tracked,
-            covered && cs.m_chain.Contains(covered)};
+            covered && cs.m_chain.Contains(covered),eligible_amount,std::move(spendable)};
     } catch(...) {return {};}
 }
 }

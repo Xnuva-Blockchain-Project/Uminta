@@ -24,6 +24,8 @@
 #include <QDateTime>
 #include <QPainter>
 #include <QStatusTipEvent>
+#include <QTimer>
+#include <chrono>
 
 #include <algorithm>
 #include <map>
@@ -134,7 +136,7 @@ private:
 
 // Read-only status for the currently selected local node. No production-active
 // interpretation is supported by schema v1, even if a provider is present.
-static QString ShieldStatusText(const UniValue& status)
+QString ShieldStatusText(const UniValue& status)
 {
     const auto unknown = OverviewPage::tr("Quantum Shield: status unavailable. Protection is not verified.");
     try {
@@ -159,10 +161,19 @@ static QString ShieldStatusText(const UniValue& status)
             ((height == -1) != (tip == std::string(64, '0')))) return unknown;
         if (status["candidate_wallet_built"].isTrue() && !status["candidate_native_paths_built"].isTrue()) return unknown;
         if (status["provider_available"].isTrue() && !status["candidate_modules_built"].isTrue()) return unknown;
+        // Optional additive v1 field: older nodes remain compatible.
+        if (!status["operational_regtest_enforcement"].isNull() && !status["operational_regtest_enforcement"].isBool()) return unknown;
+        if (status["operational_regtest_enforcement"].isTrue()) {
+            if (chain!="regtest" || !status["candidate_native_paths_built"].isTrue() ||
+                !status["candidate_modules_built"].isTrue()) return unknown;
+            if (!status["provider_available"].isTrue()) return OverviewPage::tr("Quantum Shield: operational regtest configured; provider unavailable. Protection is not verified.");
+            return OverviewPage::tr("Quantum Shield: operational regtest configured; provider available. Production protection inactive.");
+        }
         if (status["fixture_enforcement_enabled"].isTrue()) {
             if (chain != "regtest" || !status["candidate_native_paths_built"].isTrue() ||
                 !status["candidate_modules_built"].isTrue()) return unknown;
-            return OverviewPage::tr("Quantum Shield: internal regtest fixture only. Production protection is inactive.");
+            if (!status["provider_available"].isTrue()) return OverviewPage::tr("Quantum Shield: regtest fixture configured; provider unavailable. Protection is not verified.");
+            return OverviewPage::tr("Quantum Shield: regtest enforcement configured; provider available. Production protection is inactive.");
         }
         return OverviewPage::tr("Quantum Shield: production protection inactive. Existing holdings are not automatically protected.");
     } catch (...) {
@@ -179,22 +190,19 @@ OverviewPage::OverviewPage(const PlatformStyle *platformStyle, QWidget *parent) 
     ui->setupUi(this);
     ui->labelQuantumShieldStatus->setTextFormat(Qt::PlainText);
     ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
-    // An explicit user-requested query avoids blocking the GUI on periodic
-    // RPC polling or competing with initial block download.
-    auto* shield_refresh = new QPushButton(tr("Refresh Quantum Shield status"), this);
-    shield_refresh->setObjectName("refreshQuantumShieldStatus");
-    ui->topLayout->insertWidget(2, shield_refresh);
-    connect(shield_refresh, &QPushButton::clicked, this, [this] {
-        ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
-        if (!clientModel) return;
-        try {
-            const auto status = clientModel->node().executeRpc("getquantumshieldinfo", UniValue(UniValue::VARR), "");
-            ui->labelQuantumShieldStatus->setText(ShieldStatusText(status));
-        } catch (...) {
-            // Missing RPC, warmup or transport error must never preserve a
-            // previously displayed status or imply that funds are protected.
-        }
+    m_shield_refresh = new QPushButton(tr("Refresh Quantum Shield status"), this);
+    m_shield_refresh->setObjectName("refreshQuantumShieldStatus");
+    ui->topLayout->insertWidget(2, m_shield_refresh);
+    ui->labelQuantumShieldStatus->hide();
+    m_shield_refresh->hide();
+    connect(m_shield_refresh, &QPushButton::clicked, this, [this] {
+        m_shield_age.invalidate(); refreshShieldStatus();
     });
+    m_shield_timer = new QTimer(this);
+    m_shield_timer->setObjectName("quantumShieldStatusTimer");
+    m_shield_timer->setInterval(250);
+    connect(m_shield_timer, &QTimer::timeout, this, &OverviewPage::refreshShieldStatus);
+    // Start only when both models are attached.
 
     // use a SingleColorIcon for the "out of sync warning" icon
     QIcon icon = m_platform_style->SingleColorIcon(QStringLiteral(":/icons/warning"));
@@ -224,6 +232,7 @@ void OverviewPage::handleTransactionClicked(const QModelIndex &index)
 void OverviewPage::setPrivacy(bool privacy)
 {
     m_privacy = privacy;
+    if (!clientModel || !walletModel) return;
     clientModel->getOptionsModel()->setOption(OptionsModel::OptionID::MaskValues, privacy);
     const auto& balances = walletModel->getCachedBalance();
     if (balances.balance != -1) {
@@ -240,11 +249,14 @@ void OverviewPage::setPrivacy(bool privacy)
 
 OverviewPage::~OverviewPage()
 {
+    m_shield_timer->stop();
+    if (m_shield_status.valid()) m_shield_status.wait();
     delete ui;
 }
 
 void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
 {
+    if (!walletModel || !walletModel->getOptionsModel()) return;
     BitcoinUnit unit = walletModel->getOptionsModel()->getDisplayUnit();
     ui->labelBalance->setText(BitcoinUnits::formatWithPrivacy(unit, balances.balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
     ui->labelUnconfirmed->setText(BitcoinUnits::formatWithPrivacy(unit, balances.unconfirmed_balance, BitcoinUnits::SeparatorStyle::ALWAYS, m_privacy));
@@ -258,8 +270,54 @@ void OverviewPage::setBalance(const interfaces::WalletBalances& balances)
     ui->labelImmatureText->setVisible(showImmature);
 }
 
+void OverviewPage::refreshShieldStatus()
+{
+    using namespace std::chrono_literals;
+    // The shutdown path detaches the client before deleting wallet models.
+    // Never touch the native wallet interface once either model is detached.
+    if (!clientModel || !walletModel) {
+        m_shield_timer->stop();
+        ui->labelQuantumShieldStatus->hide();
+        m_shield_refresh->hide();
+        m_shield_age.invalidate();
+        ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
+        return;
+    }
+    // Match Shield navigation: the native record marker is independent of
+    // display aliases and lock state. Ordinary wallets do not poll Shield.
+    const bool has_record=walletModel->wallet().hasProtectedRecord();
+    ui->labelQuantumShieldStatus->setVisible(has_record);
+    m_shield_refresh->setVisible(has_record);
+    if (m_shield_status.valid() && m_shield_status.wait_for(0s)==std::future_status::ready) {
+        try {
+            const auto result=m_shield_status.get();
+            if (has_record) ui->labelQuantumShieldStatus->setText(result);
+        } catch (...) { ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{})); }
+    }
+    if (!has_record) {
+        m_shield_age.invalidate();
+        ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
+        return;
+    }
+    if (!isVisible() || m_shield_status.valid() ||
+        (m_shield_age.isValid() && m_shield_age.elapsed()<10000)) return;
+    auto* node=&clientModel->node();
+    if (node->shutdownRequested()) return;
+    m_shield_age.start();
+    try {
+        m_shield_status=std::async(std::launch::async,[node] {
+            try { return ShieldStatusText(node->executeRpc("getquantumshieldinfo",UniValue(UniValue::VARR),"")); }
+            catch (...) { return ShieldStatusText(UniValue{}); }
+        });
+    } catch (...) { ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{})); }
+}
+
 void OverviewPage::setClientModel(ClientModel *model)
 {
+    // Quiesce before the controller can destroy wallet models.
+    m_shield_timer->stop();
+    if (m_shield_status.valid()) { m_shield_status.wait(); m_shield_status=std::future<QString>{}; }
+    m_shield_age.invalidate();
     this->clientModel = model;
     ui->labelQuantumShieldStatus->setText(ShieldStatusText(UniValue{}));
     if (model) {
@@ -270,11 +328,18 @@ void OverviewPage::setClientModel(ClientModel *model)
         connect(model->getOptionsModel(), &OptionsModel::fontForMoneyChanged, this, &OverviewPage::setMonospacedFont);
         setMonospacedFont(clientModel->getOptionsModel()->getFontForMoney());
     }
+    if (clientModel && walletModel) m_shield_timer->start();
+    refreshShieldStatus();
 }
 
 void OverviewPage::setWalletModel(WalletModel *model)
 {
+    m_shield_timer->stop();
+    if (m_shield_status.valid()) { m_shield_status.wait(); m_shield_status=std::future<QString>{}; }
     this->walletModel = model;
+    m_shield_age.invalidate();
+    if (clientModel && walletModel) m_shield_timer->start();
+    refreshShieldStatus();
     if(model && model->getOptionsModel())
     {
         // Set up transaction list
