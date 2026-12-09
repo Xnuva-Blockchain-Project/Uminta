@@ -23,8 +23,14 @@ if(ENABLE_WALLET)
   target_compile_definitions(xnuva_core_node PRIVATE XNUVA_QUANTUMSHIELD_WALLET_CANDIDATE=1)
   target_sources(xnuva_core_wallet PRIVATE wallet/profundus_records.cpp)
   target_compile_definitions(xnuva_core_wallet PRIVATE XNUVA_NATIVE_PROTECTED_CUSTODY=1)
-  # Native protected wallet producer consumes the same pinned PoS API as the node.
-  target_link_libraries(xnuva_core_wallet PRIVATE profundus_wallet_keys xnuva::pos)
+  # Native protected wallet code references concrete chainstate, mempool and
+  # founding producer functions in core_node, even when the offline wallet
+  # utility uses a null chain. Model the real static-archive dependencies:
+  # core_node also contains wallet/init.cpp when wallet support is enabled.
+  # Both targets are STATIC, so CMake repeats the strongly connected component
+  # on executable link lines. Keep the offline utility's entry point unchanged.
+  target_link_libraries(xnuva_core_wallet PRIVATE profundus_wallet_keys xnuva::pos xnuva_core_node)
+  target_link_libraries(xnuva_core_node PRIVATE xnuva_core_wallet)
 endif()
 
 if(BUILD_TESTS)
