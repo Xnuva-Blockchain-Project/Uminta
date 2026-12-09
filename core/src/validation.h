@@ -1109,6 +1109,9 @@ public:
         uint64_t group;
         uint64_t epoch;
         SteadyClock::time_point expires;
+        // This is the exact contributing connection's monotonic disconnect
+        // flag, not an unrelated current connection count or CNode pointer.
+        std::shared_ptr<const std::atomic_bool> disconnected;
     };
     // Process-local only. No disk representation or wall-clock expiry.
     uint64_t m_founding_recovery_epoch GUARDED_BY(::cs_main){0};

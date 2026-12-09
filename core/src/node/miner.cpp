@@ -132,14 +132,25 @@ static bool NativeRecoveryCorroborated(const ChainstateManager& chainman,
                                       const CBlockIndex& tip)
 {
     AssertLockHeld(cs_main);
-    const auto now=SteadyClock::now();
-    std::optional<uint64_t> first_group;
-    for (const auto& [id,obs]:chainman.m_founding_recovery_observations) {
-        if (obs.epoch!=chainman.m_founding_recovery_epoch || now>=obs.expires ||
-            obs.genesis!=chainman.GetConsensus().hashGenesisBlock ||
-            obs.height!=tip.nHeight || obs.parent!=tip.GetBlockHash()) continue;
-        if (!first_group) first_group=obs.group;
-        else if (*first_group!=obs.group) return true;
+    using Observation=ChainstateManager::FoundingRecoveryObservation;
+    const auto eligible=[&](const Observation& obs) {
+        return obs.epoch==chainman.m_founding_recovery_epoch &&
+            obs.genesis==chainman.GetConsensus().hashGenesisBlock &&
+            obs.height==tip.nHeight && obs.parent==tip.GetBlockHash() &&
+            SteadyClock::now()<obs.expires && obs.disconnected &&
+            !obs.disconnected->load();
+    };
+    const Observation* first=nullptr;
+    for (const auto& entry:chainman.m_founding_recovery_observations) {
+        const auto& obs=entry.second;
+        if (!eligible(obs)) continue;
+        if (!first || !eligible(*first)) first=&obs;
+        else if (first->group!=obs.group && eligible(obs) && eligible(*first)) {
+            // Disconnect flags never revert on the same connection. The
+            // second observation's final live read is a point at which both
+            // contributors were live; recheck the first across that read.
+            return true;
+        }
     }
     return false;
 }
@@ -188,11 +199,12 @@ bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_foundi
             (chainman.m_founding_recovery_probe_tip==tip->GetBlockHash() &&
              !chainman.m_founding_recovery_pending.empty() &&
              SteadyClock::now()<chainman.m_founding_recovery_probe_until);
-        // Last atomic read is the admission decision boundary for an update
-        // which has announced itself but is waiting for cs_main. All evidence
-        // and tip state above remain protected by cs_main. No old snapshot
-        // can authorize later work after this decision.
-        return !pending && NativeRecoveryCorroborated(chainman,*tip) &&
+        // Read the exact contributing connection flags at each admission
+        // check; a marked-for-disconnect peer cannot supply a quorum even
+        // before FinalizeNode erases its observation. Recheck the update
+        // interlock across the live quorum decision.
+        return !pending && chainman.m_founding_recovery_updates.load()==0 &&
+            NativeRecoveryCorroborated(chainman,*tip) &&
             chainman.m_founding_recovery_updates.load()==0;
     }
     // Preserve the separate anchored-chain policy; no new exception for it.

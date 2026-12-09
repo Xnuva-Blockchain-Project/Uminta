@@ -121,6 +121,10 @@ inline constexpr const char* TX{"tx"};
  * @since protocol version 31800.
  */
 inline constexpr const char* HEADERS{"headers"};
+/** Uminta native local-mining recovery challenge and one-use response.
+ * These are optional P2P messages, not consensus or block-admission messages. */
+inline constexpr const char* UMINTA_RECOVERY_REQUEST{"umtrecovreq"};
+inline constexpr const char* UMINTA_RECOVERY_RESPONSE{"umtrecovrsp"};
 /**
  * The block message transmits a single serialized block.
  */
@@ -280,6 +284,8 @@ inline const std::array ALL_NET_MESSAGE_TYPES{std::to_array<std::string>({
     NetMsgType::GETHEADERS,
     NetMsgType::TX,
     NetMsgType::HEADERS,
+    NetMsgType::UMINTA_RECOVERY_REQUEST,
+    NetMsgType::UMINTA_RECOVERY_RESPONSE,
     NetMsgType::BLOCK,
     NetMsgType::GETADDR,
     NetMsgType::MEMPOOL,

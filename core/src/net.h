@@ -739,8 +739,13 @@ public:
     /** fSuccessfullyConnected is set to true on receiving VERACK from the peer. */
     std::atomic_bool fSuccessfullyConnected{false};
     // Setting fDisconnect to true will cause the node to be disconnected the
-    // next time DisconnectNodes() runs
-    std::atomic_bool fDisconnect{false};
+    // next time DisconnectNodes() runs. Recovery evidence retains only this
+    // connection's atomic signal, never a CNode pointer or socket reference.
+private:
+    const std::shared_ptr<std::atomic_bool> m_disconnect_state{std::make_shared<std::atomic_bool>(false)};
+public:
+    std::atomic_bool& fDisconnect{*m_disconnect_state};
+    std::shared_ptr<const std::atomic_bool> GetDisconnectState() const { return m_disconnect_state; }
     CountingSemaphoreGrant<> grantOutbound;
     std::atomic<int> nRefCount{0};
 

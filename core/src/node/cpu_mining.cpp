@@ -210,13 +210,16 @@ public:
         // held across validation. Every invocation reads current native evidence.
         bool revoked=false;
         const auto admission_guard=[this,stop,mainnet,has_peer,recover,enabled,parent,&revoked] {
+            const auto still_running=[&] {
+                return !stop.stop_requested() && !chain.m_interrupt &&
+                    context.exit_status.load()==EXIT_SUCCESS &&
+                    !(context.shutdown_signal && *context.shutdown_signal) &&
+                    (!mainnet || (enabled && context.connman && context.connman->GetNetworkActive()));
+            };
             const auto* tip=chain.ActiveChain().Tip();
-            const bool allowed=!stop.stop_requested() && !chain.m_interrupt &&
-                context.exit_status.load()==EXIT_SUCCESS &&
-                !(context.shutdown_signal && *context.shutdown_signal) &&
-                tip && tip->GetBlockHash()==parent &&
-                (!mainnet || (enabled && context.connman && context.connman->GetNetworkActive() &&
-                 MainnetMiningReady(chain.ActiveChainstate(),has_peer,true,recover)));
+            const bool allowed=still_running() && tip && tip->GetBlockHash()==parent &&
+                (!mainnet || MainnetMiningReady(chain.ActiveChainstate(),has_peer,true,recover)) &&
+                still_running();
             if (!allowed) revoked=true;
             return allowed;
         };

@@ -423,9 +423,15 @@ struct Peer {
     SteadyClock::time_point m_founding_next_probe GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     SteadyClock::time_point m_founding_headers_deadline GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     SteadyClock::time_point m_founding_retry_after GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
-    // Explicit parent-bound getheaders probe, separate from ordinary discovery.
+    // A distinct, single-use recovery challenge on this connection. Ordinary
+    // HEADERS messages can discover history but cannot publish recovery votes.
+    uint256 m_founding_recovery_nonce GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
     uint256 m_founding_recovery_target GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    int32_t m_founding_recovery_height GUARDED_BY(NetEventsInterface::g_msgproc_mutex){-1};
     uint64_t m_founding_recovery_epoch GUARDED_BY(NetEventsInterface::g_msgproc_mutex){0};
+    SteadyClock::time_point m_founding_recovery_deadline GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    SteadyClock::time_point m_founding_recovery_next GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
+    SteadyClock::time_point m_founding_recovery_reply_after GUARDED_BY(NetEventsInterface::g_msgproc_mutex){};
 
 
     /** Protects m_headers_sync **/
@@ -1243,6 +1249,30 @@ struct FoundingRecoveryUpdate {
     FoundingRecoveryUpdate(const FoundingRecoveryUpdate&)=delete;
     FoundingRecoveryUpdate& operator=(const FoundingRecoveryUpdate&)=delete;
 };
+
+// Validate the exact local parent, not a claim about remote chain validity.
+// Age-only IBD is intentionally not a disqualifier for this read-only query.
+static bool FoundingRecoveryParentMatches(ChainstateManager& chainman,
+                                         const uint256& parent,int32_t height)
+{
+    AssertLockHeld(cs_main);
+    const auto* tip=chainman.ActiveChain().Tip();
+    if (!tip || height<=0 || tip->nHeight!=height || !tip->phashBlock ||
+        tip->GetBlockHash()!=parent || tip!=chainman.m_best_header ||
+        !tip->pprev || !tip->pprev->phashBlock ||
+        !tip->IsValid(BLOCK_VALID_SCRIPTS) || !(tip->nStatus & BLOCK_HAVE_DATA) ||
+        tip->nChainWork<chainman.MinimumChainWork() || chainman.m_blockman.LoadingBlocks() ||
+        &chainman.ActiveChainstate()!=&chainman.CurrentChainstate() ||
+        chainman.HistoricalChainstate()!=nullptr ||
+        !xnuva::security::FoundingPublicPeersEnabled(chainman.GetParams())) return false;
+    const auto* genesis=tip->GetAncestor(0);
+    if (!genesis || !genesis->phashBlock ||
+        genesis->GetBlockHash()!=chainman.GetConsensus().hashGenesisBlock) return false;
+    const auto record=chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(parent);
+    return record && record->WellFormed() && record->hybrid.Tracked() &&
+        record->height==height && record->block==parent &&
+        record->parent==tip->pprev->GetBlockHash();
+}
 
 /** Whether this peer can only serve limited recent blocks (e.g. because
  *  it prunes old blocks) */
@@ -3204,10 +3234,7 @@ bool PeerManagerImpl::MaybeSendGetHeaders(CNode& pfrom, const CBlockLocator& loc
     if (current_time - peer.m_last_getheaders_timestamp > HEADERS_RESPONSE_TIME) {
         MakeAndPushMessage(pfrom, NetMsgType::GETHEADERS, locator, uint256());
         peer.m_last_getheaders_timestamp = current_time;
-        if (adaptive) {
-            peer.m_founding_recovery_target.SetNull();
-            peer.m_founding_headers_deadline=steady_now+HEADERS_RESPONSE_TIME;
-        }
+        if (adaptive) peer.m_founding_headers_deadline=steady_now+HEADERS_RESPONSE_TIME;
         return true;
     }
     return false;
@@ -3357,46 +3384,15 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
             peer.m_founding_headers_deadline={};
         }
         peer.m_last_getheaders_timestamp={};
-        const auto recovery_target=peer.m_founding_recovery_target;
-        const auto recovery_epoch=peer.m_founding_recovery_epoch;
-        peer.m_founding_recovery_target.SetNull();
         if (!peer.m_founding_requested_hash.IsNull() &&
             SteadyClock::now()<peer.m_founding_request_deadline) return;
         peer.m_founding_requested_hash.SetNull();
         peer.m_founding_requested_parent.SetNull();
         LOCK(cs_main);
         const auto* recovery_tip=m_chainman.ActiveChain().Tip();
-        if (adaptive && !recovery_target.IsNull()) {
-            // A reply to the predecessor locator must positively contain
-            // exactly the requested active header, with no superior suffix.
-            // Empty replies, a different parent or a stale request epoch
-            // cannot renew an observation.
-            m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
-            if (nCount==1 && recovery_tip && recovery_tip->nHeight>0 &&
-                recovery_tip->phashBlock && recovery_tip->pprev &&
-                recovery_tip->IsValid(BLOCK_VALID_SCRIPTS) &&
-                (recovery_tip->nStatus & BLOCK_HAVE_DATA) &&
-                recovery_tip==m_chainman.m_best_header &&
-                recovery_tip->GetBlockHash()==recovery_target &&
-                headers.front().GetHash()==recovery_target &&
-                recovery_epoch==m_chainman.m_founding_recovery_epoch &&
-                pfrom.IsOutboundOrBlockRelayConn() && pfrom.fSuccessfullyConnected &&
-                !pfrom.fDisconnect && CanServeBlocks(peer) &&
-                xnuva::security::FoundingPublicPeersEnabled(m_chainparams)) {
-                const auto record=m_chainman.ActiveChainstate().CoinsTip().GetIssuanceAt(recovery_target);
-                if (record && record->WellFormed() && record->hybrid.Tracked() &&
-                    record->height==recovery_tip->nHeight && record->block==recovery_target &&
-                    record->parent==recovery_tip->pprev->GetBlockHash()) {
-                    m_chainman.m_founding_recovery_observations.insert_or_assign(pfrom.GetId(),
-                        ChainstateManager::FoundingRecoveryObservation{
-                            m_chainparams.GetConsensus().hashGenesisBlock,recovery_target,
-                            recovery_tip->nHeight,pfrom.nKeyedNetGroup,recovery_epoch,
-                            SteadyClock::now()+std::chrono::seconds{120}});
-                }
-            }
-        } else if (adaptive && nCount && recovery_tip &&
-                   headers.back().GetHash()!=recovery_tip->GetBlockHash()) {
-            // A conflicting discovery reply invalidates this peer's old vote.
+        if (adaptive && nCount && recovery_tip &&
+            headers.back().GetHash()!=recovery_tip->GetBlockHash()) {
+            // Ordinary discovery may revoke, never create, a recovery vote.
             m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
         }
         if (!nCount) return;
@@ -4971,6 +4967,84 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         return;
     }
 
+    if (msg_type == NetMsgType::UMINTA_RECOVERY_REQUEST) {
+        // Fixed-size, read-only query. At most one response per connection
+        // per 30 seconds; no new work queue, authority, or block request.
+        const auto now=SteadyClock::now();
+        if (!xnuva::security::FoundingPublicPeersEnabled(m_chainparams) ||
+            pfrom.fDisconnect || now<peer.m_founding_recovery_reply_after ||
+            vRecv.size()!=100) return;
+        peer.m_founding_recovery_reply_after=now+std::chrono::seconds{30};
+        uint256 nonce,genesis,parent;
+        int32_t height{-1};
+        vRecv >> nonce >> genesis >> parent >> height;
+        if (nonce.IsNull() || parent.IsNull() || height<=0 ||
+            genesis!=m_chainparams.GetConsensus().hashGenesisBlock) return;
+        std::optional<CBlockHeader> header;
+        {
+            LOCK(cs_main);
+            if (FoundingRecoveryParentMatches(m_chainman,parent,height)) {
+                const bool pending=m_chainman.m_founding_recovery_validating.load() ||
+                    (m_chainman.m_founding_recovery_probe_tip==parent &&
+                     !m_chainman.m_founding_recovery_pending.empty() &&
+                     SteadyClock::now()<m_chainman.m_founding_recovery_probe_until);
+                if (!pending) header=m_chainman.ActiveChain().Tip()->GetBlockHeader();
+            }
+        }
+        if (header) MakeAndPushMessage(pfrom,NetMsgType::UMINTA_RECOVERY_RESPONSE,
+            nonce,genesis,parent,height,uint8_t{1},*header);
+        else MakeAndPushMessage(pfrom,NetMsgType::UMINTA_RECOVERY_RESPONSE,
+            nonce,genesis,parent,height,uint8_t{0});
+        return;
+    }
+
+    if (msg_type == NetMsgType::UMINTA_RECOVERY_RESPONSE) {
+        if (!xnuva::security::FoundingPublicPeersEnabled(m_chainparams) ||
+            !pfrom.IsOutboundOrBlockRelayConn() || pfrom.fDisconnect ||
+            !CanServeBlocks(peer) || vRecv.size()<32) return;
+        uint256 nonce;
+        vRecv >> nonce;
+        // Reject stale, unsolicited and replayed responses without affecting
+        // a newer outstanding challenge or its still-valid observation.
+        if (nonce.IsNull() || nonce!=peer.m_founding_recovery_nonce) return;
+        FoundingRecoveryUpdate recovery_update{m_chainman.m_founding_recovery_updates,true};
+        const auto target=peer.m_founding_recovery_target;
+        const auto height_expected=peer.m_founding_recovery_height;
+        const auto epoch=peer.m_founding_recovery_epoch;
+        const auto deadline=peer.m_founding_recovery_deadline;
+        // Consume the one-use challenge before parsing the remaining payload.
+        peer.m_founding_recovery_nonce.SetNull();
+        peer.m_founding_recovery_target.SetNull();
+        peer.m_founding_recovery_deadline={};
+        LOCK(cs_main);
+        m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
+        if (SteadyClock::now()>=deadline || epoch!=m_chainman.m_founding_recovery_epoch ||
+            (vRecv.size()!=69 && vRecv.size()!=149)) return;
+        uint256 genesis,parent;
+        int32_t height{-1};
+        uint8_t positive{0};
+        vRecv >> genesis >> parent >> height >> positive;
+        if (genesis!=m_chainparams.GetConsensus().hashGenesisBlock ||
+            parent!=target || height!=height_expected) return;
+        if (positive!=1) {
+            // A negative response revokes this connection's prior vote.
+            // Allow ordinary bounded discovery to seek the peer's history.
+            peer.m_founding_next_probe=SteadyClock::now();
+            return;
+        }
+        if (vRecv.size()!=80) return;
+        CBlockHeader header;
+        vRecv >> header;
+        if (!vRecv.empty() || header.GetHash()!=parent || pfrom.fDisconnect ||
+            !pfrom.fSuccessfullyConnected ||
+            !FoundingRecoveryParentMatches(m_chainman,parent,height)) return;
+        m_chainman.m_founding_recovery_observations.insert_or_assign(pfrom.GetId(),
+            ChainstateManager::FoundingRecoveryObservation{genesis,parent,height,
+                pfrom.nKeyedNetGroup,epoch,SteadyClock::now()+std::chrono::seconds{120},
+                pfrom.GetDisconnectState()});
+        return;
+    }
+
     if (msg_type == NetMsgType::GETHEADERS) {
         CBlockLocator locator;
         uint256 hashStop;
@@ -5408,12 +5482,6 @@ void PeerManagerImpl::ProcessMessage(Peer& peer, CNode& pfrom, const std::string
         if (founding_adaptive && (SteadyClock::now()>=peer.m_founding_headers_deadline ||
             SteadyClock::now()<peer.m_founding_retry_after)) return;
         FoundingRecoveryUpdate recovery_update{m_chainman.m_founding_recovery_updates,founding_adaptive};
-        if (founding_adaptive && !peer.m_founding_recovery_target.IsNull()) {
-            // Even malformed or interrupted replies must not leave an old
-            // observation valid. A well-formed reply can republish it below.
-            LOCK(cs_main);
-            m_chainman.m_founding_recovery_observations.erase(pfrom.GetId());
-        }
         std::vector<CBlockHeader> headers;
 
         // Bypass the normal CBlock deserialization, as we don't want to risk deserializing 2000 full blocks.
@@ -6450,30 +6518,33 @@ bool PeerManagerImpl::SendMessages(CNode& node)
             }
         }
 
-        // Native recovery probes use the ordinary bounded headers channel.
-        // Start at the active predecessor so a caught-up peer must respond
-        // positively with the exact parent, not merely an empty page.
-        // Probe every eligible automatic outbound independently, including
-        // cold starts when the inherited single-peer IBD sync is not started.
-        if (consensusParams.founding_adaptive &&
+        // The recovery challenge has its own nonce, deadline and cadence.
+        // It cannot overlap ambiguously with ordinary GETHEADERS, and old
+        // clients that ignore the optional message never receive vote credit.
+        const auto* recovery_tip=m_chainman.ActiveChain().Tip();
+        const bool recovery_sync=consensusParams.founding_adaptive &&
             xnuva::security::FoundingPublicPeersEnabled(m_chainparams) &&
             node.IsOutboundOrBlockRelayConn() && CanServeBlocks(peer) &&
-            !m_chainman.m_blockman.LoadingBlocks()) {
-            const auto* tip=m_chainman.ActiveChain().Tip();
+            recovery_tip && recovery_tip->nHeight>0 &&
+            (recovery_tip->GetBlockTime()<GetTime()-2*60*60 || m_chainman.IsInitialBlockDownload());
+        if (recovery_sync && !node.fDisconnect) {
             const auto now=SteadyClock::now();
-            if (tip && tip->nHeight>0 && tip->pprev && tip==m_chainman.m_best_header &&
-                tip->IsValid(BLOCK_VALID_SCRIPTS) &&
-                (tip->GetBlockTime()<GetTime()-2*60*60 || m_chainman.IsInitialBlockDownload()) &&
-                peer.m_founding_requested_hash.IsNull() &&
-                now>=peer.m_founding_next_probe && now>=peer.m_founding_headers_deadline &&
-                now>=peer.m_founding_retry_after) {
-                peer.m_founding_recovery_target=tip->GetBlockHash();
-                peer.m_founding_recovery_epoch=m_chainman.m_founding_recovery_epoch;
-                peer.m_founding_headers_deadline=now+HEADERS_RESPONSE_TIME;
-                peer.m_last_getheaders_timestamp=NodeClock::now();
-                peer.m_founding_next_probe=now+std::chrono::seconds{30};
-                peer.m_founding_page_cursor=tip->pprev->GetBlockHash();
-                MakeAndPushMessage(node,NetMsgType::GETHEADERS,GetLocator(tip->pprev),uint256{});
+            if (now>=peer.m_founding_recovery_next &&
+                (peer.m_founding_recovery_nonce.IsNull() || now>=peer.m_founding_recovery_deadline) &&
+                peer.m_founding_requested_hash.IsNull() && now>=peer.m_founding_retry_after &&
+                FoundingRecoveryParentMatches(m_chainman,recovery_tip->GetBlockHash(),recovery_tip->nHeight)) {
+                const auto nonce=GetRandHash();
+                if (!nonce.IsNull()) {
+                    peer.m_founding_recovery_nonce=nonce;
+                    peer.m_founding_recovery_target=recovery_tip->GetBlockHash();
+                    peer.m_founding_recovery_height=recovery_tip->nHeight;
+                    peer.m_founding_recovery_epoch=m_chainman.m_founding_recovery_epoch;
+                    peer.m_founding_recovery_deadline=now+std::chrono::seconds{30};
+                    peer.m_founding_recovery_next=now+std::chrono::seconds{30};
+                    MakeAndPushMessage(node,NetMsgType::UMINTA_RECOVERY_REQUEST,nonce,
+                        consensusParams.hashGenesisBlock,peer.m_founding_recovery_target,
+                        peer.m_founding_recovery_height);
+                }
             }
         }
 
@@ -6481,7 +6552,7 @@ bool PeerManagerImpl::SendMessages(CNode& node)
         // on the inherited header-sync timer. Recover from an empty page,
         // locally deferred response or competing peer's progress using the
         // authenticated active tip. Never retry while a full block is pending.
-        if (consensusParams.founding_adaptive && state.fSyncStarted &&
+        if (consensusParams.founding_adaptive && (state.fSyncStarted || recovery_sync) &&
             CanServeBlocks(peer) && !m_chainman.m_blockman.LoadingBlocks() &&
             peer.m_founding_requested_hash.IsNull() &&
             SteadyClock::now()>=peer.m_founding_next_probe) {
