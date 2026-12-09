@@ -18,6 +18,7 @@
 #include <consensus/tx_check.h>
 #include <consensus/consensus.h>
 #include <txmempool.h>
+#include <policy/policy.h>
 #include <script/interpreter.h>
 #include <set>
 #include <consensus/tx_verify.h>
@@ -808,6 +809,9 @@ std::optional<CMutableTransaction> BuildProtectedPayment(ChainstateManager& mana
         // checks. Never silently add a dust remainder to the requested fee.
         const auto preview=NativePreview(manager,owner,CTransaction(payment),*record);
         if (!preview || preview->fee!=fee) return {};
+        const auto* pool=manager.ActiveChainstate().GetMempool();
+        if (!pool || (fee>0 && !GetDust(CTransaction(payment),pool->m_opts.dust_relay_feerate).empty()))
+            return {}; // reject unrelayable fee-bearing dust before approval
         return payment;
     } catch (...) { return {}; }
 }

@@ -750,8 +750,12 @@ void BitcoinGUI::createMenuBar()
                 // Largest-first minimizes the number of authorizations needed
                 // for a fixed payment and fee. Native preview still validates
                 // ownership, exact inputs, change, maturity and the full budget.
+                const CAmount target=amount+fee;
                 std::stable_sort(candidates.begin(),candidates.end(),
-                    [](const auto& a,const auto& b){ return a.amount>b.amount; });
+                    [target](const auto& a,const auto& b) {
+                        if ((a.amount==target)!=(b.amount==target)) return a.amount==target;
+                        return a.amount>b.amount;
+                    });
                 UniValue points(UniValue::VARR);
                 CAmount selected{0};
                 for (const auto& candidate:candidates) {
@@ -770,7 +774,14 @@ void BitcoinGUI::createMenuBar()
                 UniValue build(UniValue::VARR);
                 build.push_back(points); build.push_back(recipient.toStdString());
                 build.push_back(ValueFromAmount(amount)); build.push_back(ValueFromAmount(fee));
-                const auto raw=m_node.executeRpc("createprotectedpayment",build,uri);
+                UniValue raw;
+                try {
+                    raw=m_node.executeRpc("createprotectedpayment",build,uri);
+                } catch (...) {
+                    QMessageBox::warning(this,tr("Protected payment"),
+                        tr("Payment construction was refused before approval. Check recipient and change against relay dust limits, input availability and the exact fee. Nothing has been signed or broadcast."));
+                    return;
+                }
                 UniValue preview_args(UniValue::VARR); preview_args.push_back(raw);
                 const auto preview=m_node.executeRpc("previewprotectedspend",preview_args,uri);
                 CAmount preview_fee{0};

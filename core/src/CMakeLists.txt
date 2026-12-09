@@ -263,7 +263,7 @@ if(ENABLE_WALLET)
     )
     add_windows_resources(xnuva_wallet_tool bitcoin-wallet-res.rc)
     add_windows_application_manifest(xnuva_wallet_tool)
-    target_link_libraries(xnuva_wallet_tool
+    target_link_libraries(xnuva_wallet_tool PRIVATE
       core_interface
       xnuva_core_wallet
       xnuva_core_common

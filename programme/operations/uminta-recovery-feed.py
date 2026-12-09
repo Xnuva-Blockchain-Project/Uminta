@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: MIT
 """Refresh the native miner's local recovery observation, without mining or RPC writes."""
 import argparse
+import base64
+import contextlib
+import fcntl
+import http.client
 import json
 import os
 from pathlib import Path
@@ -15,30 +19,113 @@ import time
 
 GENESIS = "2747cbcdc7fe738c13bb2aa2c317a2bc947710dc338a12fbdb5608b6ed5ee6e4"
 HEX = re.compile(r"[0-9a-f]{64}")
-ALLOWED_ARGS = {"-datadir", "-conf", "-rpcport", "-rpccookiefile"}
+ALLOWED_ARGS = {"-datadir", "-rpcport", "-rpccookiefile"}
 
 def command(argv, *, input_text=None, timeout=8):
     return subprocess.run(argv, input=input_text, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           check=True, timeout=timeout).stdout
 
+def private_file(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid()
+                or stat.S_IMODE(st.st_mode) & 0o077 or st.st_nlink != 1):
+            raise ValueError("Not a private node-owned regular file")
+        return os.read(fd, 1024)
+    finally:
+        os.close(fd)
+
+def listener_identity(port):
+    # Linux founding-infrastructure helper. Verify the actual listening
+    # process, not just the SSH machine ID or an RPC response.
+    rows = command(["ss", "-H", "-ltnp", f"sport = :{port}"]).splitlines()
+    if len(rows) != 1:
+        raise ValueError("Expected one local RPC listener")
+    fields = rows[0].split()
+    if len(fields) < 6 or fields[3] != f"127.0.0.1:{port}":
+        raise ValueError("RPC listener is not private IPv4 loopback")
+    pids = set(re.findall(r"\bpid=(\d+)", rows[0]))
+    if len(pids) != 1:
+        raise ValueError("Cannot identify unique RPC server process")
+    pid = next(iter(pids))
+    proc = Path("/proc") / pid
+    executable = (proc / "exe").resolve(strict=True)
+    if proc.stat().st_uid != os.geteuid() or executable.name not in ("umintad", "uminta-qt"):
+        raise ValueError("RPC listener is not the local Uminta node account/process")
+    # Field 22 (starttime), after the possibly spaced process name.
+    start = (proc / "stat").read_text().rsplit(")", 1)[1].split()[19]
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    return f"{boot}:{pid}:{start}"
+
 def rpc_command(cli, options):
+    # Keep CLI argument for compatibility with the operator command, but do
+    # not execute it or read any CLI configuration for corroboration.
     if not Path(cli).is_absolute():
         raise ValueError("CLI must be an absolute path")
+    settings = {}
     for option in options:
         key, sep, value = option.partition("=")
-        if key not in ALLOWED_ARGS or not sep or not value:
-            raise ValueError("Unsupported RPC argument; use a local cookie-authenticated node")
-    return [cli, *options]
+        if key not in ALLOWED_ARGS or not sep or not value or key in settings:
+            raise ValueError("Use explicit datadir/port/cookie; config is not read")
+        settings[key] = value
+    directory = Path(settings["-datadir"]).resolve(strict=True)
+    port = int(settings.get("-rpcport", "28341"))
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid local RPC port")
+    cookie = Path(settings.get("-rpccookiefile", ".cookie"))
+    if not cookie.is_absolute():
+        cookie = directory / cookie
+    raw = private_file(cookie).strip()
+    if not re.fullmatch(rb"__cookie__:[0-9a-fA-F]{64}", raw):
+        raise ValueError("Invalid native RPC cookie")
+    identity = listener_identity(port)
+    return port, raw, identity
 
 def rpc(base, method, *args):
-    return command([*base, method, *map(str, args)])
+    port, cookie, identity = base
+    if listener_identity(port) != identity:
+        raise ValueError("RPC listener changed")
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    try:
+        conn.request("POST", "/", json.dumps({"jsonrpc": "2.0", "id": 1,
+                     "method": method, "params": list(args)}),
+                     {"Authorization": "Basic " + base64.b64encode(cookie).decode("ascii"),
+                      "Content-Type": "application/json"})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError("Local cookie-authenticated RPC failed")
+        result = json.loads(response.read(2_000_000))
+        if result.get("error") is not None or result.get("id") != 1:
+            raise ValueError("Read-only RPC failed")
+        if listener_identity(port) != identity:
+            raise ValueError("RPC listener changed")
+        return result["result"]
+    finally:
+        conn.close()
+
+@contextlib.contextmanager
+def publication_lock(directory):
+    # flock is shared with the Linux native reader. No lock is held during
+    # network observations, only publication/revocation or native admission.
+    fd = os.open(directory / "uminta-recovery.lock",
+                 os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        st = os.fstat(fd)
+        if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid()
+                or stat.S_IMODE(st.st_mode) & 0o077 or st.st_nlink != 1):
+            raise ValueError("Unsafe observation lock")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 def snapshot(base):
-    genesis = rpc(base, "getblockhash", 0).strip()
-    state = json.loads(rpc(base, "getchainstates"))
-    info = json.loads(rpc(base, "getblockchaininfo"))
-    tips = json.loads(rpc(base, "getchaintips"))
+    genesis = rpc(base, "getblockhash", 0)
+    state = rpc(base, "getchainstates")
+    info = rpc(base, "getblockchaininfo")
+    tips = rpc(base, "getchaintips")
     states = state["chainstates"]
     if genesis != GENESIS or info["chain"] != "main" or len(states) != 1:
         raise ValueError("Incorrect network or multiple chainstates")
@@ -57,7 +144,7 @@ def snapshot(base):
         raise ValueError("Pending competing history")
     # Recheck following the multi-RPC observation. IBD can be true because
     # of tip age alone; native recovery independently checks its exact cause.
-    final = json.loads(rpc(base, "getchainstates"))
+    final = rpc(base, "getchainstates")
     if (final["headers"] != height or len(final["chainstates"]) != 1
             or final["chainstates"][0]["validated"] is not True
             or final["chainstates"][0]["blocks"] != height
@@ -67,7 +154,8 @@ def snapshot(base):
     if not re.fullmatch(r"[0-9a-f]{32}", machine):
         raise ValueError("Missing independent machine identity")
     return {"genesis": genesis, "height": height, "hash": block,
-            "chainwork": info["chainwork"], "machine": machine}
+            "chainwork": info["chainwork"], "machine": machine,
+            "listener": base[2]}
 
 def parse():
     p = argparse.ArgumentParser(description=__doc__)
@@ -96,25 +184,23 @@ def refresh(args):
             or stat.S_IMODE(st.st_mode) & 0o077):
         raise ValueError("Run as the node account with a private data directory")
     output = directory / "uminta-recovery-parent"
-    if any(x.startswith("-datadir=") for x in args.local_rpc_arg):
-        raise ValueError("Specify local data directory only with --datadir")
-    if not re.fullmatch(r"[A-Za-z0-9_.@-]+", args.ssh_host) or args.ssh_host.startswith("-"):
-        raise ValueError("Use an existing SSH host alias")
-    local = rpc_command(args.local_cli, ["-datadir=" + str(directory), *args.local_rpc_arg])
-    rpc_command(args.remote_cli, args.remote_rpc_arg)
-    # A conservative timestamp from before the remote request: a slow
-    # response cannot manufacture fresh evidence. Do not trust remote time.
-    observed_at = int(time.time())
-    remote_args = ["python3", "-", "observe", "--cli", args.remote_cli,
-                   *["--rpc-arg=" + x for x in args.remote_rpc_arg]]
     try:
+        if any(x.startswith("-datadir=") for x in args.local_rpc_arg):
+            raise ValueError("Specify local data directory only with --datadir")
+        if not re.fullmatch(r"[A-Za-z0-9_.@-]+", args.ssh_host) or args.ssh_host.startswith("-"):
+            raise ValueError("Use an existing SSH host alias")
+        # Validate remote arguments on the remote host, never on this host.
+        local = rpc_command(args.local_cli, ["-datadir=" + str(directory), *args.local_rpc_arg])
+        observed_at = int(time.time())
+        remote_args = ["python3", "-", "observe", "--cli", args.remote_cli,
+                       *["--rpc-arg=" + x for x in args.remote_rpc_arg]]
         remote = json.loads(command(
             ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
              "-o", "ConnectTimeout=5", "-o", "ClearAllForwardings=yes",
              args.ssh_host, shlex.join(remote_args)],
             input_text=Path(__file__).read_text(), timeout=45))
         here = snapshot(local)
-        if (here["machine"] == remote["machine"] or
+        if (here["machine"] == remote["machine"] or here["listener"] == remote["listener"] or
                 any(here[k] != remote[k] for k in ("genesis", "height", "hash", "chainwork"))):
             raise ValueError("Independent node did not corroborate the exact parent")
         now = int(time.time())
@@ -127,13 +213,17 @@ def refresh(args):
                 f.write(f"{observed_at} {here['height']} {here['hash']}\n")
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(tmp, output)
+            with publication_lock(directory):
+                if not 0 <= int(time.time()) - observed_at <= 90:
+                    raise ValueError("Observation expired while waiting to publish")
+                os.replace(tmp, output)
         finally:
             Path(tmp).unlink(missing_ok=True)
         print(f"Corroborated height {here['height']} {here['hash']}")
     except Exception:
         # An explicit failed refresh revokes old evidence immediately.
-        output.unlink(missing_ok=True)
+        with publication_lock(directory):
+            output.unlink(missing_ok=True)
         raise
 
 def main():
@@ -143,7 +233,7 @@ def main():
             print(json.dumps(snapshot(rpc_command(args.cli, args.rpc_arg))))
         else:
             refresh(args)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         # Do not print raw SSH/RPC stderr, authentication material or machine IDs.
         print(f"Recovery observation unavailable ({type(exc).__name__})", file=sys.stderr)
         return 1

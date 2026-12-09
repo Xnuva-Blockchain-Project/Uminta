@@ -9,6 +9,7 @@
 #include <node/miner.h>
 #include <node/context.h>
 #include <net.h>
+#include <net_processing.h>
 #include <common/args.h>
 #include <util/time.h>
 #include <pow.h>
@@ -25,6 +26,12 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#ifndef WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <sstream>
 #include <stdexcept>
 #include <thread>
@@ -39,37 +46,88 @@ using Clock = std::chrono::steady_clock;
 const uint256 REGTEST_GENESIS{xnuva::founding::regtest::BLOCK_ID};
 
 
-// Local observation is supplied by the operator's authenticated management
-// path, not P2P metadata. The private datadir is the trust boundary.
-// Format: UNIX_TIMESTAMP HEIGHT BLOCK_HASH, atomically replaced by the writer.
-// No disk I/O or connection-manager acquisition while holding cs_main.
-std::optional<xnuva::security::RecoveryObservation> ReadRecoveryObservation(NodeContext& node)
+// The Linux operational feed and native admission use a stable flock file.
+ // Lock/file operations occur before cs_main. A revocation or publication is
+ // serialized with admission, rather than racing a previously sampled permit.
+class RecoveryReadLease {
+#ifndef WIN32
+    int m_fd{-1};
+#endif
+public:
+    RecoveryReadLease() = default;
+    RecoveryReadLease(const RecoveryReadLease&) = delete;
+    RecoveryReadLease& operator=(const RecoveryReadLease&) = delete;
+    ~RecoveryReadLease() {
+#ifndef WIN32
+        if (m_fd>=0) close(m_fd);
+#endif
+    }
+    static bool PrivateFile(int fd) {
+#ifndef WIN32
+        struct stat st{};
+        return fd>=0 && fstat(fd,&st)==0 && S_ISREG(st.st_mode) &&
+            st.st_uid==geteuid() && (st.st_mode & 077)==0 && st.st_nlink==1;
+#else
+        return false;
+#endif
+    }
+    bool Lock(const fs::path& path) {
+#ifndef WIN32
+        m_fd=open(path.c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+        return PrivateFile(m_fd) && flock(m_fd,LOCK_SH|LOCK_NB)==0;
+#else
+        return false;
+#endif
+    }
+};
+
+std::optional<xnuva::security::RecoveryObservation> ReadRecoveryObservation(
+    NodeContext& node, RecoveryReadLease* admission_lease=nullptr)
 {
+#ifndef WIN32
     if (!node.args || !node.args->GetBoolArg("-recoverstalemainnettip",false)) return std::nullopt;
-    const auto dir = node.args->GetDataDirNet();
+    const auto dir=node.args->GetDataDirNet();
     if (dir.empty()) return std::nullopt;
-    const auto path = dir.std_path() / "uminta-recovery-parent";
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec) || ec) return std::nullopt;
-    std::ifstream file(path);
+    RecoveryReadLease local_lease;
+    auto& lease=admission_lease ? *admission_lease : local_lease;
+    if (!lease.Lock(dir / "uminta-recovery.lock")) return std::nullopt;
+    const int fd=open((dir / "uminta-recovery-parent").c_str(),O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+    if (fd<0) return std::nullopt;
     char line[256]{};
-    if (!file.getline(line, sizeof(line))) return std::nullopt;
-    if (file.peek() != std::char_traits<char>::eof()) return std::nullopt;
-    std::istringstream fields(line);
+    const auto n=RecoveryReadLease::PrivateFile(fd) ? read(fd,line,sizeof(line)-1) : -1;
+    char extra_byte{};
+    const auto eof=n>0 ? read(fd,&extra_byte,1) : -1;
+    close(fd);
+    if (n<=0 || eof!=0 || line[n-1]!='\n') return std::nullopt;
+    std::istringstream fields(std::string(line,static_cast<size_t>(n)));
     int64_t observed_at;
     int height;
-    std::string hash, extra;
-    if (!(fields >> observed_at >> height >> hash) || (fields >> extra) ||
-        hash.size() != 64) return std::nullopt;
-    const auto parent = uint256::FromHex(hash);
+    std::string hash,extra;
+    if (!(fields>>observed_at>>height>>hash) || (fields>>extra) || hash.size()!=64) return std::nullopt;
+    const auto parent=uint256::FromHex(hash);
     if (!parent || parent->IsNull()) return std::nullopt;
-    return xnuva::security::RecoveryObservation{observed_at, height, *parent};
+    return xnuva::security::RecoveryObservation{observed_at,height,*parent};
+#else
+    // External POSIX observation tooling is not a portable recovery mechanism.
+    return std::nullopt;
+#endif
 }
 
 bool HasMiningPeer(NodeContext& node)
 {
-    return node.connman && node.connman->GetNetworkActive() &&
-        node.connman->GetNodeCount(ConnectionDirection::Both)>0;
+    if (!node.connman || !node.peerman || !node.connman->GetNetworkActive()) return false;
+    std::vector<NodeId> ids;
+    node.connman->ForEachNode([&](CNode* peer) {
+        if (peer->IsInboundConn() || peer->IsManualConn() ||
+            peer->IsFullOutboundConn() || peer->IsBlockOnlyConn()) ids.push_back(peer->GetId());
+    });
+    // Never take peer-manager/chain locks inside the connman iterator.
+    for (const auto id:ids) {
+        CNodeStateStats stats{};
+        if (node.peerman->GetNodeStateStats(id,stats) &&
+            (stats.their_services & (NODE_NETWORK|NODE_NETWORK_LIMITED))) return true;
+    }
+    return false;
 }
 
 bool MiningReady(NodeContext& node, const std::optional<uint256>& expected_parent = std::nullopt)
@@ -132,8 +190,7 @@ public:
         // MiningReady checked the live connection manager outside cs_main.
         // Supply the same peer interlock required by the block assembler.
         options.has_mining_peer=[node=&context] {
-            return node->connman && node->connman->GetNetworkActive() &&
-                node->connman->GetNodeCount(ConnectionDirection::Both)>0;
+            return HasMiningPeer(*node);
         };
         options.allow_stale_tip_recovery=context.args->GetBoolArg("-recoverstalemainnettip",false);
         options.recovery_observation=ReadRecoveryObservation(context);
@@ -221,7 +278,8 @@ public:
         const CAmount coinbase_value=block.vtx.at(0)->vout.at(0).nValue;
         const bool mainnet=chain.GetParams().GetChainType()==ChainType::MAIN;
         const bool has_peer=mainnet && HasMiningPeer(context);
-        const auto observation=mainnet ? ReadRecoveryObservation(context) : std::nullopt;
+        RecoveryReadLease admission_lease;
+        const auto observation=mainnet ? ReadRecoveryObservation(context,&admission_lease) : std::nullopt;
         const bool recover=mainnet && context.args->GetBoolArg("-recoverstalemainnettip",false);
         const bool enabled=mainnet && context.args->GetBoolArg("-enablemainnetmining",false);
         const auto parent=block.hashPrevBlock;
