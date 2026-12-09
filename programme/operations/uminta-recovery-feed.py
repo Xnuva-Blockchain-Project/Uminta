@@ -21,10 +21,23 @@ GENESIS = "2747cbcdc7fe738c13bb2aa2c317a2bc947710dc338a12fbdb5608b6ed5ee6e4"
 HEX = re.compile(r"[0-9a-f]{64}")
 ALLOWED_ARGS = {"-datadir", "-rpcport", "-rpccookiefile"}
 
+# Bound a successful refresh to 40 seconds including both hosts. With a
+# non-overlapping 30-second idle gap, even consecutive worst-case
+# successful refreshes renew a 120-second lease in time (40+30+40=110).
+DEADLINE = None
+
+def remaining(cap):
+    if DEADLINE is None:
+        return cap
+    left = DEADLINE - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("Recovery observation deadline exceeded")
+    return min(cap, left)
+
 def command(argv, *, input_text=None, timeout=8):
     return subprocess.run(argv, input=input_text, text=True,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          check=True, timeout=timeout).stdout
+                          check=True, timeout=remaining(timeout)).stdout
 
 def private_file(path):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -41,14 +54,24 @@ def listener_identity(port):
     # Linux founding-infrastructure helper. Verify the actual listening
     # process, not just the SSH machine ID or an RPC response.
     rows = command(["ss", "-H", "-ltnp", f"sport = :{port}"]).splitlines()
-    if len(rows) != 1:
-        raise ValueError("Expected one local RPC listener")
-    fields = rows[0].split()
-    if len(fields) < 6 or fields[3] != f"127.0.0.1:{port}":
-        raise ValueError("RPC listener is not private IPv4 loopback")
-    pids = set(re.findall(r"\bpid=(\d+)", rows[0]))
-    if len(pids) != 1:
-        raise ValueError("Cannot identify unique RPC server process")
+    # A normal node may also listen on IPv6 loopback. All listeners on
+    # this port must be private and belong to the same process.
+    if not rows:
+        raise ValueError("Expected a local RPC listener")
+    pids = set()
+    has_ipv4 = False
+    for row in rows:
+        fields = row.split()
+        if len(fields) < 6 or fields[3] not in (
+                f"127.0.0.1:{port}", f"[::1]:{port}", f"::1:{port}"):
+            raise ValueError("RPC listener is not private loopback")
+        has_ipv4 |= fields[3] == f"127.0.0.1:{port}"
+        row_pids = set(re.findall(r"\bpid=(\d+)", row))
+        if len(row_pids) != 1:
+            raise ValueError("Cannot identify RPC server process")
+        pids.update(row_pids)
+    if not has_ipv4 or len(pids) != 1:
+        raise ValueError("Expected one node process serving IPv4 loopback")
     pid = next(iter(pids))
     proc = Path("/proc") / pid
     executable = (proc / "exe").resolve(strict=True)
@@ -87,7 +110,7 @@ def rpc(base, method, *args):
     port, cookie, identity = base
     if listener_identity(port) != identity:
         raise ValueError("RPC listener changed")
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=remaining(4))
     try:
         conn.request("POST", "/", json.dumps({"jsonrpc": "2.0", "id": 1,
                      "method": method, "params": list(args)}),
@@ -106,7 +129,7 @@ def rpc(base, method, *args):
         conn.close()
 
 @contextlib.contextmanager
-def publication_lock(directory):
+def publication_lock(directory, *, revoke=False):
     # flock is shared with the Linux native reader. No lock is held during
     # network observations, only publication/revocation or native admission.
     fd = os.open(directory / "uminta-recovery.lock",
@@ -116,7 +139,21 @@ def publication_lock(directory):
         if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid()
                 or stat.S_IMODE(st.st_mode) & 0o077 or st.st_nlink != 1):
             raise ValueError("Unsafe observation lock")
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        # Normal publication shares the global refresh deadline. A failed
+        # refresh still attempts revocation even after that deadline. Never
+        # wait indefinitely on an in-flight native admission.
+        revoke_deadline = time.monotonic() + 5 if revoke else None
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if revoke:
+                    if time.monotonic() >= revoke_deadline:
+                        raise TimeoutError("Admission in flight; existing observation will expire")
+                    time.sleep(0.05)
+                else:
+                    time.sleep(remaining(0.05))
         yield
     finally:
         os.close(fd)
@@ -175,6 +212,8 @@ def parse():
     return p.parse_args()
 
 def refresh(args):
+    global DEADLINE
+    DEADLINE = time.monotonic() + 40
     # Mainnet GetDataDirNet is the base datadir. Never write outside it.
     if not args.datadir.is_absolute():
         raise ValueError("Use an absolute local mainnet data directory")
@@ -190,21 +229,21 @@ def refresh(args):
         if not re.fullmatch(r"[A-Za-z0-9_.@-]+", args.ssh_host) or args.ssh_host.startswith("-"):
             raise ValueError("Use an existing SSH host alias")
         # Validate remote arguments on the remote host, never on this host.
-        local = rpc_command(args.local_cli, ["-datadir=" + str(directory), *args.local_rpc_arg])
         observed_at = int(time.time())
+        local = rpc_command(args.local_cli, ["-datadir=" + str(directory), *args.local_rpc_arg])
         remote_args = ["python3", "-", "observe", "--cli", args.remote_cli,
                        *["--rpc-arg=" + x for x in args.remote_rpc_arg]]
         remote = json.loads(command(
             ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
              "-o", "ConnectTimeout=5", "-o", "ClearAllForwardings=yes",
              args.ssh_host, shlex.join(remote_args)],
-            input_text=Path(__file__).read_text(), timeout=45))
+            input_text=Path(__file__).read_text(), timeout=20))
         here = snapshot(local)
         if (here["machine"] == remote["machine"] or here["listener"] == remote["listener"] or
                 any(here[k] != remote[k] for k in ("genesis", "height", "hash", "chainwork"))):
             raise ValueError("Independent node did not corroborate the exact parent")
         now = int(time.time())
-        if now < observed_at or now - observed_at > 90:
+        if now < observed_at or now - observed_at > 40:
             raise ValueError("Observation too old before publication")
         # Write to an exclusive private temporary file, then replace atomically.
         fd, tmp = tempfile.mkstemp(prefix=".uminta-recovery-", dir=directory)
@@ -214,7 +253,8 @@ def refresh(args):
                 f.flush()
                 os.fsync(f.fileno())
             with publication_lock(directory):
-                if not 0 <= int(time.time()) - observed_at <= 90:
+                remaining(40)
+                if not 0 <= int(time.time()) - observed_at <= 40:
                     raise ValueError("Observation expired while waiting to publish")
                 os.replace(tmp, output)
         finally:
@@ -222,7 +262,7 @@ def refresh(args):
         print(f"Corroborated height {here['height']} {here['hash']}")
     except Exception:
         # An explicit failed refresh revokes old evidence immediately.
-        with publication_lock(directory):
+        with publication_lock(directory, revoke=True):
             output.unlink(missing_ok=True)
         raise
 
