@@ -83,17 +83,42 @@ inline bool CanCreateProductionBlock(const ChainIdentityPolicy& policy,
            tip->nChainWork >= UintToArith256(*work);
 }
 
+// A local operator-controlled observation from a separately validating node.
+// The caller must obtain this through an authenticated read-only path; a peer
+// count, handshake or empty headers reply is not an observation.
+struct RecoveryObservation {
+    int64_t observed_at;
+    int height;
+    uint256 hash;
+
+    bool Matches(const CBlockIndex* tip, int64_t now) const
+    {
+        return tip && tip->phashBlock && height > 0 && height == tip->nHeight &&
+            !hash.IsNull() && hash == tip->GetBlockHash() &&
+            observed_at > 0 && observed_at <= now && now - observed_at <= 120;
+    }
+};
+
+inline bool AgeOnlyInitialDownload(const CBlockIndex* tip, const arith_uint256& minimum_work,
+                                   int64_t now, int64_t max_tip_age)
+{
+    return tip && max_tip_age >= 0 && tip->nChainWork >= minimum_work &&
+        tip->GetBlockTime() < now - max_tip_age;
+}
+
 // Founding mode is an explicit identity policy (anchor height zero, no
 // historical anchors). It is not enabled by the held default policy.
 // The caller supplies the active chainstate's authenticated issuance record,
-// under cs_main. Only the exact genesis may bypass ordinary IBD readiness:
-// no positive-height tip, stale continuation or competing header may do so.
+// under cs_main. Genesis bootstrap and independently corroborated age-only
+// recovery are local readiness exceptions; neither changes global IBD.
 inline bool CanCreateFoundingBlock(const ChainIdentityPolicy& policy,
                                    const uint256& configured_genesis,
                                    const CBlockIndex* tip, const CBlockIndex* best_header,
                                    const std::optional<xnuva::founding::IssuanceRecord>& record,
                                    bool loading, bool initial_download, bool has_peer,
-                                   bool opted_in, int64_t now)
+                                   bool opted_in, int64_t now,
+                                   const std::optional<RecoveryObservation>& observation = std::nullopt,
+                                   bool age_only_ibd = false)
 {
     if (!opted_in || !policy.production_block_creation_enabled ||
         policy.buried_anchor_height != 0 || !policy.block1_hash.empty() ||
@@ -110,10 +135,13 @@ inline bool CanCreateFoundingBlock(const ChainIdentityPolicy& policy,
         return !tip->pprev && tip->IsValid(BLOCK_VALID_TRANSACTIONS) &&
             record->hybrid.Is(xnuva::founding::HybridProof::Genesis);
     }
-    return !initial_download && tip->IsValid(BLOCK_VALID_SCRIPTS) &&
-        tip->pprev && tip->pprev->phashBlock &&
-        record->parent == tip->pprev->GetBlockHash() &&
-        tip->GetBlockTime() >= now - 2 * 60 * 60;
+    if (!tip->IsValid(BLOCK_VALID_SCRIPTS) || !tip->pprev ||
+        !tip->pprev->phashBlock || record->parent != tip->pprev->GetBlockHash()) return false;
+    const bool fresh = tip->GetBlockTime() >= now - 2 * 60 * 60;
+    if (fresh && !initial_download) return true;
+    // The exception applies only to an expired parent or age-only IBD.
+    return (!initial_download || age_only_ibd) && (!fresh || age_only_ibd) &&
+        observation && observation->Matches(tip, now);
 }
 
 // Local, explicitly opted-in recovery for one independently corroborated parent.

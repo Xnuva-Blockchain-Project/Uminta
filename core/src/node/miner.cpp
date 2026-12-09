@@ -125,6 +125,42 @@ void BlockAssembler::resetBlock()
     nFees = 0;
 }
 
+bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_founding,
+                        bool allow_recovery,
+                        const std::optional<xnuva::security::RecoveryObservation>& observation)
+{
+    AssertLockHeld(cs_main);
+    auto& chainman = chainstate.m_chainman;
+    if (chainman.GetParams().GetChainType() != ChainType::MAIN ||
+        !has_peer || chainman.m_blockman.LoadingBlocks() ||
+        &chainstate != &chainman.CurrentChainstate() ||
+        chainman.HistoricalChainstate() != nullptr) return false;
+    const auto* tip = chainstate.m_chain.Tip();
+    if (!tip || tip != chainman.m_best_header || !tip->phashBlock) return false;
+    const auto now = GetTime();
+    const auto& identity = xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY;
+    const bool ibd = chainman.IsInitialBlockDownload();
+    if (identity.buried_anchor_height == 0) {
+        const auto record = chainstate.CoinsTip().GetIssuanceAt(tip->GetBlockHash());
+        const bool age_only = ibd && xnuva::security::AgeOnlyInitialDownload(
+            tip, chainman.MinimumChainWork(), now, chainman.m_options.max_tip_age.count());
+        // No recovery if minimum chainwork or the active/best-header checks fail.
+        const bool recovery_allowed = allow_recovery &&
+            tip->nChainWork >= chainman.MinimumChainWork();
+        return xnuva::security::CanCreateFoundingBlock(
+            identity, chainman.GetConsensus().hashGenesisBlock, tip,
+            chainman.m_best_header, record, false, tip->nHeight != 0 && ibd,
+            has_peer, allow_founding, now,
+            recovery_allowed ? observation : std::nullopt, age_only);
+    }
+    // Preserve the separate anchored-chain policy; no new exception for it.
+    return (tip->GetBlockTime() >= now - 2 * 60 * 60 &&
+        xnuva::security::CanCreateProductionBlock(identity, tip, ibd, has_peer)) ||
+        xnuva::security::CanRecoverStaleTip(identity,
+            xnuva::security::MAINNET_STALE_TIP_RECOVERY, tip, chainman.m_best_header,
+            false, has_peer, allow_recovery, now);
+}
+
 std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
 {
     const auto time_start{SteadyClock::now()};
@@ -146,33 +182,9 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock()
     // Mainnet templates require the independently qualified canonical history.
     // Regtest is deliberately isolated; unresolved networks remain fail-closed.
     if (chainparams.GetChainType() != ChainType::REGTEST) {
-        auto& chainman = m_chainstate.m_chainman;
-        const bool loading = chainman.m_blockman.LoadingBlocks();
-        const bool normal_ready = xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY.buried_anchor_height > 0 &&
-            !loading && pindexPrev &&
-            pindexPrev == chainman.m_best_header &&
-            xnuva::security::CanCreateProductionBlock(
-                xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY, pindexPrev,
-                chainman.IsInitialBlockDownload(), has_peer);
-        const bool recovery_ready = xnuva::security::CanRecoverStaleTip(
-            xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY,
-            xnuva::security::MAINNET_STALE_TIP_RECOVERY, pindexPrev,
-            chainman.m_best_header, loading, has_peer,
-            m_options.allow_stale_tip_recovery, GetTime());
-        bool founding_ready{false};
-        if (xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY.buried_anchor_height == 0 &&
-            !loading && pindexPrev && pindexPrev == chainman.m_best_header && pindexPrev->phashBlock) {
-            const auto record=m_chainstate.CoinsTip().GetIssuanceAt(pindexPrev->GetBlockHash());
-            founding_ready=xnuva::security::CanCreateFoundingBlock(
-                xnuva::security::MAINNET_CHAIN_IDENTITY_POLICY,
-                chainparams.GetConsensus().hashGenesisBlock, pindexPrev,
-                chainman.m_best_header, record, loading,
-                pindexPrev->nHeight != 0 && chainman.IsInitialBlockDownload(),
-                has_peer, m_options.allow_founding_bootstrap, GetTime());
-        }
-        if (chainparams.GetChainType() != ChainType::MAIN ||
-            (!normal_ready && !recovery_ready && !founding_ready)) {
-            throw std::runtime_error("Uminta: block production requires independent chain verification");
+        if (!MainnetMiningReady(m_chainstate, has_peer, m_options.allow_founding_bootstrap,
+                                m_options.allow_stale_tip_recovery, m_options.recovery_observation)) {
+            throw MiningReadinessUnavailable("Uminta: block production requires independent chain verification");
         }
     }
     assert(pindexPrev != nullptr);
