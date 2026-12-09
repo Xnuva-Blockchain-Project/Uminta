@@ -173,21 +173,27 @@ bool MainnetMiningReady(Chainstate& chainstate, bool has_peer, bool allow_foundi
         }
         const bool age_only = ibd && xnuva::security::AgeOnlyInitialDownload(
             tip, chainman.MinimumChainWork(), now, chainman.m_options.max_tip_age.count());
-        // No recovery if minimum chainwork or the active/best-header checks fail.
-        const bool pending=chainman.m_founding_recovery_updates.load()!=0 ||
-            chainman.m_founding_recovery_validating.load() ||
+        // Fresh-tip and genesis readiness do not consult recovery evidence.
+        const auto ready=[&](bool recovery) {
+            return xnuva::security::CanCreateFoundingBlock(
+                identity, chainman.GetConsensus().hashGenesisBlock, tip,
+                chainman.m_best_header, record, false, tip->nHeight != 0 && ibd,
+                has_peer, allow_founding, now, std::nullopt, age_only, recovery);
+        };
+        if (ready(false)) return true;
+        if (!allow_recovery || tip->nChainWork < chainman.MinimumChainWork() ||
+            !xnuva::security::FoundingPublicPeersEnabled(chainman.GetParams()) ||
+            !ready(true)) return false;
+        const bool pending=chainman.m_founding_recovery_validating.load() ||
             (chainman.m_founding_recovery_probe_tip==tip->GetBlockHash() &&
              !chainman.m_founding_recovery_pending.empty() &&
              SteadyClock::now()<chainman.m_founding_recovery_probe_until);
-        const bool recovery_allowed = allow_recovery && !pending &&
-            tip->nChainWork >= chainman.MinimumChainWork() &&
-            xnuva::security::FoundingPublicPeersEnabled(chainman.GetParams()) &&
-            NativeRecoveryCorroborated(chainman,*tip);
-        return xnuva::security::CanCreateFoundingBlock(
-            identity, chainman.GetConsensus().hashGenesisBlock, tip,
-            chainman.m_best_header, record, false, tip->nHeight != 0 && ibd,
-            has_peer, allow_founding, now,
-            std::nullopt, age_only, recovery_allowed);
+        // Last atomic read is the admission decision boundary for an update
+        // which has announced itself but is waiting for cs_main. All evidence
+        // and tip state above remain protected by cs_main. No old snapshot
+        // can authorize later work after this decision.
+        return !pending && NativeRecoveryCorroborated(chainman,*tip) &&
+            chainman.m_founding_recovery_updates.load()==0;
     }
     // Preserve the separate anchored-chain policy; no new exception for it.
     return (tip->GetBlockTime() >= now - 2 * 60 * 60 &&
