@@ -12,6 +12,7 @@
 #include <net_processing.h>
 #include <common/args.h>
 #include <util/time.h>
+#include <util/log.h>
 #include <pow.h>
 #include <random.h>
 #include <rpc/blockchain.h>
@@ -257,10 +258,19 @@ std::optional<CpuMiningNetworkStatus> GetCpuMiningNetworkStatus(NodeContext& nod
     const auto& params=node.chainman->GetConsensus();
     const auto policy=FoundingHybridPolicy(params);
     auto& coins=node.chainman->ActiveChainstate().CoinsTip();
-    const auto record=coins.GetIssuanceAt(tip->GetBlockHash());
-    if (!policy || !record || !record->WellFormed() || !record->hybrid.Tracked() ||
-        coins.GetBestBlock()!=tip->GetBlockHash() || record->block!=tip->GetBlockHash() ||
-        record->height!=tip->nHeight || tip->nHeight==std::numeric_limits<int>::max()) return std::nullopt;
+    if (!policy || tip->nHeight==std::numeric_limits<int>::max()) return std::nullopt;
+    std::optional<IssuanceRecord> record;
+    try {
+        record=coins.GetIssuanceAt(tip->GetBlockHash());
+        if (coins.GetBestBlock()!=tip->GetBlockHash()) return std::nullopt;
+    } catch (const std::runtime_error& e) {
+        // Optional display metadata must not escape a Qt timer or cancel a
+        // producer session. Native validation and fatal handling are unchanged.
+        LogError("Uminta network statistics metadata unavailable: %s", e.what());
+        return std::nullopt;
+    }
+    if (!record || !record->WellFormed() || !record->hybrid.Tracked() ||
+        record->block!=tip->GetBlockHash() || record->height!=tip->nHeight) return std::nullopt;
     const int next_height=tip->nHeight+1;
     const auto plan=PlanReward(policy->reward.limits,record->issued,next_height,ProofKind::Work,0);
     const auto work_bits=NextHybridBits(*policy,*record,HybridProof::Work);
