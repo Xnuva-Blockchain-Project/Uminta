@@ -270,6 +270,11 @@ if(ENABLE_WALLET)
       xnuva_core_util
       Boost::headers
     )
+    # The common chain parameter factory verifies the exact founding genesis
+    # using the pinned RandomX adapter, including in this offline utility.
+    if(XNUVA_ENABLE_RANDOMX)
+      target_link_libraries(xnuva_wallet_tool PRIVATE xnuva::randomx_adapter)
+    endif()
     install_binary_component(bitcoin-wallet TARGET xnuva_wallet_tool HAS_MANPAGE)
   endif()
 endif()

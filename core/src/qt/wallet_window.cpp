@@ -57,6 +57,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <vector>
 
 #include <QAction>
 #include <QActionGroup>
@@ -733,19 +734,39 @@ void BitcoinGUI::createMenuBar()
                 const auto inventory=m_node.executeRpc("getprotectedwallet",UniValue(UniValue::VARR),uri);
                 if (inventory["coverage"].get_str()!="full-rescan" || inventory["tip"].get_str()!=status["bestblockhash"].get_str())
                     throw std::runtime_error("Protected inventory needs reconciliation");
-                UniValue points(UniValue::VARR);
-                CAmount selected{0};
+                const auto max_inputs=inventory["max_payment_inputs"].getInt<int64_t>();
+                if (max_inputs<=0) throw std::runtime_error("Protected payment budget unavailable");
+                struct PaymentInput { CAmount amount; UniValue point; };
+                std::vector<PaymentInput> candidates;
                 for (const auto& item:inventory["spendable"].getValues()) {
                     CAmount available{0};
                     if (!item["amount"].isNum() || !BitcoinUnits::parse(BitcoinUnit::BTC,QString::fromStdString(item["amount"].getValStr()),&available) ||
-                        !MoneyRange(available) || available<=0 || available>MAX_MONEY-selected)
+                        !MoneyRange(available) || available<=0)
                         throw std::runtime_error("Invalid protected input amount");
                     UniValue point(UniValue::VOBJ);
                     point.pushKV("txid",item["txid"]); point.pushKV("vout",item["vout"]);
-                    points.push_back(point); selected+=available;
+                    candidates.push_back({available,std::move(point)});
+                }
+                // Largest-first minimizes the number of authorizations needed
+                // for a fixed payment and fee. Native preview still validates
+                // ownership, exact inputs, change, maturity and the full budget.
+                std::stable_sort(candidates.begin(),candidates.end(),
+                    [](const auto& a,const auto& b){ return a.amount>b.amount; });
+                UniValue points(UniValue::VARR);
+                CAmount selected{0};
+                for (const auto& candidate:candidates) {
+                    if (points.size()>=static_cast<uint64_t>(max_inputs)) break;
+                    if (candidate.amount>MAX_MONEY-selected)
+                        throw std::runtime_error("Invalid protected input total");
+                    points.push_back(candidate.point);
+                    selected+=candidate.amount;
                     if (selected>=amount+fee) break;
                 }
-                if (selected<amount+fee) throw std::runtime_error("Insufficient protected funds");
+                if (selected<amount+fee) {
+                    QMessageBox::warning(this,tr("Protected payment"),
+                        tr("Available protected outputs cannot cover this amount and fee within the %1-input authorization limit. Reduce the amount or make separate explicitly approved payments. Nothing has been signed or broadcast.").arg(static_cast<qlonglong>(max_inputs)));
+                    return;
+                }
                 UniValue build(UniValue::VARR);
                 build.push_back(points); build.push_back(recipient.toStdString());
                 build.push_back(ValueFromAmount(amount)); build.push_back(ValueFromAmount(fee));

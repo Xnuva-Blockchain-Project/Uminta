@@ -140,13 +140,18 @@ QString ShieldStatusText(const UniValue& status)
 {
     const auto unknown = OverviewPage::tr("Quantum Shield: status unavailable. Protection is not verified.");
     try {
-        if (!status.isObject() || status["schema_version"].getInt<int>() != 1 ||
-            status["status"].get_str() != "not_integrated" ||
-            status["activation_status"].get_str() != "not_configured") return unknown;
-        for (const auto* field : {"legacy_outputs_protected", "consensus_integrated",
-                                  "protected_receiving_enabled", "protected_spending_enabled"}) {
-            if (!status[field].isFalse()) return unknown;
-        }
+        if (!status.isObject() || status["schema_version"].getInt<int>() != 1) return unknown;
+        const bool production=status["status"].get_str()=="integrated" &&
+            status["activation_status"].get_str()=="active";
+        if (!production && (status["status"].get_str()!="not_integrated" ||
+            status["activation_status"].get_str()!="not_configured")) return unknown;
+        if (!status["legacy_outputs_protected"].isFalse() ||
+            !status["consensus_integrated"].isBool() ||
+            status["consensus_integrated"].isTrue()!=production ||
+            !status["protected_receiving_enabled"].isBool() ||
+            !status["protected_spending_enabled"].isBool()) return unknown;
+        if (!production && (!status["protected_receiving_enabled"].isFalse() ||
+            !status["protected_spending_enabled"].isFalse())) return unknown;
         for (const auto* field : {"candidate_native_paths_built", "candidate_wallet_built",
                                   "candidate_modules_built", "provider_available",
                                   "fixture_enforcement_enabled"}) {
@@ -163,6 +168,16 @@ QString ShieldStatusText(const UniValue& status)
         if (status["provider_available"].isTrue() && !status["candidate_modules_built"].isTrue()) return unknown;
         // Optional additive v1 field: older nodes remain compatible.
         if (!status["operational_regtest_enforcement"].isNull() && !status["operational_regtest_enforcement"].isBool()) return unknown;
+        if (production) {
+            const bool custody=status["provider_available"].isTrue() && status["candidate_wallet_built"].isTrue();
+            if (chain!="main" || height<1 || !status["candidate_native_paths_built"].isTrue() ||
+                !status["candidate_modules_built"].isTrue() || !status["fixture_enforcement_enabled"].isFalse() ||
+                status["operational_regtest_enforcement"].isTrue() ||
+                status["protected_receiving_enabled"].isTrue()!=custody ||
+                status["protected_spending_enabled"].isTrue()!=custody) return unknown;
+            if (!custody) return OverviewPage::tr("Quantum Shield: production consensus active; protected wallet operations unavailable. Ordinary holdings are not automatically protected.");
+            return OverviewPage::tr("Quantum Shield: production consensus active; protected receiving and spending enabled. Ordinary holdings are not automatically protected.");
+        }
         if (status["operational_regtest_enforcement"].isTrue()) {
             if (chain!="regtest" || !status["candidate_native_paths_built"].isTrue() ||
                 !status["candidate_modules_built"].isTrue()) return unknown;

@@ -1,3 +1,4 @@
+#include <algorithm>
 // Copyright (c) 2010 Satoshi Nakamoto
 // Copyright (c) 2009-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
@@ -1002,8 +1003,11 @@ static RPCHelpMan createprotectedpayment()
             if (!owner) return UniValue::VNULL;
             auto& manager=ProtectedProductionManager(*owner);
             const auto& entries=request.params[0].getValues();
-            if (entries.empty() || entries.size()>profundus::tx::MAX_RECORDS)
-                throw JSONRPCError(RPC_INVALID_PARAMETER,"Invalid protected input count");
+            const auto& shield=manager.GetConsensus().founding_shield;
+            if (!shield || !shield->Valid() || entries.empty() ||
+                entries.size()>profundus::tx::MAX_RECORDS ||
+                entries.size()>shield->block_limit/shield->protected_cost)
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Protected input count exceeds the active Shield authorization budget");
             std::vector<COutPoint> points;
             for (const auto& entry:entries) {
                 const auto txid=Txid::FromUint256(ParseHashV(entry["txid"],"txid"));
@@ -1317,6 +1321,7 @@ static RPCHelpMan ProtectedWalletInventoryRPC(bool production)
             {RPCResult::Type::NUM,"tracked_outputs","Historical output references in native wallet"},
             {RPCResult::Type::STR,"coverage","History coverage caveat"},
             {RPCResult::Type::STR_AMOUNT,"eligible_amount","Total authenticated mature unreserved staking-eligible value"},
+            {RPCResult::Type::NUM,"max_payment_inputs","Maximum protected inputs per payment under the active Shield authorization budget"},
             {RPCResult::Type::ARR,"spendable","Verified available payment inputs",{
                 {RPCResult::Type::OBJ,"","Outpoint",{
                     {RPCResult::Type::STR_HEX,"txid","Transaction identifier"},
@@ -1358,6 +1363,11 @@ static RPCHelpMan ProtectedWalletInventoryRPC(bool production)
                 item.pushKV("amount",ValueFromAmount(amount));
                 spendable.push_back(item);
             }
+            const auto& shield=manager.GetConsensus().founding_shield;
+            const uint64_t max_inputs=shield && shield->Valid() ?
+                std::min<uint64_t>(shield->block_limit/shield->protected_cost,profundus::tx::MAX_RECORDS) :
+                (!shield && !production ? 2 : 0);
+            out.pushKV("max_payment_inputs",max_inputs);
             out.pushKV("spendable",spendable);
             return out;
         }};
