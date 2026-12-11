@@ -1,23 +1,23 @@
 name: Uminta cross-platform qualification
 on:
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform to qualify
+        type: choice
+        default: all
+        options:
+          - all
+          - ubuntu-x86_64
+          - windows-x86_64
+          - macos-arm64
 permissions:
   contents: read
 jobs:
   build:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-x86_64
-            runner: ubuntu-22.04
-            host: x86_64-pc-linux-gnu
-          - platform: windows-x86_64
-            runner: ubuntu-24.04
-            host: x86_64-w64-mingw32
-          - platform: macos-arm64
-            runner: macos-15
-            host: arm64-apple-darwin
+      matrix: ${{ fromJSON(inputs.platform == 'ubuntu-x86_64' && '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"}]}' || inputs.platform == 'windows-x86_64' && '{"include":[{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"}]}' || inputs.platform == 'macos-arm64' && '{"include":[{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}' || '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"},{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"},{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     defaults:
@@ -47,7 +47,9 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y g++-mingw-w64-x86-64-posix cmake ninja-build make curl patch bison pkgconf python3 xz-utils perl
             x86_64-w64-mingw32-g++-posix --version
-            test "$(x86_64-w64-mingw32-g++-posix -dumpversion | cut -d. -f1)" -ge 13
+            version="$(x86_64-w64-mingw32-g++-posix -dumpfullversion -dumpversion)"
+            [[ "$version" =~ ^([0-9]+) ]]
+            test "${BASH_REMATCH[1]}" -ge 13
           else
             sudo apt-get update
             sudo apt-get install -y gcc-12 g++-12 cmake ninja-build libboost-dev libevent-dev libsqlite3-dev libzmq3-dev libqrencode-dev qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools libcapnp-dev capnproto pkgconf curl perl
