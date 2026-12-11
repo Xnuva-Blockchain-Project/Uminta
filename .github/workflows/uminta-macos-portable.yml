@@ -66,7 +66,12 @@ jobs:
           # current CA trust store; it is not a Mach-O runtime dependency.
           export HOMEBREW_NO_INSTALL_UPGRADE=1
           export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
-          while read -r FORMULA VERSION SHA; do
+          # Keep manifest input on fd 3; subprocesses must not consume its rows.
+          : > evidence/historical-bottle-SHA256SUMS
+          : > evidence/historical-bottle-installed.txt
+          count=0
+          while read -r FORMULA VERSION SHA <&3; do
+            echo "Restoring historical bottle: $FORMULA $VERSION"
             REGISTRY_NAME="$(printf '%s' "$FORMULA" | sed 's/@\([0-9]\)/\/\1/')"
             BOTTLE="$PWD/input/bottles/$FORMULA--$VERSION.arm64_sequoia.bottle.tar.gz"
             TOKEN="$(curl --fail --silent --show-error --retry 3 "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/$REGISTRY_NAME:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
@@ -85,7 +90,13 @@ jobs:
             brew install --force-bottle --ignore-dependencies "$BOTTLE"
             test -d "/opt/homebrew/Cellar/$FORMULA/$VERSION"
             test "$(cd "/opt/homebrew/opt/$FORMULA" && pwd -P)" = "/opt/homebrew/Cellar/$FORMULA/$VERSION"
-          done < programme/release/macos-historical-bottles.txt
+            printf '%s %s\n' "$FORMULA" "$VERSION" >> evidence/historical-bottle-installed.txt
+            count=$((count + 1))
+          done 3< programme/release/macos-historical-bottles.txt </dev/null
+          test "$count" -eq 4
+          test "$(wc -l < evidence/historical-bottle-SHA256SUMS | tr -d '[:space:]')" -eq 4
+          awk '{print $1, $2}' programme/release/macos-historical-bottles.txt > evidence/historical-bottle-expected.txt
+          diff -u evidence/historical-bottle-expected.txt evidence/historical-bottle-installed.txt
           # Pour the checksum-verified local Qt bottle, retaining its original keg name.
           brew install --force-bottle --ignore-dependencies "$QT_BOTTLE"
           test "$(brew --prefix qtbase)" = /opt/homebrew/opt/qtbase
