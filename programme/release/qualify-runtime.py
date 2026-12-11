@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import zipfile
 
 root = Path.cwd()
@@ -19,6 +20,7 @@ mac = target == "macos-arm64"
 win = target == "windows-x86_64"
 suffix = ".exe" if win else ""
 names = ("umintad", "uminta-cli", "uminta-qt", "uminta-wallet")
+GENESIS = "2747cbcdc7fe738c13bb2aa2c317a2bc947710dc338a12fbdb5608b6ed5ee6e4"
 app = inp / "Uminta.app"
 bins = app / "Contents/MacOS" if mac else inp / "qualification"
 
@@ -81,9 +83,18 @@ def run():
             env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
             env["QT_QPA_PLATFORM"] = "cocoa"
         def command(name, args, label, timeout=60):
-            result = subprocess.run([str(bins / (name + suffix)), *args], env=env,
-                                    capture_output=True, text=True, errors="replace", timeout=timeout)
-            (evidence / (label + ".txt")).write_text(result.stdout + "\n" + result.stderr)
+            path = evidence / (label + ".txt")
+            try:
+                result = subprocess.run([str(bins / (name + suffix)), *args], env=env,
+                                        capture_output=True, text=True, errors="replace", timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                def decode(value):
+                    return value.decode("utf-8", errors="replace") if isinstance(value, bytes) else (value or "")
+                with path.open("a", encoding="utf-8") as out:
+                    out.write(f"TIMEOUT after {timeout}s\n" + decode(exc.stdout) + "\n" + decode(exc.stderr) + "\n")
+                raise
+            with path.open("a", encoding="utf-8") as out:
+                out.write(f"EXIT {result.returncode}\n" + result.stdout + "\n" + result.stderr + "\n")
             require(result.returncode == 0, f"{label}: exit {result.returncode}")
             return result.stdout
         for name in ("umintad", "uminta-cli", "uminta-wallet"):
@@ -116,7 +127,9 @@ def run():
                             if time.monotonic() >= deadline:
                                 raise
                             time.sleep(2)
-                    require(chain["chain"] == "main" and chain["blocks"] == 0, "unexpected chain state")
+                    require(chain["chain"] == "main" and chain["blocks"] == 0
+                            and chain["headers"] == 0 and chain["bestblockhash"] == GENESIS,
+                            "unexpected mainnet genesis state")
                     net = json.loads(command("uminta-cli", common + ["getnetworkinfo"], name + "-network"))
                     require(net["networkactive"] is False and net["connections"] == 0, "network isolation failed")
                     command("uminta-cli", common + ["stop"], name + "-stop")
@@ -131,12 +144,41 @@ def run():
                             proc.wait()
                     if (data / "debug.log").is_file():
                         shutil.copy2(data / "debug.log", evidence / (name + "-debug.log"))
-        if mac:
-            register(app, inp / "mac-evidence/packaged-mach-o-SHA256SUMS")
-            subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
-        else:
-            register(bins, bins / "SHA256SUMS")
-    (evidence / "result.txt").write_text("PASS: native offline mainnet startup, RPC, wallet utility and GUI process shutdown\n")
+def final_integrity():
+    failures = []
+    def audit(label, action):
+        try:
+            action()
+            with (evidence / "final-integrity.txt").open("a") as out:
+                out.write(label + ": PASS\n")
+        except Exception as exc:
+            failures.append(label)
+            with (evidence / "final-integrity.txt").open("a") as out:
+                out.write(label + ": FAIL: " + repr(exc) + "\n")
+    audit("binary hashes", lambda: register(app, inp / "mac-evidence/packaged-mach-o-SHA256SUMS")
+          if mac else register(bins, bins / "SHA256SUMS"))
+    if mac:
+        def signature():
+            result = subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", str(app)],
+                                    capture_output=True, text=True, errors="replace")
+            (evidence / "final-signature.txt").write_text(result.stdout + "\n" + result.stderr)
+            require(result.returncode == 0, "final signature verification failed")
+        audit("strict signature", signature)
+    require(not failures, "final integrity failure: " + ", ".join(failures))
 
 if __name__ == "__main__":
-    {"prepare": prepare, "run": run}[sys.argv[1]]()
+    phase = sys.argv[1]
+    try:
+        if phase == "prepare":
+            prepare()
+        elif phase == "run":
+            try:
+                run()
+            finally:
+                final_integrity()
+            (evidence / "result.txt").write_text("PASS: native offline mainnet startup, RPC, wallet utility and GUI process shutdown\n")
+        else:
+            raise RuntimeError("unknown phase")
+    except BaseException:
+        (evidence / "result.txt").write_text("FAIL: " + phase + "\n" + traceback.format_exc())
+        raise

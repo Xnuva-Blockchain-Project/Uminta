@@ -40,16 +40,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+          architecture: ${{ matrix.platform == 'macos-arm64' && 'arm64' || 'x64' }}
       - name: Retrieve immutable distribution candidate
         run: |
           set -euxo pipefail
           mkdir -p input evidence
+          python --version > evidence/python-version.txt
+          python -c 'import sys; assert sys.version_info[:2] == (3, 12)'
           git rev-parse HEAD > evidence/qualification-source.txt
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > input/original.zip
           if [[ "$PLATFORM" == macos-arm64 ]]; then
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16550897517/zip" > input/mac-evidence.zip
           fi
-          python3 programme/release/qualify-runtime.py prepare
+          python programme/release/qualify-runtime.py prepare
       - name: Install Ubuntu runtime prerequisites only
         if: matrix.platform == 'ubuntu-x86_64'
         run: |
@@ -65,9 +71,16 @@ jobs:
         run: |
           set -euxo pipefail
           if [[ "$PLATFORM" == ubuntu-x86_64 ]]; then
-            xvfb-run -a python3 programme/release/qualify-runtime.py run
+            xvfb-run -a python programme/release/qualify-runtime.py run
           else
-            python3 programme/release/qualify-runtime.py run
+            python programme/release/qualify-runtime.py run
+          fi
+      - name: Record workflow failure
+        if: failure()
+        run: |
+          mkdir -p evidence
+          if [[ ! -f evidence/result.txt ]]; then
+            printf '%s\n' 'FAIL: workflow prerequisite or preparation failed' > evidence/result.txt
           fi
       - name: Upload runtime evidence
         if: always()
