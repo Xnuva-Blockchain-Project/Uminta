@@ -9,6 +9,7 @@
 # Compilation and Qt preprocessor part
 *.qm
 Makefile
+!/core/depends/Makefile
 
 # Unit-tests
 Makefile.test
