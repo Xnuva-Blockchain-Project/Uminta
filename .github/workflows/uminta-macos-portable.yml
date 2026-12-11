@@ -66,6 +66,56 @@ jobs:
           # current CA trust store; it is not a Mach-O runtime dependency.
           export HOMEBREW_NO_INSTALL_UPGRADE=1
           export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          # Restore only on this disposable hosted runner. Never trust a pre-existing
+          # target keg as evidence that the verified bottle was actually poured.
+          QUARANTINE="$(mktemp -d "$RUNNER_TEMP/uminta-kegs.XXXXXX")"
+          : > evidence/historical-keg-restoration.txt
+          restore_verified_bottle() {
+            local formula="$1" version="$2" bottle="$3"
+            local cellar="/opt/homebrew/Cellar/$1"
+            local target="/opt/homebrew/Cellar/$1/$2"
+            local opt="/opt/homebrew/opt/$1"
+            local backup="$QUARANTINE/$1/$2"
+            [[ "$formula" =~ ^[a-zA-Z0-9@._+-]+$ && "$version" =~ ^[a-zA-Z0-9._+-]+$ ]]
+            test -f "$bottle"
+            printf 'BEFORE %s %s\n' "$formula" "$version" >> evidence/historical-keg-restoration.txt
+            if [[ -d "$cellar" ]]; then
+              brew list --versions "$formula" >> evidence/historical-keg-restoration.txt
+            else
+              printf 'ABSENT %s\n' "$formula" >> evidence/historical-keg-restoration.txt
+            fi
+            if [[ -L "$opt" ]]; then
+              readlink "$opt" >> evidence/historical-keg-restoration.txt
+            fi
+            if [[ -d "$cellar" ]]; then
+              test ! -L "$cellar"
+              test "$(cd "$cellar" && pwd -P)" = "$cellar"
+              brew unlink "$formula"
+            fi
+            if [[ -e "$target" || -L "$target" ]]; then
+              test -d "$target"
+              test ! -L "$target"
+              test "$(cd "$target" && pwd -P)" = "$target"
+              mkdir -p "$(dirname "$backup")"
+              test ! -e "$backup"
+              mv "$target" "$backup"
+              printf 'QUARANTINED %s %s\n' "$formula" "$version" >> evidence/historical-keg-restoration.txt
+            fi
+            # Unlink can retain the opt link (notably for keg-only formulae).
+            # Remove only the formula-specific symlink if it still exists.
+            if [[ -L "$opt" ]]; then
+              rm "$opt"
+            fi
+            test ! -e "$opt"
+            test ! -e "$target"
+            brew install --force-bottle --ignore-dependencies "$bottle"
+            test -d "$target"
+            test ! -L "$target"
+            test -f "$target/INSTALL_RECEIPT.json"
+            test "$(cd "$target" && pwd -P)" = "$target"
+            test "$(cd "$opt" && pwd -P)" = "$target"
+            printf 'RESTORED %s %s %s\n' "$formula" "$version" "$target" >> evidence/historical-keg-restoration.txt
+          }
           # Keep manifest input on fd 3; subprocesses must not consume its rows.
           : > evidence/historical-bottle-SHA256SUMS
           : > evidence/historical-bottle-installed.txt
@@ -82,14 +132,7 @@ jobs:
             unset TOKEN
             printf '%s  %s\n' "$SHA" "$BOTTLE" | shasum -a 256 -c -
             printf '%s  %s\n' "$SHA" "$(basename "$BOTTLE")" >> evidence/historical-bottle-SHA256SUMS
-            # Local bottle installation is intentionally limited to this disposable runner.
-            # Do not remove the existing keg: other runner tools may still use it.
-            if brew list --versions "$FORMULA" >/dev/null 2>&1; then
-              brew unlink "$FORMULA"
-            fi
-            brew install --force-bottle --ignore-dependencies "$BOTTLE"
-            test -d "/opt/homebrew/Cellar/$FORMULA/$VERSION"
-            test "$(cd "/opt/homebrew/opt/$FORMULA" && pwd -P)" = "/opt/homebrew/Cellar/$FORMULA/$VERSION"
+            restore_verified_bottle "$FORMULA" "$VERSION" "$BOTTLE"
             printf '%s %s\n' "$FORMULA" "$VERSION" >> evidence/historical-bottle-installed.txt
             count=$((count + 1))
           done 3< programme/release/macos-historical-bottles.txt </dev/null
@@ -98,7 +141,7 @@ jobs:
           awk '{print $1, $2}' programme/release/macos-historical-bottles.txt > evidence/historical-bottle-expected.txt
           diff -u evidence/historical-bottle-expected.txt evidence/historical-bottle-installed.txt
           # Pour the checksum-verified local Qt bottle, retaining its original keg name.
-          brew install --force-bottle --ignore-dependencies "$QT_BOTTLE"
+          restore_verified_bottle qtbase 6.12.0_2 "$QT_BOTTLE"
           test "$(brew --prefix qtbase)" = /opt/homebrew/opt/qtbase
           test "$(cd "$(brew --prefix qtbase)" && pwd -P)" = /opt/homebrew/Cellar/qtbase/6.12.0_2
           brew list --versions > evidence/packaging-packages.txt
