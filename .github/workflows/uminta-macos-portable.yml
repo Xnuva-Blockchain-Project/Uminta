@@ -42,8 +42,29 @@ jobs:
           git rev-parse HEAD > evidence/packaging-source-sha.txt
       - name: Restore matching runtime dependencies
         run: |
-          set -euxo pipefail
-          brew install llvm@21 libevent sqlite zeromq qrencode qtbase
+          set -euo pipefail
+          # Retrieve the original Qt bottle by immutable upstream digest.
+          # Never install the current qtbase formula or fall back to a source build.
+          mkdir -p input/bottles
+          QT_SHA=78614b676f994884c49c04f304fabb9320221adbb6769f64b02c3e5cca788edc
+          QT_BOTTLE="$PWD/input/bottles/qtbase--6.12.0_2.arm64_sequoia.bottle.tar.gz"
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+          test "$(brew --prefix)" = /opt/homebrew
+          TOKEN="$(curl --fail --silent --show-error --retry 3 'https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/qtbase:pull' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+          echo "::add-mask::$TOKEN"
+          curl --fail --location --silent --show-error --retry 3 \
+            -H "Authorization: Bearer $TOKEN" \
+            "https://ghcr.io/v2/homebrew/core/qtbase/blobs/sha256:$QT_SHA" -o "$QT_BOTTLE"
+          unset TOKEN
+          printf '%s  %s\n' "$QT_SHA" "$QT_BOTTLE" | shasum -a 256 -c -
+          printf '%s  %s\n' "$QT_SHA" "$(basename "$QT_BOTTLE")" > evidence/qtbase-bottle-SHA256SUMS
+          brew install --force-bottle llvm@21 libevent sqlite zeromq qrencode \
+            brotli dbus double-conversion freetype glib harfbuzz icu4c@79 \
+            jpeg-turbo libb2 libpng md4c openssl@4 pcre2 zstd
+          # Pour the checksum-verified local bottle, retaining its original keg name.
+          HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --force-bottle "$QT_BOTTLE"
+          test "$(brew --prefix qtbase)" = /opt/homebrew/opt/qtbase
+          test "$(cd "$(brew --prefix qtbase)" && pwd -P)" = /opt/homebrew/Cellar/qtbase/6.12.0_2
           brew list --versions > evidence/packaging-packages.txt
           python3 - <<'PY'
           from pathlib import Path
