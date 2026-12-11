@@ -1,0 +1,79 @@
+name: Uminta native runtime qualification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  runtime:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-x86_64
+            runner: ubuntu-22.04
+            artifact: 16522619750
+            digest: 95b3d3b49d33ab6636de50dbbcb0c86ced937c4c75c8665c45f28d7464f74d87
+            source: 329779ec5505
+          - platform: windows-x86_64
+            runner: windows-2025
+            artifact: 16529845886
+            digest: 70792a90b9ad993c9fbe83b8ae3cde31d9f41367239be7bca21ef229963fac30
+            source: b985abee2e34
+          - platform: macos-arm64
+            runner: macos-15
+            artifact: 16550887542
+            digest: 97fe5098e7c421bbb6b3a7066d4b9f6f3b18da21b871582a03351ad394954bdd
+            source: b985abee2e34
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PLATFORM: ${{ matrix.platform }}
+      ARTIFACT: ${{ matrix.artifact }}
+      DIGEST: ${{ matrix.digest }}
+      BUILD_SOURCE: ${{ matrix.source }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Retrieve immutable distribution candidate
+        run: |
+          set -euxo pipefail
+          mkdir -p input evidence
+          git rev-parse HEAD > evidence/qualification-source.txt
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT/zip" > input/original.zip
+          if [[ "$PLATFORM" == macos-arm64 ]]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16550897517/zip" > input/mac-evidence.zip
+          fi
+          python3 programme/release/qualify-runtime.py prepare
+      - name: Install Ubuntu runtime prerequisites only
+        if: matrix.platform == 'ubuntu-x86_64'
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libevent-2.1-7 libevent-pthreads-2.1-7 libevent-extra-2.1-7 libsqlite3-0 libzmq5 libqrencode4 libqt6core6 libqt6gui6 libqt6widgets6 libqt6network6 libqt6dbus6 qt6-qpa-plugins xvfb xauth
+          dpkg-query -W > evidence/runtime-packages.txt
+          for bin in input/qualification/uminta*; do
+            ldd "$bin" | tee -a evidence/ldd.txt
+          done
+          if grep -q 'not found' evidence/ldd.txt; then exit 1; fi
+      - name: Native runtime smoke qualification
+        run: |
+          set -euxo pipefail
+          if [[ "$PLATFORM" == ubuntu-x86_64 ]]; then
+            xvfb-run -a python3 programme/release/qualify-runtime.py run
+          else
+            python3 programme/release/qualify-runtime.py run
+          fi
+      - name: Upload runtime evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: runtime-evidence-${{ matrix.platform }}
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
