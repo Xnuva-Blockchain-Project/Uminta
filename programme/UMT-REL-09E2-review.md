@@ -1,0 +1,3 @@
+# UMT-REL-09E2 — Staged symlink confinement
+
+Independent review of f04a471 identified possible out-of-stage xattr traversal, not an observed escaping link. Audit all staged symlinks without traversing directory links; reject absolute, dangling, looping and escaping links; preserve valid relative framework links. Record accepted links and use xattr -crs to avoid following symlink targets. Existing relocation, diagnostics, signing, Cocoa runtime, extraction, checksums and original-input safeguards remain unchanged. Packaging-only change; no rebuild, dispatch, deployment or release. Native execution pending independent approval.

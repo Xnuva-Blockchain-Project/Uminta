@@ -205,7 +205,36 @@ with (contents / "Info.plist").open("wb") as f:
 
 # Remove extended attributes from the staged copy only. Resource forks and Finder
 # metadata are prohibited in signed bundles. Original binaries are untouched.
-run("xattr", "-cr", app)
+# Inspect every staged symlink without following directory symlinks during traversal.
+# Reject absolute, dangling, looping or escaping targets; retain valid framework links.
+def audit_symlinks(root):
+    root = root.resolve(strict=True)
+    checked = []
+    def walk_error(exc):
+        raise exc
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=walk_error):
+        for name in sorted(dirs + files):
+            link = Path(directory) / name
+            if not link.is_symlink():
+                continue
+            target = os.readlink(link)
+            if Path(target).is_absolute():
+                raise RuntimeError(f"Absolute bundle symlink: {link} -> {target}")
+            # Reject even intermediate lexical excursions beyond the bundle.
+            cursor = link.parent
+            for part in Path(target).parts:
+                cursor = cursor.parent if part == ".." else cursor / part
+                if not cursor.is_relative_to(root):
+                    raise RuntimeError(f"Escaping bundle symlink: {link} -> {target}")
+            resolved = link.resolve(strict=True)
+            if not resolved.is_relative_to(root):
+                raise RuntimeError(f"Escaping resolved bundle symlink: {link} -> {target}")
+            checked.append(f"{link.relative_to(root)} -> {target}")
+    return checked
+
+links = audit_symlinks(app)
+(evidence / "bundle-symlinks.txt").write_text("\n".join(links) + "\n")
+run("xattr", "-crs", app)
 # Sign standalone helpers, loose dylibs and plugins before signing containers.
 # The main executable is signed by codesign on the enclosing application, not
 # independently. Framework binaries are signed by their framework container.
