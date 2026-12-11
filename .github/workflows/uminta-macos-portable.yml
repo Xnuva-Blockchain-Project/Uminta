@@ -1,0 +1,98 @@
+name: Uminta macOS portable packaging
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Retrieve verified original binaries and evidence
+        run: |
+          set -euxo pipefail
+          test "$(uname -m)" = arm64
+          mkdir -p input evidence
+          gh api repos/"$GH_REPO"/actions/artifacts/16527991648/zip > input/original.zip
+          gh api repos/"$GH_REPO"/actions/artifacts/16528320976/zip > input/evidence.zip
+          (cd input; shasum -a 256 -c <<'EOF'
+          b748034fa9a74ba6afd92f274bb34feb42b96f03921b8743f2562e55cd9f709d  original.zip
+          253bb17a991239af02971704c167fc4a6096ec027418e7f0debb2d1fb0d6bffd  evidence.zip
+          EOF
+          )
+          unzip -q input/original.zip -d input
+          unzip -q input/evidence.zip -d input/build-evidence
+          tar -xzf input/qualification-macos-arm64.tar.gz -C input
+          (cd input/qualification; shasum -a 256 -c SHA256SUMS)
+          grep -Fx b985abee2e34454fce7e4dc8929b3374ed80cd43 input/build-evidence/source-sha.txt
+          cp input/qualification/SHA256SUMS evidence/original-SHA256SUMS
+          cp input/build-evidence/{source-sha,packages,runtime-dependencies}.txt evidence/
+          git rev-parse HEAD > evidence/packaging-source-sha.txt
+      - name: Restore matching runtime dependencies
+        run: |
+          set -euxo pipefail
+          brew install llvm@21 libevent sqlite zeromq qrencode qtbase
+          brew list --versions > evidence/packaging-packages.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          def versions(p):
+              return {s[0]: set(s[1:]) for line in Path(p).read_text().splitlines() if (s := line.split())}
+          old = versions("input/build-evidence/packages.txt")
+          new = versions("evidence/packaging-packages.txt")
+          for name in ("llvm@21", "libevent", "sqlite", "zeromq", "qrencode", "qtbase"):
+              if not old.get(name) or old[name] != new.get(name):
+                  raise SystemExit(f"Runtime version mismatch: {name}: {old.get(name)} vs {new.get(name)}")
+          PY
+      - name: Bundle and audit existing binaries
+        run: |
+          set -euxo pipefail
+          python3 programme/release/package-macos.py input/qualification input/build-evidence/packages.txt portable/Uminta.app evidence
+      - name: Relocated runtime checks and archive
+        run: |
+          set -euxo pipefail
+          DEST="$(mktemp -d "$RUNNER_TEMP/uminta-relocated.XXXXXX")"
+          ditto portable/Uminta.app "$DEST/Uminta.app"
+          APP="$DEST/Uminta.app"
+          codesign --verify --deep --strict "$APP"
+          mkdir "$DEST/home"
+          for name in umintad uminta-cli uminta-wallet uminta-qt; do
+            env -i HOME="$DEST/home" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+              DYLD_PRINT_LIBRARIES=1 QT_QPA_PLATFORM=cocoa \
+              "$APP/Contents/MacOS/$name" --version \
+              > "evidence/$name-version.txt" 2> "evidence/$name-loaded-libraries.txt"
+            grep -F b985abee2e34 "evidence/$name-version.txt"
+            test -s "evidence/$name-loaded-libraries.txt"
+            if grep -E '/opt/homebrew/|/usr/local/|/Users/runner/work/_temp/uminta-(openssl|capnp)' "evidence/$name-loaded-libraries.txt"; then exit 1; fi
+          done
+          mkdir output
+          ditto -c -k --sequesterRsrc --keepParent "$APP" output/uminta-macos-arm64-portable.zip
+          (cd output; shasum -a 256 uminta-macos-arm64-portable.zip > SHA256SUMS)
+          cp output/SHA256SUMS evidence/portable-archive-SHA256SUMS
+          (cd input/qualification; shasum -a 256 -c SHA256SUMS)
+      - name: Upload packaging candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: portable-macos-arm64
+          path: output/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: evidence-macos-portable
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
