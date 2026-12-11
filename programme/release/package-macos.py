@@ -19,7 +19,14 @@ for p in (macos, frameworks, plugins, resources, evidence):
     p.mkdir(parents=True, exist_ok=True)
 
 def run(*args):
-    return subprocess.check_output(list(map(str, args)), text=True, stderr=subprocess.STDOUT)
+    try:
+        return subprocess.check_output(list(map(str, args)), text=True, stderr=subprocess.STDOUT)
+    except subprocess.CalledProcessError as exc:
+        diagnostic = f"Command failed ({exc.returncode}): {exc.cmd!r}\n{exc.output or ''}"
+        print(diagnostic, file=sys.stderr, flush=True)
+        with (evidence / "command-failure.txt").open("a") as log:
+            log.write(diagnostic + "\n")
+        raise
 
 def system(name):
     return name.startswith(("/usr/lib/", "/System/Library/"))
@@ -191,15 +198,35 @@ with (contents / "Info.plist").open("wb") as f:
                    "CFBundleName": "Uminta", "CFBundlePackageType": "APPL",
                    "CFBundleVersion": "0.1.0", "CFBundleShortVersionString": "0.1.0",
                    "NSHighResolutionCapable": True}, f)
-for dst in work:
-    run("codesign", "--force", "--sign", "-", dst)
-for framework in sorted(frameworks.glob("*.framework")):
-    run("codesign", "--force", "--sign", "-", framework)
-run("codesign", "--force", "--sign", "-", app)
-run("codesign", "--verify", "--deep", "--strict", app)
+# Preserve successful relocation evidence before attempting signing.
 (evidence / "relocation.txt").write_text("\n".join(changes) + "\n")
 (evidence / "relocated-load-commands.txt").write_text("\n".join(audit))
 (evidence / "bundled-formula-versions.txt").write_text("\n".join(f"{f} {v}" for f,v in sorted(kegs)) + "\n")
+
+# Remove extended attributes from the staged copy only. Resource forks and Finder
+# metadata are prohibited in signed bundles. Original binaries are untouched.
+run("xattr", "-cr", app)
+# Sign standalone helpers, loose dylibs and plugins before signing containers.
+# The main executable is signed by codesign on the enclosing application, not
+# independently. Framework binaries are signed by their framework container.
+main = macos / "uminta-qt"
+framework_roots = sorted(frameworks.glob("*.framework"))
+sign_log = evidence / "signing.txt"
+def sign(path):
+    print(f"Signing {path.relative_to(app) if path != app else app.name}", flush=True)
+    with sign_log.open("a") as log:
+        log.write(f"Signing {path}\n")
+        log.write(run("codesign", "--force", "--sign", "-", path))
+        log.write(run("codesign", "--verify", "--strict", "--verbose=2", path))
+for dst in work:
+    if dst == main or any(dst.is_relative_to(root) for root in framework_roots):
+        continue
+    sign(dst)
+for framework in framework_roots:
+    sign(framework)
+sign(app)
+with sign_log.open("a") as log:
+    log.write(run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app))
 (evidence / "packaged-mach-o-SHA256SUMS").write_text("".join(
     f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(app)}\n" for p in sorted(work)))
 print(f"Audited {len(work)} Mach-O files and {len(kegs)} dependency versions")

@@ -76,8 +76,13 @@ jobs:
             test -s "evidence/$name-loaded-libraries.txt"
             if grep -E '/opt/homebrew/|/usr/local/|/Users/runner/work/_temp/uminta-(openssl|capnp)' "evidence/$name-loaded-libraries.txt"; then exit 1; fi
           done
+          grep -F "$APP/Contents/PlugIns/platforms/libqcocoa.dylib" evidence/uminta-qt-loaded-libraries.txt
           mkdir output
           ditto -c -k --sequesterRsrc --keepParent "$APP" output/uminta-macos-arm64-portable.zip
+          CHECK="$(mktemp -d "$RUNNER_TEMP/uminta-archive-check.XXXXXX")"
+          ditto -x -k output/uminta-macos-arm64-portable.zip "$CHECK"
+          codesign --verify --deep --strict --verbose=2 "$CHECK/Uminta.app"
+          (cd "$CHECK/Uminta.app"; shasum -a 256 -c "$GITHUB_WORKSPACE/evidence/packaged-mach-o-SHA256SUMS")
           (cd output; shasum -a 256 uminta-macos-arm64-portable.zip > SHA256SUMS)
           cp output/SHA256SUMS evidence/portable-archive-SHA256SUMS
           (cd input/qualification; shasum -a 256 -c SHA256SUMS)
