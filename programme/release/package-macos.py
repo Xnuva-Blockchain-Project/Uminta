@@ -192,7 +192,11 @@ for formula, version in sorted(kegs):
     (out / "provenance.txt").write_text(f"{formula} {version}\nhttps://formulae.brew.sh/formula/{formula}\n")
 
 (resources / "qt.conf").write_text("[Paths]\nPrefix = .\nPlugins = PlugIns\n")
-(macos / "qt.conf").write_text("[Paths]\nPrefix = .\nPlugins = PlugIns\n")
+# Qt resolves Prefix relative to Contents on macOS. Configuration belongs
+# in Resources, not in MacOS where codesign expects nested executable code.
+expected_macos = {p for p in work if p.parent == macos}
+if set(macos.iterdir()) != expected_macos:
+    raise RuntimeError("Unexpected non-executable entry in Contents/MacOS")
 with (contents / "Info.plist").open("wb") as f:
     plistlib.dump({"CFBundleExecutable": "uminta-qt", "CFBundleIdentifier": "org.xnuva.uminta",
                    "CFBundleName": "Uminta", "CFBundlePackageType": "APPL",
