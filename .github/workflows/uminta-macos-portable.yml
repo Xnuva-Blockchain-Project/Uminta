@@ -61,8 +61,33 @@ jobs:
           brew install --force-bottle llvm@21 libevent sqlite zeromq qrencode \
             brotli dbus double-conversion freetype glib harfbuzz icu4c@79 \
             jpeg-turbo libb2 libpng md4c openssl@4 pcre2 zstd
-          # Pour the checksum-verified local bottle, retaining its original keg name.
-          HOMEBREW_NO_INSTALL_UPGRADE=1 brew install --force-bottle "$QT_BOTTLE"
+          # Fetch historical bottles for every observed potentially relevant
+          # version discrepancy, using upstream immutable digests. Keep the
+          # current CA trust store; it is not a Mach-O runtime dependency.
+          export HOMEBREW_NO_INSTALL_UPGRADE=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          while read -r FORMULA VERSION SHA; do
+            REGISTRY_NAME="$(printf '%s' "$FORMULA" | sed 's/@\([0-9]\)/\/\1/')"
+            BOTTLE="$PWD/input/bottles/$FORMULA--$VERSION.arm64_sequoia.bottle.tar.gz"
+            TOKEN="$(curl --fail --silent --show-error --retry 3 "https://ghcr.io/token?service=ghcr.io&scope=repository:homebrew/core/$REGISTRY_NAME:pull" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
+            echo "::add-mask::$TOKEN"
+            curl --fail --location --silent --show-error --retry 3 \
+              -H "Authorization: Bearer $TOKEN" \
+              "https://ghcr.io/v2/homebrew/core/$REGISTRY_NAME/blobs/sha256:$SHA" -o "$BOTTLE"
+            unset TOKEN
+            printf '%s  %s\n' "$SHA" "$BOTTLE" | shasum -a 256 -c -
+            printf '%s  %s\n' "$SHA" "$(basename "$BOTTLE")" >> evidence/historical-bottle-SHA256SUMS
+            # Local bottle installation is intentionally limited to this disposable runner.
+            # Do not remove the existing keg: other runner tools may still use it.
+            if brew list --versions "$FORMULA" >/dev/null 2>&1; then
+              brew unlink "$FORMULA"
+            fi
+            brew install --force-bottle --ignore-dependencies "$BOTTLE"
+            test -d "/opt/homebrew/Cellar/$FORMULA/$VERSION"
+            test "$(cd "/opt/homebrew/opt/$FORMULA" && pwd -P)" = "/opt/homebrew/Cellar/$FORMULA/$VERSION"
+          done < programme/release/macos-historical-bottles.txt
+          # Pour the checksum-verified local Qt bottle, retaining its original keg name.
+          brew install --force-bottle --ignore-dependencies "$QT_BOTTLE"
           test "$(brew --prefix qtbase)" = /opt/homebrew/opt/qtbase
           test "$(cd "$(brew --prefix qtbase)" && pwd -P)" = /opt/homebrew/Cellar/qtbase/6.12.0_2
           brew list --versions > evidence/packaging-packages.txt
@@ -72,9 +97,19 @@ jobs:
               return {s[0]: set(s[1:]) for line in Path(p).read_text().splitlines() if (s := line.split())}
           old = versions("input/build-evidence/packages.txt")
           new = versions("evidence/packaging-packages.txt")
+          from subprocess import check_output
+          roots = ("llvm@21", "libevent", "sqlite", "zeromq", "qrencode", "qtbase",
+                   "brotli", "dbus", "double-conversion", "freetype", "glib", "harfbuzz",
+                   "icu4c@79", "jpeg-turbo", "libb2", "libpng", "md4c", "openssl@4", "pcre2", "zstd",
+                   "openssl@3", "xz", "libgpg-error")
           for name in ("llvm@21", "libevent", "sqlite", "zeromq", "qrencode", "qtbase"):
               if not old.get(name) or old[name] != new.get(name):
                   raise SystemExit(f"Runtime version mismatch: {name}: {old.get(name)} vs {new.get(name)}")
+          for name in roots:
+              active = Path(check_output(["brew", "--prefix", name], text=True).strip()).resolve(strict=True)
+              if active.parent.name != name or active.name not in old.get(name, set()) or active.name not in new.get(name, set()):
+                  raise SystemExit(f"Runtime version mismatch: {name}: original={old.get(name)}, installed={new.get(name)}, active={active}")
+              print(f"{name}: {active.name} matches original manifest")
           PY
       - name: Bundle and audit existing binaries
         run: |
