@@ -2,18 +2,12 @@ name: Uminta cross-platform qualification
 on:
   workflow_dispatch:
     inputs:
-      phase:
-        description: Preflight checks or full qualification build
-        type: choice
-        default: preflight
-        options:
-          - preflight
-          - build
       platform:
         description: Platform to qualify
         type: choice
-        default: all
+        default: windows-and-macos
         options:
+          - windows-and-macos
           - all
           - ubuntu-x86_64
           - windows-x86_64
@@ -24,7 +18,7 @@ jobs:
   build:
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.platform == 'ubuntu-x86_64' && '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"}]}' || inputs.platform == 'windows-x86_64' && '{"include":[{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"}]}' || inputs.platform == 'macos-arm64' && '{"include":[{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}' || '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"},{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"},{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}') }}
+      matrix: ${{ fromJSON(inputs.platform == 'windows-and-macos' && '{"include":[{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"},{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}' || inputs.platform == 'ubuntu-x86_64' && '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"}]}' || inputs.platform == 'windows-x86_64' && '{"include":[{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"}]}' || inputs.platform == 'macos-arm64' && '{"include":[{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}' || '{"include":[{"platform":"ubuntu-x86_64","runner":"ubuntu-22.04","host":"x86_64-pc-linux-gnu"},{"platform":"windows-x86_64","runner":"ubuntu-24.04","host":"x86_64-w64-mingw32"},{"platform":"macos-arm64","runner":"macos-15","host":"arm64-apple-darwin"}]}') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     defaults:
@@ -118,7 +112,7 @@ jobs:
           esac
           git diff --exit-code
       - name: Build verified Cap'n Proto 1.5.0
-        if: inputs.phase == 'build' && matrix.platform != 'windows-x86_64'
+        if: matrix.platform != 'windows-x86_64'
         run: |
           set -euxo pipefail
           CAPNP="$RUNNER_TEMP/uminta-capnp"
@@ -130,7 +124,7 @@ jobs:
           if [[ "$PLATFORM" == ubuntu-x86_64 ]]; then
             extra+=(-DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12)
           fi
-          cmake -S "$RUNNER_TEMP/capnp-src" -B "$RUNNER_TEMP/capnp-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$CAPNP" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF -DWITH_OPENSSL=OFF -DWITH_ZLIB=OFF "${extra[@]}"
+          cmake -S "$RUNNER_TEMP/capnp-src" -B "$RUNNER_TEMP/capnp-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$CAPNP" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF -DWITH_OPENSSL=OFF -DWITH_ZLIB=OFF ${extra[@]+"${extra[@]}"}
           cmake --build "$RUNNER_TEMP/capnp-build" --parallel 2
           cmake --install "$RUNNER_TEMP/capnp-build"
           "$CAPNP/bin/capnp" --version | tee evidence/capnp-version.txt
@@ -138,13 +132,16 @@ jobs:
           test -f "$CAPNP/lib/cmake/CapnProto/CapnProtoConfig.cmake"
           echo "CAPNP=$CAPNP" >> "$GITHUB_ENV"
       - name: Build pinned dependencies and OpenSSL
-        if: inputs.phase == 'build'
         run: |
           set -euxo pipefail
           SSL="$RUNNER_TEMP/uminta-openssl"
           if [[ "$PLATFORM" == windows-x86_64 ]]; then
             make -C core/depends HOST="$HOST" NO_IPC=1 -j2 LOG=1
             SSL="$PWD/core/depends/$HOST"
+            test -f "$SSL/boost/include/boost/multiprecision/cpp_int.hpp"
+            printf '%s\n' '#include <boost/multiprecision/cpp_int.hpp>' 'int main() { boost::multiprecision::cpp_int n = 1; n <<= 256; return n > 0 ? 0 : 1; }' > "$RUNNER_TEMP/boost-probe.cpp"
+            x86_64-w64-mingw32-g++-posix -std=c++20 -I"$SSL/boost/include" -c "$RUNNER_TEMP/boost-probe.cpp" -o "$RUNNER_TEMP/boost-probe.obj"
+            file "$RUNNER_TEMP/boost-probe.obj" | tee evidence/boost-multiprecision.txt
           fi
           echo "SSL=$SSL" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/ssl-src"
@@ -160,7 +157,6 @@ jobs:
           make -j2
           make install_sw
       - name: Configure and build qualification executables
-        if: inputs.phase == 'build'
         run: |
           set -euxo pipefail
           extra=()
@@ -178,7 +174,7 @@ jobs:
             -DENABLE_WALLET=ON -DXNUVA_ENABLE_RANDOMX=ON -DXNUVA_ENABLE_QUANTUMSHIELD=ON \
             -DXNUVA_NATIVE_CPU_MINING=ON -DXNUVA_SHARED_LOCALISATION=ON \
             -DWITH_ZMQ=ON -DWITH_QRENCODE=ON -DBUILD_TESTS=OFF -DBUILD_TESTING=OFF \
-            -DUMINTA_PRODUCTION_CANDIDATE=OFF "${extra[@]}" 2>&1 | tee evidence/configure.log
+            -DUMINTA_PRODUCTION_CANDIDATE=OFF ${extra[@]+"${extra[@]}"} 2>&1 | tee evidence/configure.log
           for flag in BUILD_DAEMON BUILD_CLI BUILD_GUI BUILD_WALLET_TOOL ENABLE_WALLET XNUVA_ENABLE_RANDOMX XNUVA_ENABLE_QUANTUMSHIELD XNUVA_NATIVE_CPU_MINING; do
             grep -qx "$flag:BOOL=ON" build/CMakeCache.txt
           done
@@ -192,7 +188,6 @@ jobs:
           cp build/CMakeCache.txt evidence/
           cmake --build build --parallel 2 2>&1 | tee evidence/build.log
       - name: Collect qualification artifacts
-        if: inputs.phase == 'build'
         run: |
           set -euxo pipefail
           mkdir -p qualification
@@ -226,7 +221,6 @@ jobs:
           fi
           tar -czf qualification-$PLATFORM.tar.gz qualification
       - name: Upload qualification output (public repository visibility applies)
-        if: inputs.phase == 'build'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: qualification-${{ matrix.platform }}
