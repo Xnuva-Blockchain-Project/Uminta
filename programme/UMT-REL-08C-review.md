@@ -10,3 +10,7 @@ Campaign 2 (48776314195) failed on Windows (missing Makefile), Ubuntu (Cap'n Pro
 - Build artifacts record architecture, dynamic dependencies, configuration and checksums. Native Windows runtime, ML-DSA sign/verify, RandomX/Shield transaction acceptance, macOS bundle/runtime portability and all other release gates remain open. No CI run or native runtime test was performed for this corrective commit.
 - Independent review before next full build; do not infer successful compilation from this change.
 
+
+## Independent review follow-up
+
+Dot verified the 82 dependency files and identified two configuration assertion defects. Windows now asserts the effective IPC OFF configuration summary rather than depending on a BOOL cache type. Unix CapnProto_DIR is explicitly typed PATH and the exact-path assertion remains; effective IPC ON is also checked. LLVM 21 approach accepted at source level; clean macOS runtime without Homebrew remains a separate qualification gate. No build or preflight has run for this follow-up.
