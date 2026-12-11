@@ -67,6 +67,8 @@ Canonical mainnet genesis:
 2747cbcdc7fe738c13bb2aa2c317a2bc947710dc338a12fbdb5608b6ed5ee6e4
 ```
 
+For package provenance, current limitations and the ongoing alpha acceptance checklist, see [Alpha testing guide](docs/ALPHA_TESTING.md).
+
 ## Community testing and security
 
 We welcome successful test reports, bug reports, independent code review and constructive criticism. Include your operating system, executable version, reproduction steps and relevant redacted logs. Public block and transaction identifiers may be useful for accounting or network acceptance reports. Never disclose private keys, wallet files, passphrases or RPC credentials.
@@ -89,7 +91,7 @@ Uminta is the planned permanent voluntary inbound swap option for holders of the
 | Resource | Purpose |
 |---|---|
 | [core/](core/) | Active native application source |
-| [INSTALL](INSTALL) | Development build reference; historical wording may predate the alpha |
+| [INSTALL](INSTALL) | Development build reference and alpha installation guidance |
 | [Engineering register](UMINTA-ENGINEERING-REGISTER.md) | Qualification history, scoped passes and outstanding production gates |
 | [Mainnet operations](programme/operations/MAINNET-NETWORK.md) | Network configuration and operational history |
 | [Golden Standard](https://github.com/Xnuva-Blockchain-Project/Golden-Standard-Modernisation) | Shared engineering and production acceptance requirements |

@@ -1,5 +1,5 @@
 # Uminta Profundus — authoritative engineering register
-Date: 2026-12-06. Status: founding development, NOT a release or a runnable Uminta network.
+Founded: 2026-12-06. Current status (11 December 2026): public Christmas Alpha v0.1.0-alpha.1 is published on the live mainnet; official production qualification remains open. See the latest dated disposition at the end of this register. Earlier entries are historical evidence, not current release instructions.
 
 ## First mainnet block and operational Shield status — 8 December 2026, 20:00 UTC
 
@@ -945,3 +945,16 @@ Report ordinary defects at https://github.com/Xnuva-Blockchain-Project/Uminta/is
 ### Approval boundary
 
 Next: final package review by Dot and Gemini, owner authorisation of exact assets and warnings, and only then tag/publication. Preserve all earlier scoped passes. Use alpha phase to gather missing UMT-REL-11 production evidence rather than repeat historical campaigns. No publication or operational changes made.
+
+
+## 11 December 2026 — UMT-REL-12 alpha publication and ongoing acceptance
+
+Owner explicitly authorised publication of all three alpha packages with full wallet, RandomX mining, staking and Quantum Shield functionality. GitHub release API confirms [v0.1.0-alpha.1](https://github.com/Xnuva-Blockchain-Project/Uminta/releases/tag/v0.1.0-alpha.1) published 19:09:55 UTC, draft=false, prerelease=true. This supersedes the pending-publication status above, not the UMT-REL-11 official production hold. Dot approved alpha preparation; separate final independent package approval and public-connection evidence were not established before owner-authorised publication. Owner confirmed private vulnerability reporting enabled and explicitly accepted non-notarized macOS alpha distribution; no claim of Dot/Gemini approval of that exception or Apple Gatekeeper acceptance.
+
+| Published archive | SHA-256 verified against GitHub release API and operator checks | Application build |
+|---|---|---|
+| qualification-ubuntu-x86_64.zip | 95b3d3b49d33ab6636de50dbbcb0c86ced937c4c75c8665c45f28d7464f74d87 | 329779ec55059e94ed6e50cc9f0193acaa31361c |
+| qualification-windows-x86_64.zip | 70792a90b9ad993c9fbe83b8ae3cde31d9f41367239be7bca21ef229963fac30 | b985abee2e34454fce7e4dc8929b3374ed80cd43 |
+| uminta-macos-arm64-portable.zip | d45356a35257d18cfce68e4712506618cca685cfb2083da4ee12a9745e103f1a | b985abee2e34454fce7e4dc8929b3374ed80cd43; packaging 9a5058e79c45a797423b18ee294ce4056e502f1e |
+
+The macOS published inner portable ZIP digest is distinct from its outer Actions artifact digest recorded above. No recompilation, application modification or permanent-node change for publication. Exact compiled identity remains 0.1.0-foundation-dev. See [public alpha testing guide](docs/ALPHA_TESTING.md) for the current outstanding evidence and reporting process. Existing scoped passes remain closed. Production declaration remains held; no live swap activation or mandatory historical-chain migration. Community reports supplement, not replace, independent production acceptance.

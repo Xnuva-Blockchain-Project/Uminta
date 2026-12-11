@@ -2,6 +2,8 @@
 
 **7 December 2026 | Public consultation draft — not an approved or active swap facility**
 
+> **Current status — 11 December 2026:** This dated proposal is retained for historical consultation only. The approved Uminta production envelope is 50 million ordinary issuance, 50 million inactive migration reserve and zero Uminta restitution issuance; see [consensus limits](../core/src/consensus/founding_issuance.h). The separate 10 million restitution and 40 million ordinary assumptions below are superseded. Historical Numoneta restitution remains separate. No conversion ratio or swap facility is approved or active; the public alpha does not activate swaps.
+
 > No action is required from holders. Do not send coins, wallet files, private keys or recovery phrases. The figures below are illustrative policy proposals, not guaranteed redemption terms, a launch announcement, or a statement of market value.
 
 ## Purpose

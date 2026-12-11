@@ -1,4 +1,14 @@
-Uminta Core — foundation development, NOT a production release.
+Uminta Core — public Christmas Alpha v0.1.0-alpha.1 (11 December 2026).
+Not a production-qualified release.
+
+End users: download the verified Ubuntu x86-64, Windows x86-64 or macOS ARM64
+archive from https://github.com/Xnuva-Blockchain-Project/Uminta/releases/tag/v0.1.0-alpha.1.
+Read README.md and docs/ALPHA_TESTING.md, verify SHA-256 before extraction,
+keep a separate Uminta data directory and back up wallets. The alpha uses
+real UMTA on mainnet; use only an amount you are prepared to lose.
+The macOS portable bundle is ad-hoc signed and not Apple-notarized.
+
+The commands below are development build references, not end-user installation steps.
 
 Active native application source: core/.
 Historical donor material is under programme/legacy-evidence/donor-source/ and is not an Uminta build entry point.
@@ -15,7 +25,9 @@ Native development configuration (requires pinned dependencies and OpenSSL 3.5+)
     cmake --build build/uminta-native --parallel 2
 
 See core/doc/build-unix.md and core/doc/dependencies.md for inherited dependency guidance.
-Native compilation and runtime are not yet qualified. Network startup and production
-candidate declaration intentionally fail closed until independent consensus and genesis
-are integrated. Do not install or launch this source against live wallets or networks.
+Native compilation and isolated startup/shutdown passed on all three alpha platforms.
+Mainnet is active; production declaration remains intentionally held pending final
+acceptance. Source builds are not automatically qualified release packages.
+Use the published archives for alpha testing; do not replace permanent nodes or
+existing wallets with unqualified development builds.
 Legacy build instructions and evidence are retained for reference only.
