@@ -1,54 +1,107 @@
-# Uminta Profundus (UMTA)
+# Uminta (UMTA)
 
-**E pluribus unum — One from many.**
+**Six histories. One currency.**
 
-An independent cryptocurrency under development by the XNUVA Blockchain Project. Uminta consolidates the engineering foundations of Aurzola, Denzuve, Duprezo, Asveru, Sestovi and Numoneta into one new blockchain and native client.
+*E pluribus unum — One from many.*
+
+Uminta is an independent, open-source cryptocurrency developed by the [XNUVA Blockchain Project](https://europazeus.org/). It brings together engineering developed across six legacy currencies into a new blockchain, combining native CPU mining, hybrid consensus and integrated Quantum Shield protection.
+
+## Christmas Alpha — v0.1.0-alpha.1
+
+**Released 11 December 2026 · Public mainnet alpha · Production qualification in progress**
+
+[**Download Uminta Christmas Alpha**](https://github.com/Xnuva-Blockchain-Project/Uminta/releases/tag/v0.1.0-alpha.1) · [Explore the blockchain](https://ezhscan.com/) · [Report a bug](https://github.com/Xnuva-Blockchain-Project/Uminta/issues)
+
+| Platform | Download |
+|---|---|
+| Ubuntu x86-64 | [ZIP archive](https://github.com/Xnuva-Blockchain-Project/Uminta/releases/download/v0.1.0-alpha.1/qualification-ubuntu-x86_64.zip) |
+| Windows x86-64 | [ZIP archive](https://github.com/Xnuva-Blockchain-Project/Uminta/releases/download/v0.1.0-alpha.1/qualification-windows-x86_64.zip) |
+| macOS Apple Silicon ARM64 | [Portable ZIP archive](https://github.com/Xnuva-Blockchain-Project/Uminta/releases/download/v0.1.0-alpha.1/uminta-macos-arm64-portable.zip) |
+
+The three packages passed native startup and shutdown qualification; public-network and broader production acceptance remain in progress. Verify the SHA-256 checksums in the [release notes](https://github.com/Xnuva-Blockchain-Project/Uminta/releases/tag/v0.1.0-alpha.1) before use. Executables retain their original compiled version identity, `0.1.0-foundation-dev`. The macOS bundle is ad-hoc signed, not Apple-notarized; Gatekeeper may restrict normal startup.
 
 > [!WARNING]
-> Development source only. As of 9 December 2026, all three permanent mainnet nodes have been upgraded to executable checkpoint `c4cefa9e9143`; the original first block was preserved. Subsequent operational configuration and documentation commits do not change that executable identity. See the [engineering register](UMINTA-ENGINEERING-REGISTER.md) and [mainnet network configuration](programme/operations/MAINNET-NETWORK.md). Recovery and production release qualification remain outstanding; official production release and public swaps remain unapproved. Do not deploy this branch as a release, send assets or share private keys in anticipation of migration.
+> This alpha runs on the live Uminta mainnet. Payments and staking use real UMTA, and software defects can cause permanent loss. Back up your wallet before testing and use only an amount you are prepared to lose. Production qualification is still in progress.
 
-## Founding specification
+## Features
 
-| Parameter | Design |
+- Native RandomX CPU mining, without an external miner.
+- Hybrid proof-of-work and proof-of-stake consensus.
+- Integrated Quantum Shield protected receiving, payments and staking. This is not a claim of complete quantum immunity.
+- Native graphical wallet, daemon, command-line client and wallet utility.
+- Long-term monetary issuance with explicit mining, staking and development accounting.
+- Independent genesis, network identity and blockchain history.
+
+## Monetary and network specification
+
+| Parameter | Specification |
 |---|---|
-| Maximum lifetime issuance | 100,000,000 UMTA, including conditional migration and restitution |
-| Atomic denomination | Prince (100,000,000 per UMTA) |
-| Genesis | Zero value; exact message `E pluribus unum` |
-| Block interval | Target 180 seconds |
+| Currency | Uminta (UMTA) |
+| Smallest denomination | Prince — 100,000,000 per UMTA |
+| Maximum lifetime issuance | 100,000,000 UMTA |
+| Ordinary issuance envelope | 50,000,000 UMTA |
+| Reserved migration envelope | 50,000,000 UMTA — inactive |
+| Uminta restitution issuance | Zero; historical Numoneta restitution remains separate |
+| Genesis | Zero value; message `E pluribus unum` |
+| Target block interval | 180 seconds |
 | Ordinary emission | 256 nominal years; 44,851,200 scheduled blocks; six Fibonacci-inspired epochs |
-| Consensus | RandomX CPU mining and selective proof of stake |
-| Public subsidy split | 61.8% mining / 38.2% staking, after development deduction |
+| Public subsidy allocation | 61.8% mining / 38.2% staking after development deduction; cumulative category limits, not a guaranteed reward per block |
 | Development contribution | 1% of actual ordinary issuance; 0.5% of transaction fees |
-| Security | Quantum Shield integration and consensus qualification required from inception |
+| Mainnet P2P port | 28342 |
+| Mainnet RPC port | 28341 — keep private |
 | Licence | MIT for project-owned code, subject to preserved third-party notices |
 
-The design is not a statement of implemented or independently audited consensus. The full native client has not yet been qualified. Ticker clearance, final migration budgets, claim verification and security remain outstanding.
+See the [production issuance limits and accounting implementation](core/src/consensus/founding_issuance.h) and the [engineering register](UMINTA-ENGINEERING-REGISTER.md) for precise rules and qualification scope.
 
-## Seven-currency development strategy — 8 December 2026
+## Getting started
 
-Following the establishment of the Uminta mainnet, the project has approved resumption of the independent modernisation programmes of Aurzola, Denzuve, Duprezo, Asveru, Sestovi and Numoneta. This supersedes the development freeze announced on 6 December 2026. Uminta is an independent currency and the reference technological foundation for future modernisation, not a replacement for the six existing chains. Preserve their separate genesis, histories, ownership, monetary policies and previously qualified work. Complete Uminta first, then modernise the other currencies methodically, one at a time, with independent engineering review and applicable Golden Standard qualification. No live network or consensus changes are authorised by this decision.
+1. Download the package for your platform from the official release.
+2. Verify its SHA-256 checksum and follow the release-specific dependency and launch guidance.
+3. Keep Uminta data separate from other currencies. Never overwrite a legacy wallet or chainstate.
+4. Back up your wallet securely and allow synchronization before transacting. Keep RPC private and protect authentication credentials.
+5. Participate voluntarily in mining, staking, ordinary or protected transactions, and report your observations. Rewards are not guaranteed.
 
-Uminta remains the planned permanent voluntary inbound swap option for holders of all six currencies, subject to qualified procedures, verified deposits and entitlements, reserve availability, reconciliation and applicable requirements. Preserve recognised Numoneta historical restitution commitments and prevent duplicate claims. No compulsory conversion, guaranteed redemption, published conversion ratio or live swap activation is announced. Do not send assets or disclose private keys in anticipation of a swap. No action is required from holders.
+Canonical mainnet genesis:
 
-## Native source
+```text
+2747cbcdc7fe738c13bb2aa2c317a2bc947710dc338a12fbdb5608b6ed5ee6e4
+```
 
-The active native source is [core/](core/). Historical donor source and scripts are preserved under [programme/legacy-evidence/donor-source/](programme/legacy-evidence/donor-source/); they are not Uminta build entry points. See [INSTALL](INSTALL) for development build entry points.
+## Community testing and security
 
-## Development roadmap
+We welcome successful test reports, bug reports, independent code review and constructive criticism. Include your operating system, executable version, reproduction steps and relevant redacted logs. Public block and transaction identifiers may be useful for accounting or network acceptance reports. Never disclose private keys, wallet files, passphrases or RPC credentials.
 
-1. Independent genesis, addresses, network identifiers and data paths.
-2. Integrate pinned RandomX, selective staking and Quantum Shield components.
-3. Enforce exact cumulative issuance, reward provenance and reorganisation accounting.
-4. Qualify the native wallet, GUI, CPU miner and node with reproducible builds.
-5. Test isolated multi-node operation, recovery and sustained operation before release.
-6. Audit and qualify voluntary migration separately.
+- [Public issues and test feedback](https://github.com/Xnuva-Blockchain-Project/Uminta/issues)
+- [Private vulnerability reporting](https://github.com/Xnuva-Blockchain-Project/Uminta/security/advisories/new)
 
-The standalone ordinary emission arithmetic regression is recorded in the engineering register; it does not establish lifetime consensus enforcement or runtime qualification.
+The alpha retains wallet, mining, staking and Quantum Shield functionality for voluntary mainnet testing. Outstanding production acceptance includes mature staking, protected payment and fee accounting, network and competing-branch resilience, exact final-candidate sustained operation and desktop usability. The production declaration interlock remains in place. The published alpha does not constitute official production approval.
 
-## Source and licensing
+## Seven currencies, shared engineering
 
-The repository preserves donor history and attribution. Uminta-specific project contributions are licensed under the MIT licence; see [LICENSE](LICENSE), [COPYING](COPYING) and [native core notices](core/COPYING). Third-party components and submodules remain subject to their own licences and notices. Inherited paths, historical documents and names may still refer to donor currencies; they are not Uminta operating instructions. Do not use inherited deployment scripts as Uminta instructions.
+Uminta is a new independent currency and a technological foundation for the modernisation of [Aurzola](https://github.com/Xnuva-Blockchain-Project/Aurzola), [Denzuve](https://github.com/Xnuva-Blockchain-Project/Denzuve), [Duprezo](https://github.com/Xnuva-Blockchain-Project/Duprezo), [Asveru](https://github.com/Xnuva-Blockchain-Project/Asveru), [Sestovi](https://github.com/Xnuva-Blockchain-Project/Sestovi) and [Numoneta](https://github.com/Xnuva-Blockchain-Project/Numoneta). Each retains its own blockchain history, ownership and monetary policy.
 
-Security-sensitive findings should be reported privately to project maintainers through an available private reporting channel, not posted with credentials or exploitable details.
+The project intends to use staged alpha releases for the legacy currencies as their respective candidates become ready, reusing applicable qualified modules and evidence. This is a development strategy, not an announcement that those alpha packages are available.
 
-*E pluribus unum.*
+Uminta is the planned permanent voluntary inbound swap option for holders of the six legacy currencies. Swaps remain inactive pending qualified procedures, entitlement verification, reserve accounting and approval. There is no compulsory conversion, guaranteed redemption or published conversion ratio. Do not send assets or disclose private keys in anticipation of a swap.
+
+## Development and documentation
+
+| Resource | Purpose |
+|---|---|
+| [core/](core/) | Active native application source |
+| [INSTALL](INSTALL) | Development build reference; historical wording may predate the alpha |
+| [Engineering register](UMINTA-ENGINEERING-REGISTER.md) | Qualification history, scoped passes and outstanding production gates |
+| [Mainnet operations](programme/operations/MAINNET-NETWORK.md) | Network configuration and operational history |
+| [Golden Standard](https://github.com/Xnuva-Blockchain-Project/Golden-Standard-Modernisation) | Shared engineering and production acceptance requirements |
+| [Historical donor evidence](programme/legacy-evidence/donor-source/) | Preserved historical reference, not a build or deployment entry point |
+
+Use the published alpha archives for end-user testing. Main is the development source; a source commit is not automatically a qualified distribution package. Previously completed functional qualification remains valid within its tested scope.
+
+## Licence and attribution
+
+Uminta-specific contributions are licensed under the MIT licence. See [LICENSE](LICENSE), [COPYING](COPYING) and [native core notices](core/COPYING). The repository preserves donor history and attribution; third-party components and submodules retain their respective licences and notices. Inherited names and historical instructions are not Uminta operating guidance.
+
+---
+
+**Six histories. One currency.**  
+[XNUVA Blockchain Project](https://europazeus.org/) · [EZHScan](https://ezhscan.com/) · Christmas 2026
