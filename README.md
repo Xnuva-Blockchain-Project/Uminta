@@ -1,5 +1,8 @@
 # Uminta (UMTA)
 
+> [!IMPORTANT]
+> **Current software:** Use the [Christmas Alpha v0.1.0-alpha.1](https://github.com/Xnuva-Blockchain-Project/Uminta/releases/tag/v0.1.0-alpha.1) for downloads and the [main branch](https://github.com/Xnuva-Blockchain-Project/Uminta/tree/main) for maintained source. Earlier release tags and superseded development branches are historical engineering checkpoints only, not supported versions for new installation or mining.
+
 **Six histories. One currency.**
 
 *E pluribus unum — One from many.*
