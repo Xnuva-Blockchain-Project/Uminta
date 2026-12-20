@@ -21,7 +21,7 @@ if(ENABLE_WALLET)
   profundus_library(profundus_wallet_keys profundus-wallet-keys wallet_keys.cpp)
   target_link_libraries(profundus_wallet_keys PUBLIC profundus_validation)
   target_compile_definitions(xnuva_core_node PRIVATE XNUVA_QUANTUMSHIELD_WALLET_CANDIDATE=1)
-  target_sources(xnuva_core_wallet PRIVATE wallet/profundus_records.cpp)
+  target_sources(xnuva_core_wallet PRIVATE wallet/profundus_records.cpp wallet/profundus_record_store.cpp)
   target_compile_definitions(xnuva_core_wallet PRIVATE XNUVA_NATIVE_PROTECTED_CUSTODY=1)
   # Native protected wallet code references concrete chainstate, mempool and
   # founding producer functions in core_node, even when the offline wallet
