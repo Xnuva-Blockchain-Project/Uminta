@@ -1,12 +1,13 @@
 name: Beta reference native qualification
 on:
   push:
-    branches: [development/beta]
+    branches: [development/beta, development/beta-std-03-assembly]
     paths:
       - 'aurzola-core/**'
       - 'core/**'
       - 'programme/modules/**'
       - 'modules/**'
+      - 'beta-standardisation/**'
       - '.gitmodules'
       - '.github/workflows/beta-reference-native.yml'
   workflow_dispatch:
@@ -49,6 +50,12 @@ jobs:
           sudo apt-get install -y gcc-12 g++-12 cmake ninja-build libboost-dev libevent-dev libsqlite3-dev libzmq3-dev libqrencode-dev libgl1-mesa-dev libglu1-mesa-dev libopengl-dev qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools pkgconf curl perl
           dpkg-query -W > evidence/packages.txt
           git diff --exit-code
+      - name: Run consolidated standalone fixtures
+        if: github.ref == 'refs/heads/development/beta-std-03-assembly'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          CXX=g++-12 bash beta-standardisation/run-assembly-fixtures.sh "$CORE/src" 2>&1 | tee evidence/assembly-fixtures.log
       - name: Build verified Cap'n Proto 1.5.0
         shell: bash
         run: |
@@ -121,6 +128,65 @@ jobs:
         run: |
           set -euxo pipefail
           build/bin/test_bitcoin --run_test=net_peer_connection_tests --catch_system_error=no --log_level=test_suite --report_level=detailed -- DEBUG_LOG_OUT 2>&1 | tee evidence/peer-connection-test.log
+      - name: Compile consolidated executable and diagnostic targets
+        if: github.ref == 'refs/heads/development/beta-std-03-assembly'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          targets=(xnuva_daemon xnuva_node_ipc xnuva_rpc_cli xnuva_wallet_tool xnuva_randomx_selftest xnuva_randomx_wrong_seed_test xnuva_headerssync_regression)
+          if [[ "$CORE" == core ]]; then
+            targets+=(xnuva_founding_issuance_delta xnuva_founding_ledger_delta xnuva_founding_stake_delta xnuva_founding_hybrid_delta)
+          fi
+          cmake --build build --parallel 2 --target "${targets[@]}" 2>&1 | tee evidence/assembly-executable-build.log
+      - name: Run consolidated native regression suites
+        if: github.ref == 'refs/heads/development/beta-std-03-assembly'
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          suites=(historical_mining_readiness_tests native_mainnet_mining_gate_tests native_cpu_mining_tests pow_tests randomx_digest_cache_tests profundus_adapter_tests dbwrapper_tests coins_tests_dbbase validation_chainstate_tests validation_chainstatemanager_tests wallet_tests wallet_transaction_tests walletdb_tests walletload_tests ismine_tests node_init_tests)
+          for suite in "${suites[@]}"; do
+            if ! build/bin/test_bitcoin --run_test="$suite" --catch_system_error=no --log_level=test_suite --report_level=detailed -- DEBUG_LOG_OUT 2>&1 | tee "evidence/$suite.log"; then
+              echo "FAIL $suite" | tee -a evidence/assembly-suite-status.txt
+              failed=1
+            else
+              echo "PASS $suite" | tee -a evidence/assembly-suite-status.txt
+            fi
+          done
+          exit "$failed"
+      - name: Run native RandomX and header-sync diagnostics
+        if: github.ref == 'refs/heads/development/beta-std-03-assembly'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          for executable in xnuva-randomx-selftest xnuva-randomx-wrong-seed-test xnuva-headerssync-regression; do
+            build/bin/"$executable" 2>&1 | tee "evidence/$executable.log"
+          done
+      - name: Run Uminta founding issuance and hybrid diagnostics
+        if: github.ref == 'refs/heads/development/beta-std-03-assembly' && github.repository == 'Xnuva-Blockchain-Project/Uminta'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          build/bin/uminta-issuance-delta 2>&1 | tee evidence/uminta-issuance-delta.log
+          build/bin/uminta-ledger-delta "$RUNNER_TEMP/assembly-ledger-db" 2>&1 | tee evidence/uminta-ledger-delta.log
+          build/bin/uminta-stake-delta 2>&1 | tee evidence/uminta-stake-delta.log
+          build/bin/uminta-hybrid-delta "$RUNNER_TEMP/assembly-hybrid-db" 2>&1 | tee evidence/uminta-hybrid-delta.log
+      - name: Run isolated startup and recovery functional tests
+        if: github.ref == 'refs/heads/development/beta-std-03-assembly'
+        shell: bash
+        run: |
+          set -uo pipefail
+          failed=0
+          test -f build/test/config.ini || exit 1
+          for name in feature_init feature_reindex_init feature_reindex feature_shutdown wallet_reindex; do
+            if ! python3 "$CORE/test/functional/$name.py" --configfile="$PWD/build/test/config.ini" --tmpdir="$RUNNER_TEMP/assembly-$name" 2>&1 | tee "evidence/$name.log"; then
+              echo "FAIL $name" | tee -a evidence/assembly-functional-status.txt
+              failed=1
+            else
+              echo "PASS $name" | tee -a evidence/assembly-functional-status.txt
+            fi
+          done
+          exit "$failed"
       - name: Upload engineering evidence only
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

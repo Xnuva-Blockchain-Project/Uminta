@@ -7,6 +7,7 @@
 #include <kernel/chainparams.h>
 #include <net.h>
 #include <node/context.h>
+#include <node/stake_producer_lifecycle.h>
 #include <script/interpreter.h>
 #include <util/signalinterrupt.h>
 #include <validation.h>
@@ -68,7 +69,7 @@ inline bool SubmitFoundingStake(NodeContext& node,const std::string& hex,std::st
         LOCK(cs_main);
         if (stop.stop_requested() || chain.m_interrupt || node.exit_status.load()!=EXIT_SUCCESS) return false;
         const auto* tip=chain.ActiveChain().Tip();
-        if (!tip || tip->GetBlockHash()!=block->hashPrevBlock) return false;
+        if (!stake_producer::ParentIsCurrent(tip,block->hashPrevBlock)) return false;
         chain.UpdateUncommittedBlockStructures(*block,tip);
     }
     const auto admission_guard=[&node,&wallet_guard] {
@@ -77,7 +78,6 @@ inline bool SubmitFoundingStake(NodeContext& node,const std::string& hex,std::st
     };
     if (!chain.ProcessNewBlock(block,true,true,nullptr,stop,admission_guard)) return false;
     LOCK(cs_main);
-    const auto* accepted=chain.m_blockman.LookupBlockIndex(id);
-    return accepted && chain.ActiveChain().Contains(accepted);
+    return stake_producer::FindActiveAcceptedBlock(chain,id)!=nullptr;
 }
 } // namespace node

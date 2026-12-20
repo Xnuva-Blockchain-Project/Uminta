@@ -1716,9 +1716,10 @@ CAmount CWallet::GetDebit(const CTransaction& tx) const
     CAmount nDebit = 0;
     for (const CTxIn& txin : tx.vin)
     {
-        nDebit += GetDebit(txin);
-        if (!MoneyRange(nDebit))
+        const auto sum = xnuva::amount::CheckedAdd(nDebit, GetDebit(txin), MAX_MONEY);
+        if (!sum)
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nDebit = *sum;
     }
     return nDebit;
 }

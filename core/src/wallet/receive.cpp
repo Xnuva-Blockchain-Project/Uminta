@@ -6,6 +6,7 @@
 #include <consensus/consensus.h>
 #include <util/check.h>
 #include <wallet/receive.h>
+#include <wallet/accounting_safety.h>
 #include <wallet/transaction.h>
 #include <wallet/wallet.h>
 
@@ -14,10 +15,8 @@ bool InputIsMine(const CWallet& wallet, const CTxIn& txin)
 {
     AssertLockHeld(wallet.cs_wallet);
     const CWalletTx* prev = wallet.GetWalletTx(txin.prevout.hash);
-    if (prev && txin.prevout.n < prev->tx->vout.size()) {
-        return wallet.IsMine(prev->tx->vout[txin.prevout.n]);
-    }
-    return false;
+    const auto* output = accounting::FindParentOutput(prev, txin.prevout.n);
+    return output && wallet.IsMine(*output);
 }
 
 bool AllInputsMine(const CWallet& wallet, const CTransaction& tx)
@@ -42,9 +41,10 @@ CAmount TxGetCredit(const CWallet& wallet, const CTransaction& tx)
     CAmount nCredit = 0;
     for (const CTxOut& txout : tx.vout)
     {
-        nCredit += OutputGetCredit(wallet, txout);
-        if (!MoneyRange(nCredit))
+        const auto sum = xnuva::amount::CheckedAdd(nCredit, OutputGetCredit(wallet, txout), MAX_MONEY);
+        if (!sum)
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nCredit = *sum;
     }
     return nCredit;
 }
@@ -90,9 +90,10 @@ CAmount TxGetChange(const CWallet& wallet, const CTransaction& tx)
     CAmount nChange = 0;
     for (const CTxOut& txout : tx.vout)
     {
-        nChange += OutputGetChange(wallet, txout);
-        if (!MoneyRange(nChange))
+        const auto sum = xnuva::amount::CheckedAdd(nChange, OutputGetChange(wallet, txout), MAX_MONEY);
+        if (!sum)
             throw std::runtime_error(std::string(__func__) + ": value out of range");
+        nChange = *sum;
     }
     return nChange;
 }
@@ -222,10 +223,9 @@ bool CachedTxIsTrusted(const CWallet& wallet, const CWalletTx& wtx, std::set<Txi
     {
         // Transactions not sent by us: not trusted
         const CWalletTx* parent = wallet.GetWalletTx(txin.prevout.hash);
-        if (parent == nullptr) return false;
-        const CTxOut& parentOut = parent->tx->vout[txin.prevout.n];
-        // Check that this specific input being spent is trusted
-        if (!wallet.IsMine(parentOut)) return false;
+        const auto* parentOut = accounting::FindParentOutput(parent, txin.prevout.n);
+        // Check that this specific input exists and is ours.
+        if (!parentOut || !wallet.IsMine(*parentOut)) return false;
         // If we've already trusted this parent, continue
         if (trusted_parents.contains(parent->GetHash())) continue;
         // Recurse to check that the parent is also trusted

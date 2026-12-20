@@ -50,6 +50,7 @@
 #include <node/blockstorage.h>
 #include <node/caches.h>
 #include <node/chainstate.h>
+#include <node/startup_recovery.h>
 #include <node/chainstatemanager_args.h>
 #include <node/context.h>
 #include <node/interface_ui.h>
@@ -1373,6 +1374,9 @@ static ChainstateLoadResult InitAndLoadChainstate(
     const kernel::CacheSizes& cache_sizes,
     const ArgsManager& args)
 {
+    // Do not tear down or reopen databases for a cancelled startup.
+    if (ShutdownRequested(node)) return {ChainstateLoadStatus::INTERRUPTED, {}};
+
     // This function may be called twice, so any dirty state must be reset.
     node.notifications->setChainstateLoaded(false); // Drop state, such as a cached tip block
     node.mempool.reset();
@@ -1418,6 +1422,8 @@ static ChainstateLoadResult InitAndLoadChainstate(
     // the blocks tree db, and wipes existing block files in case of a reindex.
     // The coinsdb is opened at a later point on LoadChainstate.
     Assert(!node.chainman); // Was reset above
+    // Check again immediately before opening or wiping the database.
+    if (ShutdownRequested(node)) return {ChainstateLoadStatus::INTERRUPTED, {}};
     try {
         node.chainman = std::make_unique<ChainstateManager>(*Assert(node.shutdown_signal), chainman_opts, blockman_opts);
     } catch (dbwrapper_error& e) {
@@ -1472,6 +1478,7 @@ static ChainstateLoadResult InitAndLoadChainstate(
     };
     auto [status, error] = catch_exceptions([&] { return LoadChainstate(chainman, cache_sizes, options); });
     if (status == node::ChainstateLoadStatus::SUCCESS) {
+        if (ShutdownRequested(node)) return {ChainstateLoadStatus::INTERRUPTED, {}};
         uiInterface.InitMessage(_("Verifying blocks…"));
         if (chainman.m_blockman.m_have_pruned && options.check_blocks > MIN_BLOCKS_TO_KEEP) {
             LogWarning("pruned datadir may not have more than %d blocks; only checking available blocks\n",
@@ -1479,6 +1486,7 @@ static ChainstateLoadResult InitAndLoadChainstate(
         }
         std::tie(status, error) = catch_exceptions([&] { return VerifyLoadedChainstate(chainman, options); });
         if (status == node::ChainstateLoadStatus::SUCCESS) {
+            if (ShutdownRequested(node)) return {ChainstateLoadStatus::INTERRUPTED, {}};
             LogInfo("Block index and chainstate loaded");
             node.notifications->setChainstateLoaded(true);
         }
@@ -1925,20 +1933,25 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
         do_reindex_chainstate,
         kernel_cache_sizes,
         args);
-    if (status == ChainstateLoadStatus::FAILURE && !do_reindex && !ShutdownRequested(node)) {
-        // suggest a reindex
-        bool do_retry{HasTestOption(args, "reindex_after_failure_noninteractive_yes") ||
-            uiInterface.ThreadSafeQuestion(
-            error + Untranslated(".\n\n") + _("Do you want to rebuild the databases now?"),
-            error.original + ".\nPlease restart with -reindex or -reindex-chainstate to recover.",
-            CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT)};
-        if (!do_retry) {
+    if (status == ChainstateLoadStatus::FAILURE && !do_reindex) {
+        const auto decision = node::DecideReindexRetry(
+            [&] { return ShutdownRequested(node); },
+            [&] {
+                return HasTestOption(args, "reindex_after_failure_noninteractive_yes") ||
+                    uiInterface.ThreadSafeQuestion(
+                        error + Untranslated(".\n\n") + _("Do you want to rebuild the databases now?"),
+                        error.original + ".\nPlease restart with -reindex or -reindex-chainstate to recover.",
+                        CClientUIInterface::MSG_ERROR | CClientUIInterface::BTN_ABORT);
+            });
+        if (decision == node::ReindexRetryDecision::INTERRUPTED) {
+            LogInfo("Shutdown requested. Exiting.");
+            return true;
+        }
+        if (decision == node::ReindexRetryDecision::DECLINED) {
             return false;
         }
+        // Never reset an asynchronous shutdown request to permit a retry.
         do_reindex = true;
-        if (!Assert(node.shutdown_signal)->reset()) {
-            LogError("Internal error: failed to reset shutdown signal.\n");
-        }
         std::tie(status, error) = InitAndLoadChainstate(
             node,
             do_reindex,
@@ -1948,6 +1961,9 @@ bool AppInitMain(NodeContext& node, interfaces::BlockAndHeaderTipInfo* tip_info)
     }
     if (status != ChainstateLoadStatus::SUCCESS && status != ChainstateLoadStatus::INTERRUPTED) {
         return InitError(error);
+    }
+    if (status == ChainstateLoadStatus::INTERRUPTED && !ShutdownRequested(node)) {
+        return InitError(_("Chainstate initialization interrupted without a shutdown request."));
     }
 
     // As LoadBlockIndex can take several minutes, it's possible the user
