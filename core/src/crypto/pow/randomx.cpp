@@ -2,6 +2,7 @@
 // Chain-specific activation and mining policy are external.
 // The shared engine returns RAW bytes: preserve them without endianness reversal.
 #include <crypto/pow/randomx.h>
+#include <crypto/pow/randomx_digest_cache.h>
 
 #include <primitives/block.h>
 #include <streams.h>
@@ -9,8 +10,6 @@
 
 #include <array>
 #include <cstring>
-#include <map>
-#include <mutex>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -77,13 +76,8 @@ uint256 RandomXHeaderHashV2(const CBlockHeader& header,
     std::memcpy(bytes.data(), serialized.data(), bytes.size());
     using Key = std::pair<std::array<unsigned char, 80>, uint256>;
     const Key key{bytes, seed_block_id};
-    static std::mutex digest_mutex;
-    static std::map<Key, uint256> digests;
-    {
-        const std::lock_guard lock(digest_mutex);
-        const auto it = digests.find(key);
-        if (it != digests.end()) return it->second;
-    }
+    static RandomXDigestCache<Key, uint256, 8192> digests;
+    if (const auto digest = digests.Find(key)) return *digest;
 
     // Each calling thread owns its own VM and cache.
     // Never share a mutable RandomX VM between threads.
@@ -116,12 +110,7 @@ uint256 RandomXHeaderHashV2(const CBlockHeader& header,
     }
 
     const auto digest = cached.hasher->HashHeader(header);
-    {
-        const std::lock_guard lock(digest_mutex);
-        // A bounded process-only cache cannot become persistent trust.
-        if (digests.size() >= 8192) digests.clear();
-        digests.emplace(key, digest);
-    }
+    digests.Remember(key, digest);
     return digest;
 }
 

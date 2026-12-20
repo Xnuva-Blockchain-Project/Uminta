@@ -4,6 +4,8 @@
 
 #include <arith_uint256.h>
 #include <chain.h>
+#include <crypto/pow/randomx_digest_cache.h>
+#include <array>
 #include <consensus/pow/retarget_arithmetic.h>
 #include <consensus/pow/target_work.h>
 #include <chainparams.h>
@@ -365,6 +367,43 @@ BOOST_AUTO_TEST_CASE(neutral_target_work_contract)
         BOOST_CHECK(WorkForCompact<arith_uint256>(bits) == 0);
         BOOST_CHECK(GetBitsProof(bits) == 0);
     }
+}
+
+BOOST_AUTO_TEST_SUITE_END()
+
+
+BOOST_AUTO_TEST_SUITE(randomx_digest_cache_tests)
+
+BOOST_AUTO_TEST_CASE(exact_header_and_seed_identity_and_bounded_eviction)
+{
+    using Header = std::array<unsigned char, 80>;
+    using Key = std::pair<Header, uint256>;
+    xnuva::pow::RandomXDigestCache<Key, uint256, 2> cache;
+    const uint256 seed1{"0000000000000000000000000000000000000000000000000000000000000001"};
+    const uint256 seed2{"0100000000000000000000000000000000000000000000000000000000000001"};
+    const uint256 digest1{"0000000000000000000000000000000000000000000000000000000000000003"};
+    const uint256 digest2{"0000000000000000000000000000000000000000000000000000000000000004"};
+    Header h1{}, h2{};
+    h2.back() = 1;
+    const Key a{h1, seed1}, b{h1, seed2}, c{h2, seed1};
+    BOOST_CHECK(!cache.Find(a));
+    cache.Remember(a, digest1);
+    BOOST_REQUIRE(cache.Find(a).has_value());
+    BOOST_CHECK(*cache.Find(a) == digest1);
+    BOOST_CHECK(!cache.Find(b));
+    BOOST_CHECK(!cache.Find(c));
+    cache.Remember(a, digest2); // retain existing digest, not overwrite
+    BOOST_CHECK(*cache.Find(a) == digest1);
+    cache.Remember(b, digest2);
+    BOOST_CHECK(*cache.Find(b) == digest2);
+    cache.Remember(c, digest1); // clear-on-full behaviour is preserved
+    BOOST_CHECK(!cache.Find(a));
+    BOOST_CHECK(!cache.Find(b));
+    BOOST_CHECK(*cache.Find(c) == digest1);
+    cache.Remember(a, digest1);
+    cache.Remember(a, digest2); // duplicate at capacity also clears
+    BOOST_CHECK(!cache.Find(c));
+    BOOST_CHECK(*cache.Find(a) == digest2);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
