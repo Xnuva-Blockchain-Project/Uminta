@@ -35,7 +35,7 @@ struct LogIPsTestingSetup : public TestingSetup {
         : TestingSetup{ChainType::MAIN, {.extra_args = {"-logips"}}} {}
 };
 
-BOOST_FIXTURE_TEST_SUITE(net_peer_connection_tests, LogIPsTestingSetup)
+BOOST_AUTO_TEST_SUITE(peer_qualification_policy_tests)
 
 BOOST_AUTO_TEST_CASE(isolated_peer_qualification_slots)
 {
@@ -48,6 +48,10 @@ BOOST_AUTO_TEST_CASE(isolated_peer_qualification_slots)
     BOOST_CHECK_EQUAL(QualificationInboundSlots(true, false, 8, 8).value_or(-1), 0);
     BOOST_CHECK_EQUAL(QualificationInboundSlots(true, false, 8, 9).value_or(-1), 0);
 }
+
+BOOST_AUTO_TEST_SUITE_END()
+
+BOOST_FIXTURE_TEST_SUITE(net_peer_connection_tests, LogIPsTestingSetup)
 
 
 static CService ip(uint32_t i)

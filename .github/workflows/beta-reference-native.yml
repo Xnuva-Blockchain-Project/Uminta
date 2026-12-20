@@ -1,0 +1,131 @@
+name: Beta reference native qualification
+on:
+  push:
+    branches: [development/beta]
+    paths:
+      - 'aurzola-core/**'
+      - 'core/**'
+      - 'programme/modules/**'
+      - 'modules/**'
+      - '.gitmodules'
+      - '.github/workflows/beta-reference-native.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    env:
+      SOURCE_SHA: ${{ github.sha }}
+      CAPNP_SHA: 77dbc13ca82d9c87ddb4581dd49559d45b63096433d3dadea08b7f31b360a5ba
+      SSL_SHA: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+      - name: Select reference source and install prerequisites
+        shell: bash
+        run: |
+          set -euxo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p evidence
+          git rev-parse HEAD > evidence/source-sha.txt
+          case "$GITHUB_REPOSITORY" in
+            Xnuva-Blockchain-Project/Aurzola)
+              echo "CORE=aurzola-core" >> "$GITHUB_ENV"
+              git submodule update --init --recursive modules/localisation
+              ;;
+            Xnuva-Blockchain-Project/Uminta)
+              echo "CORE=core" >> "$GITHUB_ENV"
+              git submodule update --init --recursive modules/localisation modules/wallet-gui
+              test -f modules/wallet-gui/cmake/XnuvaWalletGui.cmake
+              ;;
+            *) exit 2 ;;
+          esac
+          git submodule status --recursive | tee evidence/submodules.txt
+          sudo apt-get update
+          sudo apt-get install -y gcc-12 g++-12 cmake ninja-build libboost-dev libevent-dev libsqlite3-dev libzmq3-dev libqrencode-dev libgl1-mesa-dev libglu1-mesa-dev libopengl-dev qt6-base-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools pkgconf curl perl
+          dpkg-query -W > evidence/packages.txt
+          git diff --exit-code
+      - name: Build verified Cap'n Proto 1.5.0
+        shell: bash
+        run: |
+          set -euxo pipefail
+          CAPNP="$RUNNER_TEMP/beta-capnp"
+          curl --fail --location --retry 3 https://capnproto.org/capnproto-c++-1.5.0.tar.gz -o "$RUNNER_TEMP/capnp.tar.gz"
+          printf '%s  %s\n' "$CAPNP_SHA" "$RUNNER_TEMP/capnp.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/capnp-src"
+          tar -xzf "$RUNNER_TEMP/capnp.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/capnp-src"
+          cmake -S "$RUNNER_TEMP/capnp-src" -B "$RUNNER_TEMP/capnp-build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$CAPNP" -DCMAKE_INSTALL_LIBDIR=lib -DBUILD_TESTING=OFF -DWITH_OPENSSL=OFF -DWITH_ZLIB=OFF -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12
+          cmake --build "$RUNNER_TEMP/capnp-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/capnp-build"
+          "$CAPNP/bin/capnp" --version | tee evidence/capnp-version.txt
+          grep -q '1.5.0' evidence/capnp-version.txt
+          test -f "$CAPNP/lib/cmake/CapnProto/CapnProtoConfig.cmake"
+          echo "CAPNP=$CAPNP" >> "$GITHUB_ENV"
+      - name: Build verified OpenSSL 3.5.10
+        shell: bash
+        run: |
+          set -euxo pipefail
+          SSL="$RUNNER_TEMP/beta-openssl"
+          curl --fail --location --retry 3 https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz -o "$RUNNER_TEMP/openssl.tar.gz"
+          printf '%s  %s\n' "$SSL_SHA" "$RUNNER_TEMP/openssl.tar.gz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/ssl-src"
+          tar -xzf "$RUNNER_TEMP/openssl.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/ssl-src"
+          cd "$RUNNER_TEMP/ssl-src"
+          CC=gcc-12 ./Configure linux-x86_64 --prefix="$SSL" --libdir=lib no-shared no-tests
+          make -j2
+          make install_sw
+          "$SSL/bin/openssl" version
+          echo "SSL=$SSL" >> "$GITHUB_ENV"
+      - name: Configure native reference test build
+        shell: bash
+        run: |
+          set -euxo pipefail
+          extra=()
+          case "$GITHUB_REPOSITORY" in
+            Xnuva-Blockchain-Project/Aurzola) extra+=(-DAURZOLA_BUILD_PREFLIGHT=ON -DAURZOLA_PRODUCTION_CANDIDATE=OFF) ;;
+            Xnuva-Blockchain-Project/Uminta) extra+=(-DUMINTA_PRODUCTION_CANDIDATE=OFF) ;;
+            *) exit 2 ;;
+          esac
+          cmake -S "$CORE" -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc-12 -DCMAKE_CXX_COMPILER=g++-12 \
+            -DOPENSSL_ROOT_DIR="$SSL" -DOPENSSL_USE_STATIC_LIBS=TRUE \
+            -DOPENSSL_CRYPTO_LIBRARY="$SSL/lib/libcrypto.a" -DOPENSSL_INCLUDE_DIR="$SSL/include" \
+            -DENABLE_IPC=ON -DCapnProto_DIR:PATH="$CAPNP/lib/cmake/CapnProto" -DCMAKE_PREFIX_PATH="$CAPNP" \
+            -DBUILD_DAEMON=ON -DBUILD_CLI=ON -DBUILD_GUI=ON -DBUILD_WALLET_TOOL=ON \
+            -DENABLE_WALLET=ON -DXNUVA_ENABLE_RANDOMX=ON -DXNUVA_ENABLE_QUANTUMSHIELD=ON \
+            -DXNUVA_NATIVE_CPU_MINING=ON -DXNUVA_SHARED_LOCALISATION=ON \
+            -DWITH_ZMQ=ON -DWITH_QRENCODE=ON -DBUILD_TESTS=ON -DBUILD_TESTING=ON -DBUILD_GUI_TESTS=OFF \
+            "${extra[@]}" 2>&1 | tee evidence/configure.log
+          for flag in BUILD_DAEMON BUILD_CLI BUILD_GUI BUILD_WALLET_TOOL ENABLE_WALLET XNUVA_ENABLE_RANDOMX XNUVA_ENABLE_QUANTUMSHIELD XNUVA_NATIVE_CPU_MINING BUILD_TESTS ENABLE_IPC; do
+            grep -qx "$flag:BOOL=ON" build/CMakeCache.txt
+          done
+          cp build/CMakeCache.txt evidence/
+      - name: Compile native test executable
+        shell: bash
+        run: |
+          set -euxo pipefail
+          cmake --build build --target test_bitcoin --parallel 2 2>&1 | tee evidence/native-build.log
+          test -x build/bin/test_bitcoin
+      - name: Run pure qualification policy regression
+        shell: bash
+        run: |
+          set -euxo pipefail
+          build/bin/test_bitcoin --run_test=peer_qualification_policy_tests --catch_system_error=no --log_level=test_suite --report_level=detailed -- DEBUG_LOG_OUT 2>&1 | tee evidence/peer-policy-test.log
+          grep -F 'isolated_peer_qualification_slots' evidence/peer-policy-test.log
+      - name: Run existing peer connection regression suite
+        shell: bash
+        run: |
+          set -euxo pipefail
+          build/bin/test_bitcoin --run_test=net_peer_connection_tests --catch_system_error=no --log_level=test_suite --report_level=detailed -- DEBUG_LOG_OUT 2>&1 | tee evidence/peer-connection-test.log
+      - name: Upload engineering evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: beta-native-evidence
+          path: evidence/
+          if-no-files-found: error
+          retention-days: 14
