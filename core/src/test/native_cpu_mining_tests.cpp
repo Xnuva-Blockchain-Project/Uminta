@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include <node/cpu_mining.h>
 #include <chain.h>
+#include <chain_identity_security.h>
+#include <string_view>
 #include <common/args.h>
 #include <script/script.h>
 #include <pow.h>
@@ -114,4 +116,65 @@ BOOST_AUTO_TEST_CASE(default_disabled_and_unsynchronised_rejected)
     BOOST_CHECK(!node::CpuMiningReady(m_node));
     BOOST_CHECK_THROW(node::CpuMiningSession(m_node,script,2),std::runtime_error);
 }
+BOOST_AUTO_TEST_SUITE_END()
+
+
+BOOST_AUTO_TEST_SUITE(historical_mining_readiness_tests)
+
+BOOST_AUTO_TEST_CASE(unchanged_historical_identity_and_exact_parent_recovery)
+{
+    LOCK(cs_main);
+    namespace gate = xnuva::security;
+    constexpr std::string_view genesis =
+        "0000000000000000000000000000000000000000000000000000000000000001";
+    constexpr std::string_view block1 =
+        "0000000000000000000000000000000000000000000000000000000000000002";
+    constexpr std::string_view block2 =
+        "0000000000000000000000000000000000000000000000000000000000000003";
+    constexpr std::string_view work =
+        "0000000000000000000000000000000000000000000000000000000000000007";
+    const std::array<uint256, 3> hashes{uint256{genesis}, uint256{block1}, uint256{block2}};
+    std::array<CBlockIndex, 3> index{};
+    constexpr int64_t now = 1000000;
+    for (int i = 0; i != 3; ++i) {
+        index[i].nHeight = i;
+        index[i].pprev = i ? &index[i-1] : nullptr;
+        index[i].phashBlock = &hashes[i];
+        index[i].nChainWork = UintToArith256(uint256{work});
+        index[i].nStatus = BLOCK_VALID_SCRIPTS;
+        index[i].nTime = now - 2 * 60 * 60;
+        index[i].BuildSkip();
+    }
+    const auto* tip = &index[2];
+    const gate::ChainIdentityPolicy identity{1, genesis, block1, block1, work, true};
+    const gate::StaleTipRecoveryPolicy recovery{2, block2, work};
+    BOOST_CHECK(gate::CanCreateProductionBlock(identity, tip, false, true));
+    BOOST_CHECK(!gate::CanCreateProductionBlock(identity, tip, true, true));
+    BOOST_CHECK(!gate::CanCreateProductionBlock(identity, tip, false, false));
+    BOOST_CHECK(!gate::CanCreateProductionBlock(identity, nullptr, false, true));
+    auto wrong = identity;
+    wrong.genesis_hash = block2;
+    BOOST_CHECK(!gate::CanCreateProductionBlock(wrong, tip, false, true));
+    wrong = identity;
+    wrong.production_block_creation_enabled = false;
+    BOOST_CHECK(!gate::CanCreateProductionBlock(wrong, tip, false, true));
+    BOOST_CHECK(gate::CanRecoverStaleTip(identity, recovery, tip, tip, false, true, true, now));
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, recovery, tip, tip, false, true, false, now));
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, recovery, tip, tip, true, true, true, now));
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, recovery, tip, tip, false, false, true, now));
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, recovery, tip, &index[1], false, true, true, now));
+    auto incorrect = recovery;
+    incorrect.hash = block1;
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, incorrect, tip, tip, false, true, true, now));
+    index[2].nTime = now - 2 * 60 * 60 + 1;
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, recovery, tip, tip, false, true, true, now));
+    index[2].nTime = now - 7 * 24 * 60 * 60;
+    BOOST_CHECK(gate::CanRecoverStaleTip(identity, recovery, tip, tip, false, true, true, now));
+    index[2].nTime -= 1;
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, recovery, tip, tip, false, true, true, now));
+    index[2].nTime = now - 2 * 60 * 60;
+    index[2].nStatus = BLOCK_VALID_TREE;
+    BOOST_CHECK(!gate::CanRecoverStaleTip(identity, recovery, tip, tip, false, true, true, now));
+}
+
 BOOST_AUTO_TEST_SUITE_END()
