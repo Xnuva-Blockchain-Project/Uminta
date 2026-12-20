@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include <dbwrapper.h>
+#include <txdb_batch_helpers.h>
 #include <test/util/common.h>
 #include <test/util/random.h>
 #include <test/util/setup_common.h>
@@ -183,6 +184,51 @@ BOOST_AUTO_TEST_CASE(dbwrapper_batch)
 
         // key3 should've never been written
         BOOST_CHECK(dbw.Read(key3, res) == false);
+    }
+}
+
+// Exercise the real stored B/H markers and synchronous extension record
+// across close/reopen; this is not a simulated process or power crash.
+BOOST_AUTO_TEST_CASE(chainstate_transition_marker_reopen)
+{
+    constexpr uint8_t best{'B'}, heads{'H'}, ledger{'I'};
+    const uint256 old_tip = m_rng.rand256();
+    const uint256 new_tip = m_rng.rand256();
+    const uint256 record = m_rng.rand256();
+    const auto ledger_key = std::make_pair(ledger, new_tip);
+    const fs::path path = m_args.GetDataDirBase() / "chainstate_transition_marker_reopen";
+    {
+        CDBWrapper dbw{{.path = path, .cache_bytes = 1_MiB, .wipe_data = true}};
+        dbw.Write(best, old_tip, /*fSync=*/true);
+        CDBBatch batch(dbw);
+        xnuva::chainstate::BeginCoinTransition(batch, best, heads, new_tip, old_tip);
+        batch.Write(ledger_key, record);
+        dbw.WriteBatch(batch, /*fSync=*/true);
+    }
+    {
+        CDBWrapper dbw{{.path = path, .cache_bytes = 1_MiB}};
+        uint256 value;
+        std::vector<uint256> pending;
+        BOOST_CHECK(!dbw.Read(best, value));
+        BOOST_REQUIRE(dbw.Read(heads, pending));
+        BOOST_REQUIRE_EQUAL(pending.size(), 2U);
+        BOOST_CHECK(pending[0] == new_tip);
+        BOOST_CHECK(pending[1] == old_tip);
+        BOOST_REQUIRE(dbw.Read(ledger_key, value));
+        BOOST_CHECK(value == record);
+        CDBBatch batch(dbw);
+        xnuva::chainstate::FinishCoinTransition(batch, best, heads, new_tip);
+        dbw.WriteBatch(batch, /*fSync=*/true);
+    }
+    {
+        CDBWrapper dbw{{.path = path, .cache_bytes = 1_MiB}};
+        uint256 value;
+        std::vector<uint256> pending;
+        BOOST_REQUIRE(dbw.Read(best, value));
+        BOOST_CHECK(value == new_tip);
+        BOOST_CHECK(!dbw.Read(heads, pending));
+        BOOST_REQUIRE(dbw.Read(ledger_key, value));
+        BOOST_CHECK(value == record);
     }
 }
 
