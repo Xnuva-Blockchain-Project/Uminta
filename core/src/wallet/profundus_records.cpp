@@ -597,8 +597,9 @@ bool VerifyOwnership(::wallet::CWallet& owner,::wallet::WalletDatabase& sidecar,
     });
 }
 bool AddAmount(CAmount& total,CAmount value) {
-    if(!MoneyRange(value) || !MoneyRange(total) || value>MAX_MONEY-total) return false;
-    total+=value;
+    const auto sum=xnuva::amount::CheckedAdd(total,value,MAX_MONEY);
+    if(!sum) return false;
+    total=*sum;
     return true;
 }
 std::optional<MigrationPreview> MigrationAtTip(ChainstateManager& manager,::wallet::CWallet& owner,
