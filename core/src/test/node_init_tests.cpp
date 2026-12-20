@@ -4,6 +4,8 @@
 
 #include <init.h>
 #include <interfaces/init.h>
+#include <node/startup_recovery.h>
+#include <util/signalinterrupt.h>
 #include <rpc/server.h>
 
 #include <boost/test/unit_test.hpp>
@@ -52,6 +54,30 @@ BOOST_AUTO_TEST_CASE(init_test)
     BOOST_CHECK(AppInitMain(m_node));
     Interrupt(m_node);
     Shutdown(m_node);
+}
+
+BOOST_AUTO_TEST_CASE(reindex_retry_preserves_shutdown)
+{
+    using node::DecideReindexRetry;
+    using D = node::ReindexRetryDecision;
+    util::SignalInterrupt signal;
+    const auto requested = [&] { return bool{signal}; };
+    int prompts{0};
+
+    BOOST_CHECK(DecideReindexRetry(requested, [&] { ++prompts; return true; }) == D::RETRY);
+    BOOST_CHECK(DecideReindexRetry(requested, [&] { ++prompts; return false; }) == D::DECLINED);
+    BOOST_CHECK_EQUAL(prompts, 2);
+
+    // Simulate shutdown arriving while the GUI confirmation is pending.
+    BOOST_CHECK(DecideReindexRetry(requested, [&] {
+        ++prompts;
+        BOOST_REQUIRE(signal());
+        return true;
+    }) == D::INTERRUPTED);
+    BOOST_CHECK(requested());
+    BOOST_CHECK(DecideReindexRetry(requested, [&] { ++prompts; return true; }) == D::INTERRUPTED);
+    BOOST_CHECK_EQUAL(prompts, 3);
+    BOOST_CHECK(requested());
 }
 
 BOOST_AUTO_TEST_SUITE_END()
