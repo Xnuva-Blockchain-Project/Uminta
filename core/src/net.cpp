@@ -25,6 +25,7 @@
 #include <netbase.h>
 #include <node/eviction.h>
 #include <node/interface_ui.h>
+#include <node/peer_qualification_slots.h>
 #include <protocol.h>
 #include <random.h>
 #include <scheduler.h>
@@ -3494,14 +3495,12 @@ bool CConnman::Start(CScheduler& scheduler, const Options& connOptions)
     AssertLockNotHeld(m_total_bytes_sent_mutex);
     Init(connOptions);
 
-    // Explicit isolated qualification uses only configured manual loopback
-    // peers. Do not reserve all four slots for unused automatic outbound
-    // connections. Keep the normal production allocation unchanged.
-    if (gArgs.GetBoolArg("-umintapeerqualification", false) &&
-        !m_use_addrman_outgoing) {
-        const int manual_outbound = static_cast<int>(connOptions.m_specified_outgoing.size());
-        m_max_inbound = std::max(0, m_max_automatic_connections - manual_outbound);
-        LogInfo("Uminta peer qualification: %i inbound slots, %i configured manual outbound peers\n",
+    const int manual_outbound = static_cast<int>(connOptions.m_specified_outgoing.size());
+    if (const auto inbound = node::QualificationInboundSlots(
+            connOptions.m_isolated_peer_qualification, m_use_addrman_outgoing,
+            m_max_automatic_connections, manual_outbound)) {
+        m_max_inbound = *inbound;
+        LogInfo("Peer qualification: %i inbound slots, %i configured manual outbound peers\n",
                 m_max_inbound, manual_outbound);
     }
 

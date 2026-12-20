@@ -1103,6 +1103,7 @@ public:
         /// we should bind on `0.0.0.0` (IPv4) and `::` (IPv6).
         bool bind_on_any;
         bool m_use_addrman_outgoing = true;
+        bool m_isolated_peer_qualification = false;
         std::vector<std::string> m_specified_outgoing;
         std::vector<std::string> m_added_nodes;
         bool m_i2p_accept_incoming;
