@@ -44,6 +44,7 @@ class SignalInterrupt;
 namespace node {
 class KernelNotifications;
 class Warnings;
+class CpuMiningSession;
 
 //! NodeContext struct containing references to chain state and connection
 //! state.
@@ -92,6 +93,12 @@ struct NodeContext {
     //! Manages all the node warnings
     std::unique_ptr<node::Warnings> warnings;
     std::thread background_init_thread;
+
+    // Explicit local native CPU mining session, serialized by the RPC owner.
+    // Shared pointer permits a forward declaration even in non-native builds.
+    std::mutex headless_mining_mutex;
+    std::atomic_bool headless_mining_shutdown{false};
+    std::shared_ptr<CpuMiningSession> headless_mining_session;
 
     // Explicit local headless staking session. Shutdown joins it before
     // chain clients, connection manager or chainstate are destroyed.

@@ -269,6 +269,7 @@ static void ShutdownNotify(const ArgsManager& args)
 
 void Interrupt(NodeContext& node)
 {
+    node.headless_mining_shutdown.store(true);
     node.headless_staking_shutdown.store(true);
     {
         std::lock_guard lock(node.headless_staking_mutex);
@@ -311,6 +312,12 @@ void Shutdown(NodeContext& node)
     StopREST();
     StopRPC();
     StopHTTPServer();
+    node.headless_mining_shutdown.store(true);
+    {
+        std::lock_guard lock(node.headless_mining_mutex);
+        // Destruction joins the native producer before chain/peer teardown.
+        node.headless_mining_session.reset();
+    }
     node.headless_staking_shutdown.store(true);
     {
         std::lock_guard lock(node.headless_staking_mutex);

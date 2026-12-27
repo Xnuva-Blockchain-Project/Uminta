@@ -298,10 +298,23 @@ struct CpuMiningSession::Impl {
     std::atomic<bool> finished{false};
 };
 
-CpuMiningSession::CpuMiningSession(NodeContext& node,const CScript& reward,unsigned threads)
+CpuMiningSession::CpuMiningSession(NodeContext& node,const CScript& reward,unsigned threads,bool wait_for_ready)
     : m_impl(std::make_unique<Impl>())
 {
-    if (!MiningReady(node) || reward.empty() || threads<1 || threads>16)
+    if (reward.empty() || threads<1 || threads>16)
+        throw std::runtime_error("CPU mining requires a valid reward destination and 1-16 threads");
+    // Waiting is explicit mainnet intent, not permission to assemble or publish.
+    // The native adapter still checks MiningReady at acquisition and admission.
+    if (wait_for_ready &&
+        (!node.chainman || !node.args || node.chainman->m_interrupt ||
+         node.exit_status.load()!=EXIT_SUCCESS ||
+         (node.shutdown_signal && *node.shutdown_signal) ||
+         node.chainman->GetParams().GetChainType()!=ChainType::MAIN ||
+         !node.args->GetBoolArg("-enablemainnetmining",false) ||
+         !xnuva::founding::FoundingHybridPolicy(node.chainman->GetConsensus())))
+        throw std::runtime_error("Headless mining requires explicit enabled Uminta mainnet intent");
+    const bool ready=MiningReady(node); // Invariant failures remain fatal.
+    if (!ready && !wait_for_ready)
         throw std::runtime_error("CPU mining requires a qualified network, ready node and reward destination");
     m_impl->adapter=std::make_shared<NativeAdapter>(node,reward,threads);
     m_impl->engine.start(m_impl->adapter,{threads,32,250ms});
@@ -323,6 +336,16 @@ void CpuMiningSession::requestStop()
     } catch (...) {
         p->stopping.store(false);
         throw;
+    }
+}
+void CpuMiningSession::stopAndWait()
+{
+    if (m_impl->stopper.joinable()) {
+        m_impl->stopper.join();
+    } else {
+        m_impl->stopping.store(true);
+        m_impl->engine.stop();
+        m_impl->finished.store(true);
     }
 }
 CpuMiningStatus CpuMiningSession::status() const

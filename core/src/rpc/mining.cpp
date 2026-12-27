@@ -1605,6 +1605,84 @@ static RPCHelpMan getproductionstakingstatus()
 
 
 #ifdef XNUVA_NATIVE_CPU_MINING
+static RPCHelpMan startproductionmining()
+{
+    return RPCHelpMan{"startproductionmining",
+        "Start one explicit local native mainnet CPU mining session. Waits for native readiness without bypassing chain verification. Does not unlock wallets.",
+        {{"address",RPCArg::Type::STR,RPCArg::Optional::NO,"Reward address"},
+         {"threads",RPCArg::Type::NUM,RPCArg::Optional::NO,"CPU workers (1-16)"}},
+        RPCResult{RPCResult::Type::BOOL,"","Session started"},
+        RPCExamples{HelpExampleCli("startproductionmining","address 2")},
+        [](const RPCHelpMan& self,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            const auto dest=DecodeDestination(request.params[0].get_str());
+            const int threads=self.Arg<int>("threads");
+            if (!IsValidDestination(dest) || threads<1 || threads>16)
+                throw JSONRPCError(RPC_INVALID_PARAMETER,"Valid reward address and 1-16 threads required");
+            std::lock_guard lock(node.headless_mining_mutex);
+            if (node.headless_mining_shutdown.load() ||
+                (node.headless_mining_session && !node.headless_mining_session->status().finished))
+                throw JSONRPCError(RPC_MISC_ERROR,"Node shutting down or native mining session already running");
+            node.headless_mining_session.reset();
+            try {
+                node.headless_mining_session=std::make_shared<node::CpuMiningSession>(
+                    node,GetScriptForDestination(dest),static_cast<unsigned>(threads),true);
+            } catch (const std::exception& e) {
+                throw JSONRPCError(RPC_MISC_ERROR,e.what());
+            }
+            return true;
+        }};
+}
+static RPCHelpMan stopproductionmining()
+{
+    return RPCHelpMan{"stopproductionmining",
+        "Stop the local native CPU mining session and join all workers before returning.",
+        {},RPCResult{RPCResult::Type::NUM,"","Accepted blocks in the session"},
+        RPCExamples{HelpExampleCli("stopproductionmining","")},
+        [](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            std::lock_guard lock(node.headless_mining_mutex);
+            if (!node.headless_mining_session) return 0;
+            node.headless_mining_session->stopAndWait();
+            return node.headless_mining_session->status().accepted;
+        }};
+}
+static RPCHelpMan getproductionminingstatus()
+{
+    return RPCHelpMan{"getproductionminingstatus","Report native local CPU mining session status and current readiness.",
+        {},RPCResult{RPCResult::Type::OBJ,"","",{
+            {RPCResult::Type::STR,"state","Native engine state"},
+            {RPCResult::Type::BOOL,"ready","Current native readiness"},
+            {RPCResult::Type::BOOL,"finished","Session finished or faulted"},
+            {RPCResult::Type::BOOL,"stopping","Stop requested"},
+            {RPCResult::Type::STR,"algorithm","Mining algorithm"},
+            {RPCResult::Type::NUM,"hashes","Computed hashes"},
+            {RPCResult::Type::NUM,"accepted","Accepted blocks"},
+            {RPCResult::Type::NUM,"rejected","Rejected blocks"},
+            {RPCResult::Type::NUM,"stale","Stale candidates"},
+            {RPCResult::Type::STR_AMOUNT,"rewards","Accepted public rewards"}}},
+        RPCExamples{HelpExampleCli("getproductionminingstatus","")},
+        [](const RPCHelpMan&,const JSONRPCRequest& request)->UniValue {
+            auto& node=EnsureAnyNodeContext(request.context);
+            std::lock_guard lock(node.headless_mining_mutex);
+            node::CpuMiningStatus s;
+            s.state="Stopped";
+            s.finished=true;
+            if (node.headless_mining_session) s=node.headless_mining_session->status();
+            UniValue result(UniValue::VOBJ);
+            result.pushKV("state",s.state);
+            result.pushKV("ready",!node.headless_mining_shutdown.load() && node::CpuMiningReady(node));
+            result.pushKV("finished",s.finished);
+            result.pushKV("stopping",s.stopping);
+            result.pushKV("algorithm",s.algorithm);
+            result.pushKV("hashes",s.hashes);
+            result.pushKV("accepted",s.accepted);
+            result.pushKV("rejected",s.rejected);
+            result.pushKV("stale",s.stale);
+            result.pushKV("rewards",ValueFromAmount(s.accepted_rewards));
+            return result;
+        }};
+}
 static RPCHelpMan qualifycontinuousmining()
 {
     return RPCHelpMan{"qualifycontinuousmining","Run the shared GUI CPU mining session for a bounded isolated regtest campaign.",
@@ -1668,6 +1746,9 @@ void RegisterMiningRPCCommands(CRPCTable& t)
         {"hidden", &createqualificationstake},
         {"hidden", &getqualificationstakedescriptor},
 #ifdef XNUVA_NATIVE_CPU_MINING
+        {"mining", &startproductionmining},
+        {"mining", &stopproductionmining},
+        {"mining", &getproductionminingstatus},
         {"hidden", &qualifycontinuousmining},
 #endif
         {"hidden", &generatetoaddress},

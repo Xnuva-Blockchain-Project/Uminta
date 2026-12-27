@@ -80,6 +80,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "inspectqualificationprotectedoutputs", 0, "outputs" },
     { "selectqualificationprotectedstake", 0, "outputs" },
     { "qualifycontinuousmining", 1, "blocks" },
+    { "startproductionmining", 1, "threads" },
     { "generatetodescriptor", 0, "num_blocks" },
     { "generatetodescriptor", 2, "maxtries" },
     { "generateblock", 1, "transactions" },

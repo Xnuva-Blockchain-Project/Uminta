@@ -38,11 +38,13 @@ bool CpuMiningReady(NodeContext& node);
 // node shutdown tears down chainstate. No wallet or RPC credentials retained.
 class CpuMiningSession final {
 public:
-    CpuMiningSession(NodeContext& node, const CScript& reward, unsigned threads);
+    CpuMiningSession(NodeContext& node, const CScript& reward, unsigned threads, bool wait_for_ready = false);
     ~CpuMiningSession();
     CpuMiningSession(const CpuMiningSession&) = delete;
     CpuMiningSession& operator=(const CpuMiningSession&) = delete;
     void requestStop();
+    // Synchronous stop for the serialized headless RPC owner.
+    void stopAndWait();
     CpuMiningStatus status() const;
 private:
     struct Impl;
